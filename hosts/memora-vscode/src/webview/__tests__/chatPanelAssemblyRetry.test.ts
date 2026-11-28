@@ -12,6 +12,8 @@
  *   ③ `retryAgentAssembly`（extension.ts 配置变更监听的调用入口）三态分流：
  *      已装配（**IMG-5 起改为「刷新派生副本」而非跳过**）/ 装配在途 / 面板未开——
  *      以及失败态 + 面板在时的重试成功。
+ *   ④ 模型清单即时刷新回归：未装配分支（草稿态首装必经 / 装配失败后补配置）也必须
+ *      重推 `chat_providers`，否则用户配好 LLM 后输入区选择器仍为空，只能重载窗口。
  *
  * ⚠️ 未覆盖面（如实登记）：extension.ts 的 `onDidChangeConfiguration` 判据扩展
  * （`memora.providers` / `memora.activeProvider`）属零测试覆盖区，走兜底链
@@ -90,8 +92,14 @@ interface AssemblyFixture {
  *  「面板是否打开」是被测判据之一，不能在 setup 里一刀切设死）
  *
  * @param activeConfig 传入则 `getActive()` 返回它（IMG-5 热刷新用例需要「有激活配置」态）
+ * @param maskedProviders 传入则 `listMasked()` 返回它（模型清单即时刷新用例的配置面真源）
+ * @param activeName 传入则 `getActiveName()` 返回它（「设为当前」同步断言）
  */
-function setup(activeConfig?: Record<string, unknown>): AssemblyFixture {
+function setup(
+  activeConfig?: Record<string, unknown>,
+  maskedProviders: unknown[] = [],
+  activeName?: string,
+): AssemblyFixture {
   const dir = makeTempDir('memora-assembly-');
   const roundStore = new WorkspaceRoundStore(dir);
   roundStore.load();
@@ -99,8 +107,8 @@ function setup(activeConfig?: Record<string, unknown>): AssemblyFixture {
   store.load();
   // providerStore 桩：listMasked / getActiveName / getActive（装配后补推链 + IMG-5 热刷新消费）
   const providerStore = {
-    listMasked: async () => [],
-    getActiveName: () => undefined,
+    listMasked: async () => maskedProviders,
+    getActiveName: () => activeName,
     getActive: async () => activeConfig,
   } as never;
   const provider = new MemoraChatViewProvider(
@@ -221,6 +229,67 @@ describe('HOST-BUG-1 · retryAgentAssembly（配置变更重试入口）', () =>
 
     expect(factory).toHaveBeenCalledTimes(2);
     expect(cast._agent).toBe(agent);
+  });
+
+  it('未装配 + 草稿页（首装必经）→ 配置变更立即重推 chat_providers（新增模型与「设为当前」同步）', async () => {
+    const { provider, cast } = setup(
+      undefined,
+      [{ name: 'p1', displayName: '模型一', contextWindow: 64000, supportsVision: false }],
+      'p1',
+    );
+    const posted = attachView(cast);
+    // 草稿态：无会话 id（首装尚无历史会话）⇒ ensureAgent 按红线不装配 Agent
+    cast._currentSessionId = '';
+    const factory = vi.fn().mockResolvedValue(agentStub());
+    provider.setAgentFactory(factory);
+
+    await cast.retryAgentAssembly();
+
+    // 草稿不装配的红线不变；但模型清单必须立刻按真源重推
+    expect(factory).not.toHaveBeenCalled();
+    // pushProviders 异步读密钥链 ⇒ 等它落定（未到即红，不引入假绿）
+    await vi.waitFor(() => {
+      const msgs = posted.filter(
+        (m) => (m as { type: string }).type === 'chat_providers',
+      ) as Array<{
+        providers: Array<{ name: string }>;
+        activeName?: string;
+      }>;
+      expect(msgs.length).toBeGreaterThanOrEqual(1);
+      const last = msgs[msgs.length - 1]!;
+      expect(last.providers.map((p) => p.name)).toEqual(['p1']);
+      expect(last.activeName).toBe('p1');
+    });
+  });
+
+  it('装配失败后补配置 → 重试成功时同时重推 chat_providers（列表不停在空快照）', async () => {
+    const { provider, cast } = setup(
+      undefined,
+      [{ name: 'p1', displayName: '模型一', contextWindow: 64000, supportsVision: false }],
+      'p1',
+    );
+    const posted = attachView(cast);
+    const factory = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('缺少 LLM 配置'))
+      .mockResolvedValueOnce(agentStub());
+    provider.setAgentFactory(factory);
+
+    await cast.ensureAgent(); // 首装失败
+    await cast.retryAgentAssembly(); // 配置补全后的重试入口
+
+    expect(factory).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => {
+      const msgs = posted.filter(
+        (m) => (m as { type: string }).type === 'chat_providers',
+      ) as Array<{
+        providers: Array<{ name: string }>;
+        activeName?: string;
+      }>;
+      expect(
+        msgs.some((m) => m.providers.some((p) => p.name === 'p1') && m.activeName === 'p1'),
+      ).toBe(true);
+    });
   });
 
   it('已装配 → 不重复装配，但**走一次配置热刷新**（IMG-5：投影按真源重推）', async () => {

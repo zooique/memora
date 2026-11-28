@@ -1587,16 +1587,20 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    *   - **已装配** → **不重建 agent**（会打断会话），只失效派生副本：按钮态按真源重推 + 能力位
    *     换新实例；有轮在跑时置 stale 顺延。**IMG-5 补的就是这一支**（旧实现此处直接 return，
    *     于是「已勾选 supportsVision 但 agent 仍持旧能力位」只能靠 Reload 解除）；
+   *   - **未装配 + 面板已打开** → 先按真源重推模型清单（草稿页永不装配 Agent，漏这一推
+   *     = 首装配好 LLM 后输入区选择器仍为空，只能重载窗口；配置面投影与 Agent 无关）。
    *   - 装配在途 → 不制造并行装配；面板未打开 → 留给 resolveWebviewView 的 ensureAgent。
    * 失败态可重试由 performAgentAssembly 的 catch 重置 _agentReady 保证（失败后 _agentReady=null ⇒ 真正重启装配，而非 await 僵尸 Promise）。
    */
   public async retryAgentAssembly(): Promise<void> {
+    // 模型清单是「配置面」投影（真源 = ProviderStore），与会话 / Agent 是否装配无关：
+    // 草稿页（首装必经）永不装配 Agent，只在装配分支里推 ⇒ 用户配好模型后输入区仍为空。
+    if (!this._agent && this._view) void this.pushProviders();
     if (this._agent) {
       await this.applyActiveProviderRefresh();
       return;
     }
-    if (this._agentReady !== null || !this._view) return;
-    await this.ensureAgent();
+    if (this._agentReady === null && this._view) await this.ensureAgent();
   }
 
   /** Agent 懒装配实际执行体（ensureAgent 分离：Promise 缓存 + 一次性执行） */
