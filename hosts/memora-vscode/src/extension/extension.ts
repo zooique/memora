@@ -58,6 +58,7 @@ import { MemoraChatViewProvider } from '../webview/panels/chatPanel.js';
 // 远程桥（profile 2 回环 / profile 3 局域网）：默认不监听，见 host/remote/remoteBridgeHost.ts
 import {
   getActiveRemoteBridge,
+  getRemoteBridgeLastError,
   getRemoteBridgeRuntime,
   registerRemoteBridgeLifecycle,
   remoteDevicesCommand,
@@ -784,8 +785,9 @@ export function activate(context: vscode.ExtensionContext): void {
   // 注入过程事件落盘目标（v1.5）：与 viewLoader 同一 WorkspaceRoundStore 单例，生命周期原子一致
   chatProvider.setRoundStore(roundStore);
 
-  // 远程桥（回环 / 局域网）：环境变量只做窗口启动预设；设置页开关管当前窗口运行时。
-  // 监听失败由 startRemoteBridge 显式弹警告并保持未监听态（禁止「失败但 UI 显示已连接」）。
+  // 远程桥（回环 / 局域网）：环境变量只做窗口启动预设；设置页开关管当前窗口运行时，
+  // 并把「用户显式开启过」落持久（重启窗口按它恢复 LAN 档）。监听失败由 startRemoteBridge
+  // 显式弹警告并保持未监听态（禁止「失败但 UI 显示已连接」）。
   // 刻意不 await 初始启动：开端口不该阻塞激活链路；启停与 deactivate 共用同一实例登记。
   const remoteBridgeDeps = {
     panel: chatProvider,
@@ -831,10 +833,13 @@ export function activate(context: vscode.ExtensionContext): void {
   registerRemoteBridgeLifecycle({
     isRunning: () => getRemoteBridgeRuntime() !== undefined,
     start: async () => {
-      // 页内点开启 = 显式开启 LAN：loopback 仅开发验证，不作为交付档
+      // 页内点开启 = 显式开启 LAN：loopback 仅开发验证，不作为交付档。
+      // 端口走设置页保存值（默认 47831），固定端口是重启后手机还能连的前提。
       await startRemoteBridge(remoteBridgeDeps, { context }, 'lan');
       attachRemoteBridgeCallbacks();
-      return { ok: getRemoteBridgeRuntime() !== undefined };
+      // 失败原因必须回传（端口占用 / 工作区未受信任）：webview 据此提示，不谎报已开启
+      if (getRemoteBridgeRuntime() !== undefined) return { ok: true };
+      return { ok: false, message: getRemoteBridgeLastError() };
     },
     stop: async () => {
       chatProvider.onTurnProjected = undefined;

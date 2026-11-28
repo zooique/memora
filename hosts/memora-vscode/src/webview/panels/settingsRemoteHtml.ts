@@ -32,11 +32,17 @@ export function buildRemoteBodyHtml(l10n: {
         </div>
         <p id="remoteAddressText" class="remote-value"></p>
         <div class="remote-address-row">
+          <label class="remote-label" for="remoteListenPortInput">${l10n.t('LAN listening port')}</label>
+          <input id="remoteListenPortInput" class="remote-address-input" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="47831" />
+          <button id="remoteListenPortSaveBtn" class="btn btn-secondary" type="button" data-remote-act="set_listen_port">${l10n.t('Save port')}</button>
+        </div>
+        <p class="hint">${l10n.t('The port this PC listens on inside the LAN (1024–65535, recommended 47831). Keep it fixed so paired phones keep connecting after a restart. Changing it while the bridge is running restarts it immediately. If another window already uses that port, choose a different one.')}</p>
+        <div class="remote-address-row">
           <label class="remote-label" for="remotePublicAddressInput">${l10n.t('Public address')}</label>
           <input id="remotePublicAddressInput" class="remote-address-input" type="text" spellcheck="false" autocomplete="off" placeholder="home.example.com:5890" />
           <button id="remotePublicAddressSaveBtn" class="btn btn-secondary" type="button" data-remote-act="set_public_address">${l10n.t('Save address')}</button>
         </div>
-        <p class="hint">${l10n.t('Optional. Use a DDNS domain or tunnel hostname when the phone is outside the LAN. Include the router port if it differs from the bridge port. Leave empty to use the detected LAN address. After saving, generate a new pairing code and pair the phone again.')}</p>
+        <p class="hint">${l10n.t('Optional. Use a DDNS domain or tunnel hostname when the phone is outside the LAN. Include the router port if it differs from the bridge port above. Leave empty to use the detected LAN address. After saving, generate a new pairing code and pair the phone again.')}</p>
         <p id="remoteFingerprintText" class="remote-value"></p>
         <p id="remotePairingText" class="remote-value"></p>
         <div id="remotePairingLinkBox" hidden>
@@ -47,7 +53,7 @@ export function buildRemoteBodyHtml(l10n: {
           <code id="remotePairingLinkText" class="remote-link-text"></code>
           <p class="hint">${l10n.t('Send this link to one phone. It carries the PC certificate, a client identity for that phone and a one-time code, and expires together with the code. Generate a new pairing code for every phone — one link registers one device (up to 3).')}</p>
         </div>
-        <p class="hint">${l10n.t('Use the switch above to start or stop the bridge for this window. MEMORA_REMOTE_BRIDGE only presets the state at window startup (lan, or loopback for development); changing it requires a window reload.')}</p>
+        <p class="hint">${l10n.t('The switch above turns remote control on or off; the choice is remembered and restored after a window reload. MEMORA_REMOTE_BRIDGE only overrides the state at window startup (lan, or loopback for development).')}</p>
       </div>
     </div>
     <div class="remote-section">

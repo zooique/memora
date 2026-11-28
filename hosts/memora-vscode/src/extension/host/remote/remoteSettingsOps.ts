@@ -13,7 +13,8 @@
  *   - 动作 = 直接调用命令层同一函数（`regenerateLanPairingCode` / `applyDeviceAction`），
  *     **不重写任何档位判据 / 确认框 / 审计写入**——两条入口共用同一执行面。
  *
- * 边界：不新增持久化、不缓存状态（每次读都取实时真值）、不碰手机端。
+ * 边界：不缓存状态（每次读都取实时真值）、不碰手机端。用户级偏好（开关 / 内网端口 /
+ * 对外地址）经各自窄模块读写同一份 `globalState`，判据不在此复制。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -25,6 +26,7 @@ import type {
 } from '../../../shared/protocol.js';
 import {
   applyDeviceAction,
+  getRemoteBridgeLastError,
   getRemoteBridgeRuntime,
   getRemoteLanHandle,
   regenerateLanPairingCode,
@@ -32,6 +34,13 @@ import {
 } from './remoteBridgeHost.js';
 import { isRemoteDeviceTier } from './remoteDevices.js';
 import { pairingLinkOfHandle, pairingMaterialOfHandle } from './remotePairingLink.js';
+import {
+  DEFAULT_REMOTE_LISTEN_PORT,
+  readRemoteEnabled,
+  readRemoteListenPort,
+  writeRemoteEnabled,
+  writeRemoteListenPort,
+} from './remoteHostPrefs.js';
 import {
   clearPublicAddress,
   formatPublicAddress,
@@ -118,6 +127,14 @@ export async function readRemoteSettingsStatus(
   const { audit, error } = await readAuditTail(context.globalStorageUri.fsPath);
   // 对外地址判据单点：读时再校验一次，旧版本写进来的坏值按「未配置」回落
   const publicAddress = readPublicAddress(context.globalState);
+  // 「应处于开启」= 运行中 或 持久化的用户意图；只看运行时会把「开启但监听失败」显示成未开启
+  const enabled = runtime !== undefined || readRemoteEnabled(context.globalState);
+  // 保存值（未配置回落推荐端口）：输入框回显与运行中实际端口同源
+  const configuredListenPort =
+    readRemoteListenPort(context.globalState) ?? DEFAULT_REMOTE_LISTEN_PORT;
+  // 失败原因只在「想开但没监听上」时有意义：运行中 / 用户已关闭都不显示旧原因
+  const lastError = getRemoteBridgeLastError();
+  const listenError = runtime === undefined && enabled ? lastError : undefined;
   // 设备表只在 LAN 句柄存在时可读：回环档没有配对概念，空数组 = 如实。
   // 「已配对」与「已连接」分属两个真源：表给配对事实，桥的已认证连接给在线事实。
   const online = new Set(handle?.listConnectedFingerprints() ?? []);
@@ -126,6 +143,9 @@ export async function readRemoteSettingsStatus(
     : [];
   const base: RemoteSettingsStatus = {
     mode: runtime?.mode ?? 'off',
+    enabled,
+    configuredListenPort,
+    ...(listenError ? { listenError } : {}),
     ...(runtime ? { port: runtime.port } : {}),
     // 对外地址是真值，且写入不要求桥启动 ⇒ 回显也不能以「桥在跑」为前提。
     // 放在 base（早退之前）而不是 handle 分支，避免「先配域名再开桥」时保存成功却回显为空。
@@ -171,8 +191,60 @@ export async function applyRemoteSettingsAction(
   memento?: PublicAddressMemento,
 ): Promise<{ ok: boolean; message?: string }> {
   if (payload.action === 'refresh') return { ok: true };
-  // 启停目标由宿主运行时裁决：webview 只给意图，不把过期 UI 状态当命令参数。
-  if (payload.action === 'toggle') return toggleRemoteBridge();
+  // 启停：webview 只给意图。方向由宿主事实裁决（运行中 → 关；未运行 → 开），
+  // 用户意图落用户级存储，重启窗口后按它恢复（REMOTE-RECONNECT-1 修法 b）。
+  if (payload.action === 'toggle') {
+    if (!memento) {
+      return { ok: false, message: vscode.l10n.t('Remote control settings are unavailable.') };
+    }
+    if (getRemoteBridgeRuntime() !== undefined) {
+      // 先落用户意图再停：意图必须与用户点击一致，即使停止本身极少失败
+      await writeRemoteEnabled(memento, false);
+      return toggleRemoteBridge();
+    }
+    // 未运行但已持久开启 = 上一次监听失败（如端口占用）：本次点击是「关掉意图」，
+    // 不在这里自动重试——反复弹错比让用户先改端口更烦人。
+    if (readRemoteEnabled(memento)) {
+      await writeRemoteEnabled(memento, false);
+      return { ok: true };
+    }
+    // 未运行且未开启 = 用户想开：先落意图再启动（启动失败时意图保留，状态页如实显示原因）
+    await writeRemoteEnabled(memento, true);
+    return toggleRemoteBridge();
+  }
+  if (payload.action === 'set_listen_port') {
+    if (!memento) {
+      return { ok: false, message: vscode.l10n.t('Remote control settings are unavailable.') };
+    }
+    const port = await writeRemoteListenPort(memento, payload.port);
+    if (port === undefined) {
+      return {
+        ok: false,
+        message: vscode.l10n.t(
+          'Invalid port. Use an integer between 1024 and 65535 (for example 47831).',
+        ),
+      };
+    }
+    // 运行中改端口：立即「停 → 起」生效，禁止「下次启动才生效」造出双真源
+    if (getRemoteBridgeRuntime()?.mode !== 'lan') {
+      return {
+        ok: true,
+        message: vscode.l10n.t(
+          'Port saved. It takes effect the next time remote control is enabled.',
+        ),
+      };
+    }
+    await toggleRemoteBridge(); // 运行中 → 停（清运行时登记）
+    const started = await toggleRemoteBridge(); // 已停 → 按新端口起
+    if (!started.ok) return started;
+    return {
+      ok: true,
+      message: vscode.l10n.t(
+        'Bridge restarted on port {0}. Generate a new pairing code if the phone does not reconnect.',
+        String(port),
+      ),
+    };
+  }
   if (payload.action === 'set_public_address') {
     if (!memento) {
       return { ok: false, message: vscode.l10n.t('Public address storage is unavailable.') };

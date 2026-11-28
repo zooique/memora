@@ -65,6 +65,8 @@ export function createRemoteView({
   const modeText = root.querySelector<HTMLElement>('#remoteModeText');
   const addressText = root.querySelector<HTMLElement>('#remoteAddressText');
   const publicAddressInput = root.querySelector<HTMLInputElement>('#remotePublicAddressInput');
+  // 内网监听端口输入框（与对外地址是两个概念：这里是 PC 监听端口，外网端口在配对串里）
+  const listenPortInput = root.querySelector<HTMLInputElement>('#remoteListenPortInput');
   const fingerprintText = root.querySelector<HTMLElement>('#remoteFingerprintText');
   const pairingText = root.querySelector<HTMLElement>('#remotePairingText');
   const pairingLinkBox = root.querySelector<HTMLElement>('#remotePairingLinkBox');
@@ -265,6 +267,14 @@ export function createRemoteView({
           String(next.port ?? ''),
         ),
       );
+    } else if (next.enabled) {
+      // 已开启但没监听上（端口占用 / 工作区未受信任）：必须如实说原因，不能显示成「未开启」
+      setLine(
+        modeText,
+        next.listenError
+          ? l10n.t('Remote control is on, but the bridge could not start: {0}', next.listenError)
+          : l10n.t('Remote control is on, but the bridge is not listening yet.'),
+      );
     } else {
       setLine(modeText, l10n.t('Bridge is not running.'));
     }
@@ -286,17 +296,25 @@ export function createRemoteView({
     if (publicAddressInput && document.activeElement !== publicAddressInput) {
       publicAddressInput.value = next.publicAddress ?? '';
     }
+    // 端口回显同样只认宿主真值；键入中不覆盖（否则动作回推会吞掉输入）
+    if (listenPortInput && document.activeElement !== listenPortInput) {
+      listenPortInput.value =
+        next.configuredListenPort === undefined ? '' : String(next.configuredListenPort);
+    }
     renderMode(next);
     // 开关文案只从宿主回推的 mode 派生：页面不持有「用户点过什么」的第二份状态，
     // 也不做乐观翻转；启停结果由宿主回推的真值决定。
     if (toggleBtn) {
-      const enabled = next.mode !== 'off';
+      // 开关文案读宿主的「应处于开启」：只看 mode 会把「已开启但端口被占用」显示成未开启
+      const enabled = next.enabled;
       toggleBtn.textContent = enabled
         ? l10n.t('Disable remote control')
         : l10n.t('Enable remote control');
       toggleBtn.title = enabled
-        ? l10n.t('Stop the remote bridge for this window')
-        : l10n.t('Start the LAN bridge for this window');
+        ? l10n.t('Stop the remote bridge')
+        : next.configuredListenPort === undefined
+          ? l10n.t('Start the LAN bridge')
+          : l10n.t('Start the LAN bridge (port {0})', String(next.configuredListenPort));
     }
     // 口令到期即向宿主请求刷新（真值仍在宿主，页面只负责别把过期码留在屏上）
     scheduleExpiryRefresh(next.mode === 'lan' ? next.pairingExpiresAt : undefined);
@@ -344,6 +362,15 @@ export function createRemoteView({
         type: 'remote_settings',
         action: 'set_public_address',
         address: publicAddressInput?.value ?? '',
+      });
+      return;
+    }
+    if (action === 'set_listen_port') {
+      // 只上报原文；1024–65535 校验与落盘在宿主，失败时 finally 回推旧值复位输入框
+      vscode.postMessage({
+        type: 'remote_settings',
+        action: 'set_listen_port',
+        port: listenPortInput?.value ?? '',
       });
       return;
     }

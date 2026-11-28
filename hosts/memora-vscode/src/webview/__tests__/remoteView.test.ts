@@ -19,7 +19,16 @@ import type { RemoteSettingsStatus } from '../../shared/protocol.js';
  * @param over 覆盖字段
  */
 function baseStatus(over: Partial<RemoteSettingsStatus> = {}): RemoteSettingsStatus {
-  return { mode: 'off', devices: [], audit: [], ...over };
+  const mode = over.mode ?? 'off';
+  // 未显式指定 enabled 时按 mode 派生：运行中即「应处于开启」（与宿主口径一致）
+  return {
+    mode,
+    enabled: mode !== 'off',
+    configuredListenPort: 47831,
+    devices: [],
+    audit: [],
+    ...over,
+  };
 }
 
 /**
@@ -176,7 +185,7 @@ describe('remoteView', () => {
     const { el, postMessage } = mount();
     push(baseStatus());
     expect(el('remoteToggleBtn').textContent).toBe('Enable remote control');
-    expect(el('remoteToggleBtn').title).toBe('Start the LAN bridge for this window');
+    expect(el('remoteToggleBtn').title).toBe('Start the LAN bridge (port 47831)');
     (el('remoteToggleBtn') as HTMLButtonElement).click();
     expect(postMessage).toHaveBeenCalledWith({ type: 'remote_settings', action: 'toggle' });
 
@@ -186,7 +195,42 @@ describe('remoteView', () => {
 
     push(baseStatus({ mode: 'lan', address: '192.168.1.9', port: 4123 }));
     expect(el('remoteToggleBtn').textContent).toBe('Disable remote control');
-    expect(el('remoteToggleBtn').title).toBe('Stop the remote bridge for this window');
+    expect(el('remoteToggleBtn').title).toBe('Stop the remote bridge');
+  });
+
+  it('已开启但监听失败：如实显示原因，不渲染成「未开启」', () => {
+    const { el } = mount();
+    push(
+      baseStatus({
+        mode: 'off',
+        enabled: true,
+        listenError: '端口 47831 已被占用（可能另一个 VS Code 窗口已开启远程控制）',
+      }),
+    );
+    expect(el('remoteModeText').textContent).toContain('could not start');
+    expect(el('remoteModeText').textContent).toContain('47831');
+    // 意图仍是「开」：按钮必须给用户关掉的入口，而不是让人以为本来就没开
+    expect(el('remoteToggleBtn').textContent).toBe('Disable remote control');
+  });
+
+  it('内网监听端口：回显宿主真值，保存只上报原文', () => {
+    const { el, postMessage } = mount();
+    const input = el('remoteListenPortInput') as HTMLInputElement;
+    push(baseStatus({ mode: 'off', enabled: false, configuredListenPort: 50000 }));
+    expect(input.value).toBe('50000');
+
+    input.focus();
+    input.value = '50001';
+    // 键入中回推不吞输入
+    push(baseStatus({ mode: 'off', enabled: false, configuredListenPort: 50000 }));
+    expect(input.value).toBe('50001');
+
+    (el('remoteListenPortSaveBtn') as HTMLButtonElement).click();
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'remote_settings',
+      action: 'set_listen_port',
+      port: '50001',
+    });
   });
 
   it('局域网但地址未识别：如实说「拨不到」，不把 0.0.0.0 当可用地址', () => {

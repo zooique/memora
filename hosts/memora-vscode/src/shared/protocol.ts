@@ -355,8 +355,22 @@ export type RemoteBridgeModeDto = 'off' | 'loopback' | 'lan';
 export interface RemoteSettingsStatus {
   /** 当前桥模式 */
   mode: RemoteBridgeModeDto;
+  /**
+   * 远程控制是否「应处于开启」（运行中，或用户已持久开启但监听失败）
+   *
+   * 开关文案与翻转方向都读它：只看 `mode` 会把「已开启但端口被占用」显示成未开启（假态）。
+   */
+  enabled: boolean;
   /** 监听端口（`mode !== 'off'` 时有值） */
   port?: number;
+  /**
+   * 已保存的 LAN 监听端口（未配置时 = 推荐端口 47831）
+   *
+   * 页面输入框回显读它；运行中时与 `port` 同值（改端口会立即重启到新端口）。
+   */
+  configuredListenPort?: number;
+  /** 上次启动监听失败的原因（有值 = 已开启但没监听上；UI 必须如实显示，不得渲染成「已关闭」） */
+  listenError?: string;
   /** 主局域网地址（仅 LAN；回环档固定 127.0.0.1 不入本字段） */
   address?: string;
   /**
@@ -407,6 +421,13 @@ export type RemoteActionPayload =
    * 复用同一条远程设置消息的动作分流，不新增顶层通道。
    */
   | { action: 'set_public_address'; address: string }
+  /**
+   * 设置 LAN 监听端口（内网端口；与对外地址的「外网端口」是两个概念）
+   *
+   * 只上报原文，1024–65535 整数校验在宿主单点完成；运行中保存会「停 → 起」立即生效，
+   * 端口占用等失败由宿主如实回报（不静默回落随机端口）。
+   */
+  | { action: 'set_listen_port'; port: string }
   /** 复制配对连接串到系统剪贴板（口令敏感，只走用户主动复制，不回显到通知） */
   | { action: 'copy_pairing' }
   | { action: 'set_tier'; fingerprint: string; tier: RemoteDeviceTier }

@@ -16,6 +16,7 @@ vi.mock('vscode', () => ({
 
 vi.mock('../remoteBridgeHost.js', () => ({
   applyDeviceAction: vi.fn(),
+  getRemoteBridgeLastError: vi.fn(() => undefined),
   getRemoteBridgeRuntime: vi.fn(() => undefined),
   getRemoteLanHandle: vi.fn(() => undefined),
   regenerateLanPairingCode: vi.fn(),

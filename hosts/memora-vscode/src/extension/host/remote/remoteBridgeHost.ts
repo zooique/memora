@@ -63,6 +63,13 @@ import {
   type RemoteDeviceRecord,
 } from './remoteDevices.js';
 import { RemotePairing, type PairingChallenge } from './remotePairing.js';
+// 用户级监听偏好（是否开启 + 内网端口）：唯一真源，环境变量启动只读不回写
+import {
+  DEFAULT_REMOTE_LISTEN_PORT,
+  readRemoteEnabled,
+  readRemoteListenPort,
+  type RemotePrefsMemento,
+} from './remoteHostPrefs.js';
 import { RemoteFailureLimiter } from './remoteRateLimiter.js';
 import { RemoteAuditLog, type RemoteAuditEvent, type RemoteAuditSink } from './remoteAudit.js';
 import type { RemoteSecureServer } from './remoteSecureServer.js';
@@ -238,6 +245,20 @@ let activeRemoteBridge: ActiveRemoteBridgeRegistration | undefined;
 let startInFlight: Promise<RemoteBridge | undefined> | undefined;
 
 /**
+ * 最近一次启动监听失败的原因（进程内记忆，不是配置真值）
+ *
+ * 为什么需要：`enabled` 是持久化意图，监听失败时运行时登记仍是 `undefined`——
+ * 若状态只有 `mode` 一个字段，设置页会把「已开启但端口被占用」显示成「未开启」，
+ * 用户看到的是假态。这里只记录**事实**（何时失败、为什么），成功 / 停止即清空。
+ */
+let remoteBridgeLastError: string | undefined;
+
+/** 取最近一次监听失败原因（无失败 = undefined；设置页状态组装用） */
+export function getRemoteBridgeLastError(): string | undefined {
+  return remoteBridgeLastError;
+}
+
+/**
  * 设置页开关的宿主执行面（扩展激活期注册）
  *
  * 判据由宿主持有：`isRunning` 读运行时登记，`start/stop` 负责真实启停。
@@ -289,6 +310,8 @@ function registerActiveRemoteBridge(
 export async function stopActiveRemoteBridge(): Promise<void> {
   const registration = activeRemoteBridge;
   activeRemoteBridge = undefined;
+  // 用户主动停止 = 失败记忆失效（否则设置页会拿旧原因解释「已关闭」）
+  remoteBridgeLastError = undefined;
   if (!registration) return;
   try {
     await registration.bridge.stop();
@@ -410,7 +433,7 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
 
 /** 开发启动开关（缺省不启动；`1` 兼容旧值，等同 `loopback`） */
 export const REMOTE_BRIDGE_ENV = 'MEMORA_REMOTE_BRIDGE';
-/** 端口覆盖（缺省 0 = 系统分配；日志里会打印实际端口） */
+/** 端口覆盖（开发预设；用户面端口走设置页，持久值优先于它） */
 export const REMOTE_BRIDGE_PORT_ENV = 'MEMORA_REMOTE_BRIDGE_PORT';
 
 /** 桥档位（§19.3 profile 2 / profile 3） */
@@ -420,25 +443,81 @@ export type RemoteBridgeMode = 'loopback' | 'lan';
 const AUDIT_FILE_NAME = 'remote-audit.log';
 
 /**
- * 解析环境变量里的档位
+ * 解析启动档位
  *
- * 缺省 = 不启动（D1：入站端口风险最高，不默认开）。未知取值同样不启动（fail-closed），
- * 避免「写错一个词就静默绑了 LAN」。
+ * 优先级：显式参数（设置页开关 / 测试）> 环境变量预设 > 持久化的用户开启状态。
+ * 环境变量写错词仍然 fail-closed（不启动），不拿持久开关兜底——那会让人以为环境变量生效了。
+ * 持久开关只**读**不写：激活恢复不是用户动作，回写会让「环境预设」伪装成「用户意图」。
  */
-function resolveMode(modeOverride?: RemoteBridgeMode): { mode?: RemoteBridgeMode; raw?: string } {
+function resolveMode(
+  modeOverride?: RemoteBridgeMode,
+  memento?: RemotePrefsMemento,
+): { mode?: RemoteBridgeMode; raw?: string } {
   // 运行时开关显式传 LAN：用户在本页点开启就是「显式开启」，不再读启动期环境变量。
   if (modeOverride) return { mode: modeOverride };
   const raw = process.env[REMOTE_BRIDGE_ENV]?.trim().toLowerCase();
-  if (!raw) return {};
-  if (raw === '1' || raw === 'loopback') return { mode: 'loopback', raw };
-  if (raw === 'lan') return { mode: 'lan', raw };
-  return { raw };
+  if (raw) {
+    if (raw === '1' || raw === 'loopback') return { mode: 'loopback', raw };
+    if (raw === 'lan') return { mode: 'lan', raw };
+    return { raw };
+  }
+  // 无环境预设：恢复用户上次在设置页显式开启过的 LAN 状态（REMOTE-RECONNECT-1 修法 b）
+  if (memento && readRemoteEnabled(memento)) return { mode: 'lan', raw: 'enabled' };
+  return {};
 }
 
-/** 读端口环境变量（非法值回落到 0 = 系统分配） */
-function resolvePort(): number {
-  const rawPort = Number.parseInt(process.env[REMOTE_BRIDGE_PORT_ENV] ?? '0', 10);
-  return Number.isInteger(rawPort) && rawPort >= 0 && rawPort <= 65535 ? rawPort : 0;
+/**
+ * 读端口环境变量
+ *
+ * @returns 合法端口（0 = 系统分配）；未设置 / 非法值 = undefined（由各档自己兜底）
+ */
+function resolveEnvPort(): number | undefined {
+  const raw = process.env[REMOTE_BRIDGE_PORT_ENV];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const port = Number.parseInt(raw, 10);
+  return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : undefined;
+}
+
+/**
+ * LAN 监听端口优先级（纯函数，便于单测）
+ *
+ * 显式参数（测试 / 内部调用）> 设置页保存值 > 环境变量预设 > 推荐端口 47831。
+ * 为什么持久值排环境变量之前：用户面端口是设置页的事实，环境变量只是开发预设；
+ * 两者都在时以用户显式保存为准（否则「设置页显示 50000、实际监听 4123」= 双真源）。
+ *
+ * @param override  显式传入的端口（测试用；缺省不参与）
+ * @param persisted 设置页保存的端口（未配置 = undefined）
+ * @param envPort   环境变量预设（未设置 = undefined）
+ */
+export function resolveLanPortValue(
+  override: number | undefined,
+  persisted: number | undefined,
+  envPort: number | undefined,
+): number {
+  if (override !== undefined) return override;
+  if (persisted !== undefined) return persisted;
+  if (envPort !== undefined) return envPort;
+  return DEFAULT_REMOTE_LISTEN_PORT;
+}
+
+/**
+ * 把监听失败翻译成用户可读文案
+ *
+ * 端口占用必须显式点名「可能另一个窗口已开启远程控制」：固定端口后的常见后果，
+ * 静默回落随机端口会让手机档案再次失效（那道回退已按纪律移除）。
+ *
+ * @param err  监听抛出的异常
+ * @param port 尝试监听的端口
+ */
+export function describeListenError(err: unknown, port: number): string {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'EADDRINUSE') {
+    return `端口 ${port} 已被占用（可能另一个 VS Code 窗口已开启远程控制），请在「设置 → 远程控制」换一个端口后重试。`;
+  }
+  if (code === 'EACCES') {
+    return `没有权限监听端口 ${port}（1024 以下端口通常需要管理员权限），请改用 1024–65535 之间的端口。`;
+  }
+  return String(err);
 }
 
 /**
@@ -451,27 +530,31 @@ function resolvePort(): number {
  * 监听失败必须显式报错并保持未监听态（§16.2），故异常转成用户可见的警告，不静默吞。
  *
  * @param deps         宿主能力
- * @param hostEnv      扩展上下文（密钥 / 设备表 / 审计目录）
+ * @param hostEnv      扩展上下文（密钥 / 设备表 / 审计目录 / 用户偏好）
  * @param modeOverride 运行时开关显式指定的档位（缺省才读环境变量的启动预设）
+ * @param portOverride 显式监听端口（仅测试 / 内部调用；缺省走设置页保存值 → 环境预设 → 47831）
  * @returns 桥实例（未监听时返回 undefined）
  */
 export async function startRemoteBridge(
   deps: RemoteBridgeHostDeps,
   hostEnv: RemoteBridgeHostEnv,
   modeOverride?: RemoteBridgeMode,
+  portOverride?: number,
 ): Promise<RemoteBridge | undefined> {
   // 已在监听 / 正在启动时不重复开端口：开关的 isRunning 与这里同源。
   if (activeRemoteBridge) return activeRemoteBridge.bridge;
   if (startInFlight) return startInFlight;
-  const { mode, raw } = resolveMode(modeOverride);
+  // 持久开关只在「没有显式档位 / 没有环境预设」时才参与（见 resolveMode 注释）
+  const { mode, raw } = resolveMode(modeOverride, hostEnv.context.globalState);
   if (!mode) {
     if (raw) deps.log(`[REMOTE-BRIDGE] 未知开关值 ${raw}，不启动（可用：loopback / lan）`);
     return undefined;
   }
+  if (raw === 'enabled') deps.log('[REMOTE-BRIDGE] 恢复上次开启的远程控制（LAN 档）');
   const pending = (
     mode === 'loopback'
       ? startLoopbackBridge(deps, hostEnv.context)
-      : startLanBridge(deps, hostEnv.context)
+      : startLanBridge(deps, hostEnv.context, portOverride)
   ).finally(() => {
     startInFlight = undefined;
   });
@@ -491,7 +574,8 @@ async function startLoopbackBridge(
 ): Promise<RemoteBridge> {
   const bridge = new RemoteBridge(createRemoteBridgePorts(deps), {
     pcId: 'memora-loopback',
-    port: resolvePort(),
+    // 回环档只做开发验证：默认系统分配（0），环境变量可覆盖
+    port: resolveEnvPort() ?? 0,
     log: deps.log,
   });
   try {
@@ -499,6 +583,8 @@ async function startLoopbackBridge(
     // 运行时登记：回环档没有设备句柄，但「在监听」是设置页必须如实显示的事实
     const runtime = { mode: 'loopback' as const, port: started.port };
     remoteBridgeRuntime = runtime;
+    // 监听成功即清失败记忆：设置页不该继续显示上一次的失败原因
+    remoteBridgeLastError = undefined;
     registerActiveRemoteBridge(bridge, context, runtime);
     deps.log(`[REMOTE-BRIDGE] listening on 127.0.0.1:${started.port}（profile 2 · 仅开发验证）`);
     void vscode.window.showInformationMessage(
@@ -506,8 +592,10 @@ async function startLoopbackBridge(
     );
   } catch (err) {
     // 端口占用 / 权限不足：显式报错 + 保持未监听（禁止「失败但 UI 显示已连接」）
-    deps.log(`[REMOTE-BRIDGE] 启动失败: ${String(err)}`);
-    void vscode.window.showWarningMessage(`Memora 远程桥启动失败：${String(err)}`);
+    const message = describeListenError(err, resolveEnvPort() ?? 0);
+    remoteBridgeLastError = message;
+    deps.log(`[REMOTE-BRIDGE] 启动失败: ${message}`);
+    void vscode.window.showWarningMessage(`Memora 远程桥启动失败：${message}`);
   }
   return bridge;
 }
@@ -522,18 +610,26 @@ async function startLoopbackBridge(
  *
  * @param deps    宿主能力
  * @param context 扩展上下文
+ * @param portOverride 显式端口（测试 / 内部调用；缺省走设置页保存值 → 环境预设 → 47831）
  */
 async function startLanBridge(
   deps: RemoteBridgeHostDeps,
   context: vscode.ExtensionContext,
+  portOverride?: number,
 ): Promise<RemoteBridge | undefined> {
   const { log } = deps;
+  // 本次实际要监听的端口：固定端口是「重启后手机还能连」的前提（REMOTE-RECONNECT-1 修法 a）
+  const port = resolveLanPortValue(
+    portOverride,
+    readRemoteListenPort(context.globalState),
+    resolveEnvPort(),
+  );
   // §16.2 另两条硬前置之一：工作区未受信任 ⇒ 拒绝入站（不静默降级成只读）
   if (!vscode.workspace.isTrusted) {
-    log('[REMOTE-BRIDGE] 工作区未受信任，局域网档不启动');
-    void vscode.window.showWarningMessage(
-      'Memora 远程桥（局域网）未启动：当前工作区未受信任。请先信任工作区再重试。',
-    );
+    const message = '当前工作区未受信任，局域网档未启动。请先信任工作区再重试。';
+    remoteBridgeLastError = message;
+    log(`[REMOTE-BRIDGE] ${message}`);
+    void vscode.window.showWarningMessage(`Memora 远程桥（局域网）未启动：${message}`);
     return undefined;
   }
   let secure: RemoteSecureServer | undefined;
@@ -584,7 +680,7 @@ async function startLanBridge(
     secure = secureServer;
     const bridge = new RemoteBridge(createRemoteBridgePorts(deps), {
       pcId: `memora-lan-${identity.shortFp}`,
-      port: resolvePort(),
+      port,
       host: '0.0.0.0',
       server: secureServer.server,
       // 只有 LAN 档声明文件能力：它要求已配对档位（≥ send），回环档没有档位表、
@@ -626,6 +722,8 @@ async function startLanBridge(
     // 运行时登记（两种档位共用一份）：设置页据此显示「局域网 · 端口」
     const runtime = { mode: 'lan' as const, port: started.port };
     remoteBridgeRuntime = runtime;
+    // 监听成功即清失败记忆（设置页不再显示上一次的端口占用等旧原因）
+    remoteBridgeLastError = undefined;
     // ⑥ 监听成功后才生成口令并展示：TTL 从「用户看到」开始算
     const challenge = pairing.start();
     // 口令与身份必须同代：把启动时铸好的第一把身份绑定到刚生成的口令上。
@@ -673,8 +771,10 @@ async function startLanBridge(
     return bridge;
   } catch (err) {
     // 监听失败 / 身份材料不可用：显式报错 + 保持未监听（禁止「失败但 UI 显示已连接」）
-    log(`[REMOTE-BRIDGE] LAN 档启动失败: ${String(err)}`);
-    void vscode.window.showWarningMessage(`Memora 远程桥（局域网）启动失败：${String(err)}`);
+    const message = describeListenError(err, port);
+    remoteBridgeLastError = message;
+    log(`[REMOTE-BRIDGE] LAN 档启动失败: ${message}`);
+    void vscode.window.showWarningMessage(`Memora 远程桥（局域网）启动失败：${message}`);
     await secure?.close().catch(() => undefined);
     return undefined;
   }
