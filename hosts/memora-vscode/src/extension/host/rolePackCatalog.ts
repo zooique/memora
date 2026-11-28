@@ -104,8 +104,9 @@ export interface RolePackCatalogTarget {
 /**
  * 把目录编目挂到面板（宿主装配点只留一行调用，reader 构造留在本模块）
  *
- * 草稿页另需「按名取角色包技能」时，用 {@link createRolePackLoader} 单独构造，
- * 由装配点的 `DraftConfigSurface` 消费——编目与技能枚举两条注入面各有归属，不混成一个方法。
+ * 草稿页另需「按名取角色包技能」、设置页冷启动另需「列角色 / 读详情 / 存策略」时，
+ * 用 {@link createRolePackLoader} 单独构造，由装配点消费——编目与目录加载两条注入面
+ * 各有归属，不混成一个方法。
  *
  * @param target 支持挂载的面板实例（测试可传最小替身）
  * @param dirs 三处目录（与装配期注入同源）

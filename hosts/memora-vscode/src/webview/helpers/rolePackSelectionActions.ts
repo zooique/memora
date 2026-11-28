@@ -17,11 +17,6 @@ import { writeErrorText, writeSetting } from '../../extension/settingsWrite.js';
 import type { RolePackCatalogReader } from '../../extension/host/newSessionRolePack.js';
 import { UNVERIFIED_ROLE_PACK_TEXT } from '../../extension/host/sessionRolePack.js';
 
-/** 角色包管理器的最小读面（只用到存在性查询；不引入 Agent 全类型） */
-interface RolePackDirectory {
-  get?(packName: string): unknown;
-}
-
 /** 两个动作共用的投递 / 刷新面（面板注入；本模块不持有任何状态） */
 export interface RolePackActionDeps {
   /** 发送一条 notice（与面板同一投递通道） */
@@ -33,12 +28,13 @@ export interface RolePackActionDeps {
 /** 草稿期选择的额外依赖（读写桥由面板在装配时注入） */
 export interface DraftRolePackActionDeps extends RolePackActionDeps {
   /**
-   * 已登记实例的角色目录（只读、不装配；null/undefined = 无可校验目录）
+   * 角色包目录编目读面（与建会话 / 设为默认同一份，见 `rolePackCatalog.ts`）
    *
-   * 草稿态没有 Agent 可直接问，且其角色列表本身就是从该实例投影出来的——
-   * 无实例时列表为空、用户根本无从选择，故此处保留实例读面（与列表同源）。
+   * 冷启动没有 Agent 可直接问，而编目**不依赖任何已装配实例**——旧实现把草稿选择
+   * 绑在「已登记实例」上，首装用户必须先发一条消息让 Agent 装配出来才能选角色。
+   * 未注入 = 读不到，如实失败（不得乐观放行）。
    */
-  peekRolePackManager(): RolePackDirectory | null | undefined;
+  readRolePackCatalog?: RolePackCatalogReader;
   /** 草稿读写桥是否就绪（false = 没有记录选择的地方，必须如实失败） */
   hasDraftBridge: boolean;
   /** 把选择写进草稿内存（不落盘） */
@@ -59,8 +55,9 @@ export interface DefaultRolePackActionDeps extends RolePackActionDeps {
 /**
  * 草稿期角色选择（activateRole 的草稿分支）
  *
- * 存在性判据 = 已登记实例的 `rolePackManager.get`（与真实会话同一条内核目录，宿主不另写）；
- * 只读、不装配。无任何已登记实例时无法校验 ⇒ 如实失败（不允许「先记下、建会话时才炸」）；
+ * 存在性判据 = 角色包目录编目（与建会话 / 设为默认同一读面）：冷启动无任何已装配实例
+ * 时它照样可读，因此首装用户不必「先发一条消息让 Agent 装配出来」就能选角色。
+ * 编目读不到（未注入 / 目录异常）⇒ 如实失败，不允许「先记下、建会话时才炸」；
  * 读写桥未注入时同理 ⇒ 返回 false（没有记录选择的地方，就不能报成功）。
  *
  * @param deps 面板注入的依赖
@@ -83,18 +80,16 @@ export async function selectDraftRolePack(
     });
     return false;
   }
-  const rpm = deps.peekRolePackManager();
-  if (!rpm) {
+  const catalog = deps.readRolePackCatalog ? await deps.readRolePackCatalog() : null;
+  if (!catalog) {
     deps.post({
       type: 'notice',
       level: 'error',
-      message: vscode.l10n.t(
-        'No role pack directory is available to verify in the draft (no session is assembled yet). Send a message first, then choose.',
-      ),
+      message: vscode.l10n.t(UNVERIFIED_ROLE_PACK_TEXT),
     });
     return false;
   }
-  if (!rpm.get?.(name)) {
+  if (!catalog.has(name)) {
     deps.post({
       type: 'notice',
       level: 'error',

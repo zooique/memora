@@ -21,7 +21,7 @@
  */
 import * as vscode from 'vscode';
 const { l10n } = vscode; // 通知文案 l10n（切片 2，ADR-042）：短引用省折行租金
-import type { Agent, ArchiveMode, MemoryInspector } from '@zooique/memora';
+import type { Agent, ArchiveMode, MemoryInspector, RolePackManager } from '@zooique/memora';
 import { hasActiveSuperseder } from '@zooique/memora';
 import type { ProviderStore } from '../../extension/providers/providerStore.js';
 // 会话存储（角色切换成功后按会话落盘；只用 updateSessionMeta 这一写点）
@@ -38,7 +38,12 @@ import { MemoraChatViewProvider } from './chatPanel.js';
 import { buildHtml } from './settingsPanelHtml.js';
 import { refreshUserRolePacksFlow, refreshUserSkillsFlow } from './userAssetRefresh.js';
 // 用户级「新建会话默认角色包」的单点读口（配置键只在那里被读取）
-import { readDefaultRolePackSetting } from '../../extension/host/rolePackDefault.js';
+import {
+  readDefaultRolePackSetting,
+  resolveDraftRolePackName,
+} from '../../extension/host/rolePackDefault.js';
+// 禁用集唯一读点（与草稿技能聚合同源）：冷启动无 Agent 时切换开关仍写回同一配置键
+import { readDisabledSkills } from '../../extension/host/skillSync.js';
 import { toNoticeText } from '../../extension/host/noticeText.js';
 // 模态确认框唯一入口（禁自开 showWarningMessage + modal: true，见 scripts/verify-modal-cancel.mjs 严闸）
 import { confirmModal } from '../../extension/host/ui/confirmModal.js';
@@ -48,7 +53,6 @@ import type {
   McpWriteAckDto,
   MemoryItemDto,
   MemoryStatsDto,
-  SkillDto,
   WebviewToExtensionMessage,
 } from '../../shared/protocol.js';
 // MCP 运行时状态（MCP 选项卡的观察面；真源 = 已应用配置 ∪ 运行态 ∪ 失败表）
@@ -109,19 +113,19 @@ import {
 import { selectDraftRolePack, setDefaultRolePack } from '../helpers/rolePackSelectionActions.js';
 // 角色包目录编目读面（与建会话同一份；类型来自决策模块，实现在 extension/host/rolePackCatalog.ts）
 import type { RolePackCatalogReader } from '../../extension/host/newSessionRolePack.js';
+// 技能数据源（有 Agent / 冷启动两态唯一入口：列表、正文共用同一份来源拼装）
 import {
-  findUnmatchedDisabled,
-  listVisibleSkills,
-  resolveSkill,
-} from '../../extension/host/skillAggregation.js';
-// 角色包来源层的判据单点（内部走 normalize + sep 边界；与主控 list_role_packs 共用）
-import { rolePackSourceOf } from '../../extension/host/rolePackCatalog.js';
+  loadPanelSkills,
+  resolvePanelSkillContent,
+  type PanelSkillSource,
+} from '../helpers/panelSkillList.js';
+// 角色包来源层 / 冷启动加载器类型（与草稿页同一扫描器；本面板只持有注入的 loader）
+import { rolePackSourceOf, type RolePackLoader } from '../../extension/host/rolePackCatalog.js';
 // 项目级 → 用户级复制编排层（执行面 = zipImport 的事务化原语，本面板只分发）
 import { copyProjectRolePackToUser, copyProjectSkillToUser } from './assetCopyToUser.js';
-// 内核常量与键面/校验入口（宿主不复制字面量，SSOT 单一来源）：
-//   BUILTIN_FALLBACK_PACK — 兜底契约包名，随内核包分发，宿主 UI 禁删标记；
-//   validateManifestText  — 角色包保存前校验入口（宿主不重写判据，校验失败不写盘）。
-import { BUILTIN_FALLBACK_PACK, validateManifestText } from '@zooique/memora';
+// 内核校验入口（宿主不复制判据，校验失败不写盘）：
+//   validateManifestText — 角色包保存前的 manifest 校验（SSOT = 内核导出）
+import { validateManifestText } from '@zooique/memora';
 // 角色包 manifest 原文读写（详情弹窗初值 + 全量保真写回的真源是文件原文，不是装配值）
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -162,6 +166,8 @@ export class MemoraSettingsPanel {
    * 未注入 ⇒ 视同「读不到」，如实失败（不得乐观放行）。
    */
   private _readRolePackCatalog: RolePackCatalogReader | undefined;
+  /** 角色包冷启动加载器（无已装配实例时现读目录；与草稿页技能枚举同一扫描器） */
+  private _loadRolePackManager: RolePackLoader | undefined;
   /** Agent 懒装配工厂（由 extension 注入，与 chat 面板同一 `AgentRegistry` 取用面） */
   private _getAgent: ((projectPath: string) => Promise<Agent>) | undefined;
   /** 会话存储（角色切换成功后写回该会话的 `activeRolePackName`；extension 注入） */
@@ -265,6 +271,16 @@ export class MemoraSettingsPanel {
   /** 注入角色包目录编目读面（与建会话同一份；不注入 = 无法校验，如实失败） */
   public setRolePackCatalog(reader: RolePackCatalogReader): void {
     this._readRolePackCatalog = reader;
+  }
+
+  /**
+   * 注入角色包冷启动加载器（与草稿页技能枚举同一扫描器）
+   *
+   * 首装草稿页没有 Agent 可问：角色列表 / 详情 / 保存都经它现读目录，
+   * 不再要求「先发一条消息让 Agent 装配出来」。
+   */
+  public setRolePackLoader(loader: RolePackLoader): void {
+    this._loadRolePackManager = loader;
   }
 
   /** 注入全局状态（Memento；角色激活态已改为会话级，不再经此持久化） */
@@ -468,8 +484,10 @@ export class MemoraSettingsPanel {
       const ok = await this.activateRole(msg.name);
       if (ok) {
         void vscode.commands.executeCommand(`${MemoraChatViewProvider.viewType}.focus`);
-        const agent = await this.ensureAgent();
-        const meta = agent?.rolePackManager?.listMeta().find((m) => m.name === msg.name);
+        // 与角色列表同一读取面：冷启动（草稿无 Agent）也能取到角色包自带的 handoffPrompt
+        const meta = (await this.rolePackManagerForRead())
+          ?.listMeta()
+          .find((m) => m.name === msg.name);
         const displayName = meta?.displayName ?? msg.name;
         // 预填衔接文本：角色包自洽声明 handoffPrompt 优先（作者定制特色接手话术），
         // 缺省回退通用话术。SSOT：提示词真理源在角色包 meta（内核透传），宿主仅兜底，
@@ -830,6 +848,9 @@ export class MemoraSettingsPanel {
    */
   private async ensureAgent(): Promise<Agent | undefined> {
     if (!this._getAgent) return undefined;
+    // 冷启动（草稿 + 无任何可归属会话）：首装用户还没发第一条消息，装配必然无会话可用。
+    // 这不是故障 ⇒ 不弹「assembly failed」，数据面按空态 / 冷启动来源展示。
+    if (this._isDraftSession?.() && !this._resolveSessionId?.()) return undefined;
     const ws = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!ws) {
       void vscode.window.showWarningMessage(l10n.t('Memora: open a workspace first'));
@@ -901,7 +922,9 @@ export class MemoraSettingsPanel {
   private selectDraftRolePack(name: string): Promise<boolean> {
     return selectDraftRolePack(
       {
-        peekRolePackManager: () => this._peekAgent?.(this._resolveSessionId?.())?.rolePackManager,
+        // 校验真源 = 目录编目（与建会话同一读面）：冷启动无实例同样可校验，
+        // 不再要求「先发一条消息让 Agent 装配出来」
+        readRolePackCatalog: this._readRolePackCatalog,
         hasDraftBridge: !!this._draftRolePackAccess,
         setDraftRolePackName: (value) => this._draftRolePackAccess?.setName(value),
         post: (message) => this.post(message),
@@ -934,7 +957,7 @@ export class MemoraSettingsPanel {
   /** 切换激活角色包（SSOT：roles_set_active 与 roles_handoff 共用），返回是否成功 */
   private async activateRole(name: string): Promise<boolean> {
     // 草稿期（2026-11-07 用户否掉「不可切换」初版）：只写草稿内存，落盘随建会话的 meta 一次完成。
-    // 存在性判据取已登记实例的 `rolePackManager`（与真实会话同一条内核目录），**不装配任何会话**、
+    // 存在性判据取角色包目录编目（与建会话同一读面，冷启动无实例同样可校验），**不装配任何会话**、
     // 不写 globalState；必须在 ensureAgent 之前——命令路径会把「当前会话」解析成上一个停留会话，
     // 放行就会把角色切到**错误的会话**上（静默改错目标）。
     if (this._isDraftSession?.()) return this.selectDraftRolePack(name);
@@ -1005,8 +1028,8 @@ export class MemoraSettingsPanel {
    * 回填保存会把默认值固化成显式声明（红线 1），故必须读文件。
    */
   private async handleRolesDetail(name: string): Promise<void> {
-    const agent = await this.ensureAgent();
-    const rpm = agent?.rolePackManager;
+    // 与角色列表同一读取面：冷启动也走目录加载器（无 Agent 时不再报「Agent is not ready」）
+    const rpm = await this.rolePackManagerForRead();
     if (!rpm) {
       this.post({
         type: 'notice',
@@ -1054,8 +1077,8 @@ export class MemoraSettingsPanel {
     name: string,
     strategy: Record<string, Record<string, unknown>>,
   ): Promise<void> {
-    const agent = await this.ensureAgent();
-    const rpm = agent?.rolePackManager;
+    // 与角色列表同一读取面：冷启动也走目录加载器（编辑的是文件，不需要会话装配）
+    const rpm = await this.rolePackManagerForRead();
     if (!rpm) {
       this.post({
         type: 'notice',
@@ -1135,18 +1158,47 @@ export class MemoraSettingsPanel {
     }
   }
 
+  /** 「即将生效」的角色包名：草稿期 = 草稿选择 ?? 用户默认 ?? 兜底包；非草稿 = 用户默认链 */
+  private draftRolePackName(): string {
+    if (this._isDraftSession?.() !== true) return resolveDraftRolePackName();
+    return this._draftRolePackAccess?.getName() ?? resolveDraftRolePackName();
+  }
+
+  /**
+   * 角色包读取面（列表 / 详情 / 保存共用）
+   *
+   * 草稿期**不得** ensureAgent（命令路径会把「当前会话」解析成上一个停留会话，白白装配它）：
+   * 已登记实例只读优先；首装没有任何实例时退回目录加载器（现读扫描，与草稿页同一份）。
+   * 非草稿装配失败（如缺 LLM）时同样退回加载器——角色目录与「能否对话」是两件事。
+   */
+  private async rolePackManagerForRead(): Promise<RolePackManager | undefined> {
+    const draft = this._isDraftSession?.() === true;
+    const agent = draft ? this._peekAgent?.(this._resolveSessionId?.()) : await this.ensureAgent();
+    return (
+      agent?.rolePackManager ??
+      (await this._loadRolePackManager?.(this.draftRolePackName())) ??
+      undefined
+    );
+  }
+
+  /** 技能数据源拼装（列表与正文共用：两处各拼一份必然出现「列表有、点开没有」的分叉） */
+  private skillSource(agent: Agent | undefined): PanelSkillSource {
+    return {
+      agent,
+      configDir: this._configDir,
+      userSkillsDir: this._userSkillsDir ?? '',
+      projectSkillsDir: this._projectSkillsDir,
+      rolePackName: this.draftRolePackName(),
+      loadRolePackManager: this._loadRolePackManager,
+    };
+  }
+
   private async loadRoles(): Promise<void> {
-    // 草稿期：**不得** ensureAgent（命令路径会把「当前会话」解析成上一个停留会话，白白装配它）。
-    // 目录只读已登记实例；当前角色 = 草稿选择 ?? 内核兜底契约包（**不是** packs[0]，那是第二份回落真源）。
-    if (this._isDraftSession?.()) {
-      this.postRoleList(
-        this._peekAgent?.(this._resolveSessionId?.())?.rolePackManager,
-        this._draftRolePackAccess?.getName() ?? BUILTIN_FALLBACK_PACK,
-      );
-      return;
-    }
-    const agent = await this.ensureAgent();
-    this.postRoleList(agent?.rolePackManager);
+    // 冷启动（首装草稿页）也必须有列表：读面由 rolePackManagerForRead 统一决定（实例 → 目录加载器）。
+    this.postRoleList(
+      await this.rolePackManagerForRead(),
+      this._isDraftSession?.() === true ? this.draftRolePackName() : undefined,
+    );
   }
 
   /**
@@ -1402,42 +1454,10 @@ export class MemoraSettingsPanel {
 
   /** 加载并推送三源技能清单（系统内置 / 启用角色包 / 用户目录，统一由 skillAggregation 聚合；含健康校验） */
   private async loadSkills(): Promise<void> {
-    const agent = await this.ensureAgent();
-    if (!agent || !this._configDir) {
-      this.post({ type: 'skills_loaded', skills: [] });
-      return;
-    }
-    const skills = listVisibleSkills({
-      agent,
-      configDir: this._configDir,
-      userSkillsDir: this._userSkillsDir ?? '',
-      projectSkillsDir: this._projectSkillsDir,
-    });
-    // 写→验→用：对带 filePath 的技能（builtin/user）逐项健康校验叠加 health/issues；
-    // 角色包技能无绝对路径，本轮不校验（按可用处理）。error 技能 UI 标「未生效」且内核 buildSkillList 已过滤不注入 LLM。
-    const sm = agent.skills;
-    const validated: SkillDto[] = await Promise.all(
-      skills.map(async (s) => {
-        if (!s.filePath || !sm) return { ...s };
-        try {
-          const v = await sm.validateFile(s.filePath);
-          return {
-            ...s,
-            health: v.ok ? (v.issues.length > 0 ? 'warn' : 'ok') : 'error',
-            issues: v.issues.map((i) => ({ level: i.level, message: i.message })),
-          };
-        } catch {
-          return { ...s };
-        }
-      }),
-    );
-    // 禁用集里「未找到需要禁用的技能」的名字（非阻断提示，只进 UI）。
-    // 判定复用**同一份** `skills` 聚合结果（与 UI 展示同名集），不自造第二份名单。
-    const unmatchedDisabled = findUnmatchedDisabled(
-      sm?.disabledSkillNames ?? [],
-      skills.map((s) => ({ name: s.name }) as SkillDto),
-    );
-    this.post({ type: 'skills_loaded', skills: validated, unmatchedDisabled });
+    // 草稿期不装配 Agent：冷启动来源由 panelSkillList 统一选择（与对话草稿页同一份三源聚合）
+    const agent = this._isDraftSession?.() === true ? undefined : await this.ensureAgent();
+    const { skills, unmatchedDisabled } = await loadPanelSkills(this.skillSource(agent));
+    this.post({ type: 'skills_loaded', skills, unmatchedDisabled });
   }
 
   /**
@@ -1464,25 +1484,18 @@ export class MemoraSettingsPanel {
    * chat/settings 双通道 refreshSkillList），面板不做本地乐观翻转、以 skills_loaded
    * 回推刷新为准。
    *
-   * 新数组基数 = 内核 `disabledSkillNames`（**实际生效集**，真源），**不重读**宿主配置副本
-   * ——两源会在 reloadConfig 重设禁用集后分叉。开关只做增量增/删：
-   * 禁用 → 补名；启用 → 移名。
+   * 新数组基数 = 内核 `disabledSkillNames`（**实际生效集**，真源）；冷启动（草稿无 Agent）
+   * 没有内核生效集，退回同一读点 `readDisabledSkills()`（与草稿技能聚合共用，不另读一份配置）。
+   * 开关只做增量增/删：禁用 → 补名；启用 → 移名。
    *
    * @param name 技能名（仅全局池 builtin/user；rolepack 免疫禁用集，不发送本消息）
    * @param disabled 目标态：true = 禁用
    */
   private async toggleSkillDisabled(name: string, disabled: boolean): Promise<void> {
-    const agent = await this.ensureAgent();
-    if (!agent?.skills) {
-      this.post({
-        type: 'notice',
-        level: 'error',
-        message: l10n.t('Memora Agent is not ready; cannot toggle the skill disabled state'),
-      });
-      return;
-    }
+    // 冷启动不装配 Agent：直接写回配置，内核下次装配按同一键生效
+    const agent = this._isDraftSession?.() === true ? undefined : await this.ensureAgent();
     // 增量增/删（base 为只读快照，不改数组内容直接得出 next）
-    const base = agent.skills.disabledSkillNames;
+    const base = agent?.skills?.disabledSkillNames ?? readDisabledSkills();
     const next = disabled
       ? base.includes(name)
         ? base
@@ -1517,13 +1530,10 @@ export class MemoraSettingsPanel {
    * 本方法只取正文交给 webview 渲染，不自写两级回退。
    */
   private async readSkillContent(skillName: string): Promise<void> {
-    const agent = await this.ensureAgent();
-    if (!agent) {
-      this.post({ type: 'skill_content', skillName, content: '' });
-      return;
-    }
-    const resolved = await resolveSkill(agent, skillName);
-    this.post({ type: 'skill_content', skillName, content: resolved?.content ?? '' });
+    // 与列表同一数据源：草稿期不装配 Agent，冷启动由 panelSkillList 用独立管理器解析正文
+    const agent = this._isDraftSession?.() === true ? undefined : await this.ensureAgent();
+    const content = await resolvePanelSkillContent(this.skillSource(agent), skillName);
+    this.post({ type: 'skill_content', skillName, content });
   }
 
   /** 在系统文件管理器中打开指定目录（revealFileInOS 失败回退 showItemInFolder；供技能/角色包目录共用，SSOT 消除重复） */

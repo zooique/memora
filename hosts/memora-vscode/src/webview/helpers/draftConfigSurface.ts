@@ -12,7 +12,7 @@
  * 禁用集走宿主唯一读点（`skillSync.readDisabledSkills`），面板不再各读一份配置。
  * 降级：任一源读不到 ⇒ 该源为空（不清屏、不报错）——配置面读不到 ≠ 会话坏了。
  */
-import { SkillManager } from '@zooique/memora';
+import { SkillManager, type RolePackManager } from '@zooique/memora';
 import type { SkillDto } from '../../shared/protocol.js';
 import type { RolePackLoader } from '../../extension/host/rolePackCatalog.js';
 import { listVisibleSkills } from '../../extension/host/skillAggregation.js';
@@ -55,14 +55,31 @@ async function loadGlobalSkills(deps: DraftConfigSurfaceDeps): Promise<SkillMana
 }
 
 /**
+ * 装载无 Agent 的两类技能源（全局池管理器 + 当前角色包管理器）
+ *
+ * 供「技能清单聚合」与「技能正文解析」共用：两处都必须拿到同一形状的源，
+ * 各建一套加载序列必致「列表里有、点开却没有」的分叉。
+ *
+ * @param deps 全部来源（见 {@link DraftConfigSurfaceDeps}）
+ * @returns 两个管理器；各自读不到时对应项为 null（调用方按「该源为空」降级）
+ */
+export async function buildColdSkillSources(deps: DraftConfigSurfaceDeps): Promise<{
+  skills: SkillManager | null;
+  rolePackManager: RolePackManager | null;
+}> {
+  const skills = await loadGlobalSkills(deps);
+  const rolePackManager = await deps.loadRolePackManager(deps.rolePackName);
+  return { skills, rolePackManager };
+}
+
+/**
  * 草稿页技能清单（与设置页 / 会话页同一份 `listVisibleSkills` 口径）
  *
  * @param deps 全部来源（见 {@link DraftConfigSurfaceDeps}）
  * @returns 技能 DTO 列表（含 `layer` / `disabled` / 覆盖事实）；两源都为空时返回空数组
  */
 export async function buildDraftSkillList(deps: DraftConfigSurfaceDeps): Promise<SkillDto[]> {
-  const skills = await loadGlobalSkills(deps);
-  const rolePackManager = await deps.loadRolePackManager(deps.rolePackName);
+  const { skills, rolePackManager } = await buildColdSkillSources(deps);
   return listVisibleSkills({
     // 草稿没有 Agent：用两个独立管理器提供与会话页相同的技能源形状
     agent: { skills, rolePackManager },

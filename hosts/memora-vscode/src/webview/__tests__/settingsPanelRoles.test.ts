@@ -23,14 +23,14 @@ import * as vscode from 'vscode';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { Agent } from '@zooique/memora';
 // 默认包判据真源 = 内核导出常量（装配 §4.1 单链实际生效值）；测试不硬编码包名，改名即随内核走
-import { BUILTIN_FALLBACK_PACK } from '@zooique/memora';
+import { BUILTIN_FALLBACK_PACK, type RolePackManager } from '@zooique/memora';
 import { MemoraSettingsPanel } from '../panels/settingsPanel.js';
 
 // 可观测的 workspace 配置 mock（vi.hoisted：vi.mock 工厂被提升到文件顶部，闭包外变量
 // 必须先提升声明，否则工厂内引用报错）。get/update 供 toggleSkillDisabled 用例断言；
 // createWebviewPanel 供 switchTab 导航兜底块（open 单例路径）驱动 panel 装配。
 const vscodeConfigMock = vi.hoisted(() => ({
-  cfgGet: vi.fn(() => undefined),
+  cfgGet: vi.fn((_key?: string, _def?: unknown): unknown => undefined),
   cfgUpdate: vi.fn(),
   createWebviewPanel: vi.fn(),
 }));
@@ -51,7 +51,8 @@ vi.mock('vscode', () => ({
   workspace: {
     workspaceFolders: [{ uri: { fsPath: '/mock/workspace' } }],
     getConfiguration: vi.fn(() => ({
-      get: vscodeConfigMock.cfgGet,
+      // 与真实 VSCode 同语义：配置缺失时返回调用方给的默认值（禁用集读点依赖默认 []）
+      get: (key: string, def?: unknown) => vscodeConfigMock.cfgGet(key, def) ?? def,
       update: vscodeConfigMock.cfgUpdate,
     })),
   },
@@ -427,19 +428,21 @@ describe('settingsPanel.toggleSkillDisabled —— 技能启停开关', () => {
     ]);
   });
 
-  it('Agent 未装配（无 skills）→ 拒绝并提示错误，不写配置', async () => {
+  it('冷启动无 Agent（无 skills）→ 仍按同一配置读点写回，不报「未就绪」', async () => {
+    // 真机缺陷回归：技能列表在冷启动可见后，开关不能把「还没发首条消息」误报成系统故障。
     const agent = { on: vi.fn(), off: vi.fn() } as unknown as Agent;
     const { provider, posted } = setup(agent);
 
     await handleToggle(provider, 'b', true);
 
-    expect(vscodeConfigMock.cfgUpdate).not.toHaveBeenCalled();
+    // 基数 = 同一读点 readDisabledSkills（配置 mock 未设置 ⇒ 空数组），禁用 = 补名后整组写回
+    expect(vscodeConfigMock.cfgUpdate).toHaveBeenCalledWith(
+      'disabledSkills',
+      ['b'],
+      vscode.ConfigurationTarget.Global,
+    );
     expect(notices(posted)).toEqual([
-      {
-        type: 'notice',
-        level: 'error',
-        message: 'Memora Agent is not ready; cannot toggle the skill disabled state',
-      },
+      { type: 'notice', level: 'info', message: 'Disabled skill "b"' },
     ]);
   });
 });
@@ -567,7 +570,7 @@ describe('settingsPanel.refreshRolePacks —— 角色包刷新链路', () => {
     expect(msgs[0]?.message).toContain('fell back to the default pack');
   });
 
-  it('Agent 未装配（无 rolePackManager）→ 错误提示，不调 resync、不下发列表', async () => {
+  it('Agent 未装配（无 rolePackManager）→ 降级为只重推列表，不报未就绪', async () => {
     const posted: { type: string; level?: string; message?: string }[] = [];
     const agent = { on: vi.fn(), off: vi.fn() } as unknown as Agent;
     const provider = new MemoraSettingsPanel({} as never, {} as never);
@@ -585,14 +588,9 @@ describe('settingsPanel.refreshRolePacks —— 角色包刷新链路', () => {
 
     await refresh(provider);
 
-    expect(notices(posted)).toEqual([
-      {
-        type: 'notice',
-        level: 'error',
-        message: 'The role-pack system is not ready; cannot refresh',
-      },
-    ]);
-    expect(posted.some((m) => m.type === 'roles_loaded')).toBe(false);
+    // 冷启动没有 Agent：目录读取面本就是现读 ⇒ 重推列表即真实刷新，不把「未发首条消息」当故障
+    expect(notices(posted)).toEqual([]);
+    expect(posted.some((m) => m.type === 'roles_loaded')).toBe(true);
   });
 });
 
@@ -1168,12 +1166,13 @@ describe('settingsPanel.switchTab —— 导航落点兜底（不可投递时只
  * 草稿期角色切换（2026-11-07 用户否掉初版「草稿期不可切换」后重定）
  *
  * 草稿没有会话 id、没有 Agent，但角色目录与切换**都不是新通道**：
- *   - 目录 = 已登记实例的 `rolePackManager`（与真实会话同一条内核判据，只读、不装配）；
+ *   - 目录 = 角色包目录编目（与建会话 / 设为默认同一读面）或已登记实例的 `rolePackManager`；
+ *     编目不依赖任何已装配实例 ⇒ 首装用户不必先发一条消息就能选角色；
  *   - 选择只写草稿内存（经 extension 注入的读写桥），落盘随建会话那一次
  *     `updateSessionMeta`（硬判据见 `chatPanelSessionAgents.test.ts` 的草稿选包用例）。
  *
  * 本组钉住四件事：① 成功 = 写桥 setName + roles_loaded 高亮所选 + **全程不装配**；
- * ② 不存在的包 = 失败并告知；③ 无已登记实例 = 如实失败（不装配、不静默记下）；
+ * ② 不存在的包 = 失败并告知；③ 编目读不到 = 如实失败（不装配、不静默记下）；
  * ④ 未选时「当前角色」= 内核兜底包（**不是**列表第一个——那是第二份回落真源）。
  */
 describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
@@ -1203,10 +1202,11 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
   }
 
   /** 造草稿态 provider：isDraftSession 恒 true；peekAgent = 已登记实例（undefined = 无实例）。
+   *  `catalog` 注入角色包编目（null = 读不到；undefined = 未注入）。
    *  `injectBridge: false` 模拟 extension 未注入读写桥（生产缺陷形态：没有记录选择的地方）。 */
   function draftSetup(
     peeked: Agent | undefined,
-    opts: { injectBridge?: boolean } = {},
+    opts: { injectBridge?: boolean; catalog?: string[] | null } = {},
   ): {
     provider: MemoraSettingsPanel;
     posted: { type: string; level?: string; message?: string }[];
@@ -1231,6 +1231,10 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
       () => true,
     );
     provider.setGlobalState({ get: () => undefined, update: vi.fn() } as never);
+    // 草稿选择的存在性校验面 = 目录编目（与建会话同一读面）
+    if (opts.catalog !== undefined) {
+      provider.setRolePackCatalog(async () => (opts.catalog ? new Set(opts.catalog) : null));
+    }
     // 默认注入（生产接线正常形态）；`injectBridge: false` 只在「桥未注入」用例里用
     if (opts.injectBridge !== false) provider.setDraftRolePackAccess({ getName, setName });
     (provider as unknown as { _panel: unknown })._panel = {
@@ -1246,7 +1250,9 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
 
   it('选有效包 → 成功、写草稿桥、roles_loaded 高亮所选；全程不装配也不调内核切换入口', async () => {
     const { agent, switchRolePack } = draftAgentStub(['代码助手', '只读项目顾问']);
-    const { provider, posted, setName, getAgent } = draftSetup(agent);
+    const { provider, posted, setName, getAgent } = draftSetup(agent, {
+      catalog: ['代码助手', '只读项目顾问'],
+    });
 
     const ok = await activateRole(provider, '只读项目顾问');
 
@@ -1263,9 +1269,26 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
     expect(loaded.activeName).toBe('只读项目顾问');
   });
 
+  it('冷启动无已登记实例 + 编目可读 → 选中成功（不再要求先发一条消息）', async () => {
+    // 真机缺陷回归：首装草稿页没有任何 Agent，旧实现因此拒绝选角色。
+    const { provider, posted, setName, getAgent } = draftSetup(undefined, {
+      catalog: ['代码助手'],
+    });
+
+    const ok = await activateRole(provider, '代码助手');
+
+    expect(ok).toBe(true);
+    expect(setName).toHaveBeenCalledWith('代码助手');
+    expect(getAgent).not.toHaveBeenCalled();
+    const loaded = posted.filter((m) => m.type === 'roles_loaded').at(-1) as unknown as {
+      activeName: string;
+    };
+    expect(loaded.activeName).toBe('代码助手');
+  });
+
   it('选不存在的包 → false + 「角色包不存在」，不写草稿桥', async () => {
     const { agent } = draftAgentStub(['代码助手']);
-    const { provider, posted, setName, getAgent } = draftSetup(agent);
+    const { provider, posted, setName, getAgent } = draftSetup(agent, { catalog: ['代码助手'] });
 
     const ok = await activateRole(provider, 'ghost');
 
@@ -1277,8 +1300,8 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
     ]);
   });
 
-  it('无已登记实例 → 如实失败（不装配、不静默记下选择）', async () => {
-    const { provider, posted, setName, getAgent } = draftSetup(undefined);
+  it('编目读不到 → 如实失败（不装配、不静默记下选择）', async () => {
+    const { provider, posted, setName, getAgent } = draftSetup(undefined, { catalog: null });
 
     const ok = await activateRole(provider, '代码助手');
 
@@ -1289,8 +1312,7 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
       {
         type: 'notice',
         level: 'error',
-        message:
-          'No role pack directory is available to verify in the draft (no session is assembled yet). Send a message first, then choose.',
+        message: 'Unable to verify the role pack list',
       },
     ]);
   });
@@ -1299,7 +1321,10 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
     // 生产缺陷形态：extension 漏接线时旧实现短路 setName 后仍 return true ⇒ UI 报成功但选择没记下。
     // 变异靶标：把入口的未注入分支改回 `return true` ⇒ 本例首条断言转红。
     const { agent } = draftAgentStub(['代码助手']);
-    const { provider, posted, setName, getAgent } = draftSetup(agent, { injectBridge: false });
+    const { provider, posted, setName, getAgent } = draftSetup(agent, {
+      injectBridge: false,
+      catalog: ['代码助手'],
+    });
 
     const ok = await activateRole(provider, '代码助手');
 
@@ -1314,6 +1339,28 @@ describe('settingsPanel.activateRole —— 草稿期角色切换', () => {
           'The draft role switching channel is not ready, so the selection cannot be recorded. Please try again later.',
       },
     ]);
+  });
+
+  it('冷启动无实例 + 注入目录加载器 → 角色列表照常下发（不再「已加载 0 个」）', async () => {
+    // 真机缺陷回归：首装草稿页没有 Agent，旧实现只读已登记实例 ⇒ 列表恒空。
+    const { provider, posted, getAgent } = draftSetup(undefined);
+    const rpm = {
+      activeName: undefined,
+      listMeta: () => [{ name: '代码助手', displayName: '代码助手', description: '说明' }],
+      get: () => undefined,
+    } as unknown as RolePackManager;
+    provider.setRolePackLoader(async () => rpm);
+
+    await (provider as unknown as { loadRoles(): Promise<void> }).loadRoles();
+
+    expect(getAgent).not.toHaveBeenCalled();
+    const loaded = posted.filter((m) => m.type === 'roles_loaded').at(-1) as unknown as {
+      packs: { name: string }[];
+      activeName: string;
+    };
+    expect(loaded.packs.map((p) => p.name)).toEqual(['代码助手']);
+    // 未显式选角色 ⇒ 当前 = 内核兜底包（不是 packs[0]，那是第二份回落真源）
+    expect(loaded.activeName).toBe(BUILTIN_FALLBACK_PACK);
   });
 
   it('未选角色 → 「当前角色」= 内核兜底包，不拿列表第一个冒充', async () => {

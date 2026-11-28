@@ -37,7 +37,11 @@ import {
 import { WorkspaceSessionViewLoader } from './host/sessionViewLoader.js';
 import { AgentRegistry } from './host/agentRegistry.js';
 import { broadcastRolePackTeams } from './host/rolePackTeams.js';
-import { attachRolePackCatalog, createRolePackLoader } from './host/rolePackCatalog.js';
+import {
+  attachRolePackCatalog,
+  createRolePackLoader,
+  type RolePackLoader,
+} from './host/rolePackCatalog.js';
 // 草稿页配置面（无 Agent 的技能清单聚合）：来源在 host 侧组装，面板只持 push 回调
 import { DraftConfigSurface } from '../webview/helpers/draftConfigSurface.js';
 import { registerDisposeOnRestore } from '../webview/helpers/panelRestore.js';
@@ -866,6 +870,14 @@ export function activate(context: vscode.ExtensionContext): void {
     projectRolePacksDir: projectDirsAtActivation.rolePacks,
   };
   const rolePackCatalogReader = attachRolePackCatalog(chatProvider, rolePackCatalogDirs);
+  // 冷启动角色包加载器（草稿页技能枚举 / 设置页角色列表与详情共用同一构造）：
+  // 项目级目录每次现读信任门，授予信任后无需重建面板
+  const loadRolePackManager: RolePackLoader = (activeName) =>
+    createRolePackLoader({
+      configDir,
+      userRolePacksDir,
+      projectRolePacksDir: readProjectAssetDirs().rolePacks,
+    })(activeName);
   // 草稿页配置面（无 Agent）：技能清单按「草稿即将生效的角色包 + 全局池」独立聚合。
   // 面板只持有 push 回调，来源与聚合顺序都在 host 侧（项目目录每次现读 ⇒ 授予信任后自动生效）。
   const draftConfigSurface = new DraftConfigSurface(
@@ -880,11 +892,7 @@ export function activate(context: vscode.ExtensionContext): void {
         configDir,
         userSkillsDir,
         projectSkillsDir: dirs.skills,
-        loadRolePackManager: createRolePackLoader({
-          configDir,
-          userRolePacksDir,
-          projectRolePacksDir: dirs.rolePacks,
-        }),
+        loadRolePackManager,
       };
     },
     (skills) => chatProvider.postSkillList(skills),
@@ -1003,6 +1011,8 @@ export function activate(context: vscode.ExtensionContext): void {
   settingsProvider.setAgentFactory(getAgent, peekAgent, resolveSessionId, isDraft);
   // 默认角色包校验与建会话共用同一编目读面（设置页冷启动无实例亦可校验，不再要求先打开会话）
   attachRolePackCatalog(settingsProvider, rolePackCatalogDirs);
+  // 角色列表 / 详情 / 保存的冷启动读取面：首装草稿页无 Agent 也能看到并编辑角色包
+  settingsProvider.setRolePackLoader(loadRolePackManager);
   settingsProvider.setDraftRolePackAccess({
     getName: () => chatProvider.getDraftRolePackName(),
     setName: (name) => chatProvider.setDraftRolePack(name),

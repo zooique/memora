@@ -54,7 +54,7 @@ export function formatResyncNotice(label: string, diff: RolePackResyncDiff): str
 /**
  * 技能刷新执行面（`skills_refresh` 消息的落点）
  *
- * @param deps.agent 当前 Agent（未就绪 = 明确报错，不静默）
+ * @param deps.agent 当前 Agent（冷启动草稿无 Agent：只重推列表，不报错——冷源本就每次现读目录）
  * @param deps.post 面板投递通道
  * @param deps.reloadList 重扫后重推列表（复用面板既有 loadSkills）
  * @param deps.refreshChatSkills 对话侧技能下拉的同源刷新
@@ -67,11 +67,11 @@ export async function refreshUserSkillsFlow(deps: {
 }): Promise<void> {
   const sm = deps.agent?.skills;
   if (!sm) {
-    deps.post({
-      type: 'notice',
-      level: 'error',
-      message: vscode.l10n.t('The skill system is not ready; cannot refresh'),
-    });
+    // 冷启动（首装草稿页）没有 Agent：目录读取面本来就是「每次现读」⇒
+    // 重推列表即真实刷新，不再把「还没发第一条消息」误报成「系统未就绪」。
+    // 两个消费面都要重推：设置页列表 + 对话侧草稿下拉（后者走 chat 自己的配置面聚合）。
+    await deps.reloadList();
+    deps.refreshChatSkills();
     return;
   }
   const diff = await sm.resyncUserSkills();
@@ -87,7 +87,7 @@ export async function refreshUserSkillsFlow(deps: {
 /**
  * 角色包刷新执行面（`roles_refresh` 消息的落点）
  *
- * @param deps.agent 当前 Agent（未就绪 = 明确报错，不静默）
+ * @param deps.agent 当前 Agent（冷启动草稿无 Agent：只重推列表，不报错——冷源本就每次现读目录）
  * @param deps.userRolePacksDir 用户角色包目录（未配置则无法重扫）
  * @param deps.post 面板投递通道
  * @param deps.reloadList 重扫后重推列表（复用面板既有 loadRoles）
@@ -98,13 +98,18 @@ export async function refreshUserRolePacksFlow(deps: {
   post: PostFn;
   reloadList: () => Promise<void>;
 }): Promise<void> {
-  const rpm = deps.agent?.rolePackManager;
-  if (!rpm || !deps.userRolePacksDir) {
+  if (!deps.userRolePacksDir) {
     deps.post({
       type: 'notice',
       level: 'error',
       message: vscode.l10n.t('The role-pack system is not ready; cannot refresh'),
     });
+    return;
+  }
+  const rpm = deps.agent?.rolePackManager;
+  if (!rpm) {
+    // 冷启动（首装草稿页）没有 Agent：与技能刷新同一条降级——重推列表即真实刷新
+    await deps.reloadList();
     return;
   }
   const diff = await rpm.resyncUserPacks(deps.userRolePacksDir);
