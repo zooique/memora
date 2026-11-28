@@ -121,7 +121,7 @@ export interface RemoteFs {
 /**
  * 归一化相对路径（唯一判据点）
  *
- * 合法输入形如 `docs/architecture/foo.md` 或空串（根目录）；其余一律 `undefined`：
+ * 合法输入形如 `子目录/文件.md` 或空串（根目录）；其余一律 `undefined`：
  *   - 绝对路径 / 盘符 / 以 `/` 开头 ⇒ 越界；
  *   - 任何 `.` / `..` 段 ⇒ 越界（不靠 `path.resolve` 事后兜底，先拒绝再拼）；
  *   - 任何点开头的段 ⇒ 隐藏面（`.git` / `.memora` / `.env`）；
