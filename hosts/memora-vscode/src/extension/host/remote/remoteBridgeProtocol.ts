@@ -1,10 +1,11 @@
 /**
- * 远程桥协议（L2 封套）—— 23 条 `t` 的唯一类型与解析点（纯函数，零 IO / 零 vscode）
+ * 远程桥协议（L2 封套）—— 27 条 `t` 的唯一类型与解析点（纯函数，零 IO / 零 vscode）
  *
  * 设计源：docs/方案-手机远程控制-20261110.md
- *   - §6.5：封套类型 23 条 = 控制帧 6 + 通道/生命周期 6 + 业务载荷 11
+ *   - §6.5：封套类型 27 条 = 控制帧 6 + 通道/生命周期 6 + 业务载荷 15
  *     （`session_create` / `session_created` 为手机直接新建会话，2026-11-28 拍板补登；
- *     `role_list` / `role_list_ok` 为手机新建会话前选角色包，同日补登）
+ *     `role_list` / `role_list_ok` 为手机新建会话前选角色包，同日补登；
+ *     `fs_list` / `fs_list_ok` / `fs_read` / `fs_read_ok` 为手机浏览工作区文件，同日补登）
  *   - §6.1：帧封套字段（`t` / `ch` / `sid` / `rid` / `seq` / `kind` / `p`）与固定错误码
  *   - §6.2：`hello` / `hello_ok` 的字段（`hello_ok.assistantSid?` 为字段扩展）
  *
@@ -29,7 +30,7 @@ import type { RoundView, TurnState } from '../../../shared/protocol.js';
 import type { ProcessEvent } from '@zooique/memora';
 
 /**
- * 封套类型全集（23 条 · 唯一枚举来源）
+ * 封套类型全集（27 条 · 唯一枚举来源）
  *
  * 分组与方案 §6.5 表格逐条对应；`snapshot` / `delta` **不在**此表——它们是 `t:'evt'` 的 `kind`，
  * 属封套内的第二层分派（§6.3 层级约定）。
@@ -65,6 +66,12 @@ export const BRIDGE_ENVELOPE_TYPES = [
   // 不塞进 `hello_ok`：角色包可随时安装/移除，一次性的握手快照会说谎。
   'role_list',
   'role_list_ok',
+  // 工作区文件：同样跨会话、不带 sid（文件不属于某个会话）+ 只读。
+  // 目录按需懒加载（每次现读盘），因此不塞进 `hello_ok`：全树快照从下发那刻就开始过期。
+  'fs_list',
+  'fs_list_ok',
+  'fs_read',
+  'fs_read_ok',
 ] as const;
 
 /** 封套类型名（由常量数组派生，禁止调用点自写字面量联合） */
@@ -213,6 +220,37 @@ export interface RoleListFrame {
   rid?: string;
 }
 
+/**
+ * 列工作区请求（跨会话帧，**不带 `sid`**）
+ *
+ * 两种用法共用一个封套（判别靠 `root` 在不在）：
+ *   - `root` 省略：只要**根名称列表**（手机首次进文件页；只给名字，绝不下发绝对路径）；
+ *   - `root` 给出：列该根下 `path` 目录（`path` 省略 = 根目录）。
+ *
+ * 为什么不给根列表单开一对封套：根列表与目录列表是**同一件事的两层**（同一执行面、同一权限门、
+ * 同一错误口径）；分开会让「根列表」变成第二个只读来源，而它随时与目录内容不一致。
+ */
+export interface FsListFrame {
+  t: 'fs_list';
+  ch?: 'ctl';
+  rid: string;
+  root?: number;
+  path?: string;
+}
+
+/**
+ * 读文本文件请求（跨会话帧）
+ *
+ * `rid` 必填：回执 / 错误都按它配对（手机可能同时点开多个文件）。
+ */
+export interface FsReadFrame {
+  t: 'fs_read';
+  ch?: 'ctl';
+  rid: string;
+  root: number;
+  path: string;
+}
+
 /** 桥可解析的上行帧联合 */
 export type BridgeClientFrame =
   | HelloFrame
@@ -224,7 +262,9 @@ export type BridgeClientFrame =
   | CmdFrame
   | SessionListFrame
   | SessionCreateFrame
-  | RoleListFrame;
+  | RoleListFrame
+  | FsListFrame
+  | FsReadFrame;
 
 // ─── 下行帧（PC → 手机） ───────────────────────────────────────────────
 
@@ -256,7 +296,17 @@ export const REMOTE_CAP_PROCESS_EVENTS = 'process_events' as const;
  */
 export const REMOTE_CAP_ROLE_LIST = 'role_list' as const;
 
-/** §6.8 默认能力集：与 hello_ok 声明同源 */
+/**
+ * §6.8 能力名：PC 支持 `fs_list` / `fs_read`（手机端浏览工作区文件）
+ *
+ * **为什么不进 {@link DEFAULT_REMOTE_CAPS}**：文件读取要求「已配对设备的档位 ≥ send」，
+ * 回环档（profile 2）没有任何档位、且可能被任意本地进程连上——它**不支持**文件读取。
+ * 若默认声明该能力，回环档就是在对外撒谎（手机按声明显示入口，点进去全被拒绝）。
+ * 故只有 LAN 档在启动参数里显式追加该能力（见 `remoteBridgeHost.startLanBridge`）。
+ */
+export const REMOTE_CAP_FS = 'fs' as const;
+
+/** §6.8 默认能力集：与 hello_ok 声明同源（**不含 `fs`**，原因见 {@link REMOTE_CAP_FS}） */
 export const DEFAULT_REMOTE_CAPS: readonly string[] = [
   REMOTE_CAP_PROCESS_EVENTS,
   REMOTE_CAP_ROLE_LIST,
@@ -374,6 +424,60 @@ export interface RoleListOkFrame {
   defaultName?: string;
 }
 
+/** 目录项（与宿主 `remoteFs.RemoteFsEntry` 同形；文件面只认两种类型） */
+export interface BridgeFsEntry {
+  /** 条目名（不含目录前缀） */
+  name: string;
+  /** 类型：目录 / 文件 */
+  kind: 'file' | 'dir';
+}
+
+/**
+ * 列文件应答（判别联合：根列表 / 目录内容）
+ *
+ * 用 `kind` 判别而不是「一堆可选字段」：可选字段会让「既有 roots 又有 entries」这种
+ * 自相矛盾的帧通过编译器，手机端只能靠猜。两根分支各自字段必填。
+ */
+export type FsListOkFrame =
+  | {
+      t: 'fs_list_ok';
+      ch: 'ctl';
+      rid: string;
+      kind: 'roots';
+      /** 根名称（顺序即手机端定址序号；**不含绝对路径**） */
+      roots: readonly string[];
+    }
+  | {
+      t: 'fs_list_ok';
+      ch: 'ctl';
+      rid: string;
+      kind: 'dir';
+      /** 根序号（与上行的 `root` 同值，手机据此确认回执归属） */
+      root: number;
+      /** 已归一化的相对路径（空串 = 根目录） */
+      path: string;
+      entries: readonly BridgeFsEntry[];
+      /** 是否因条目过多被截断（手机提示「只显示前 N 项」） */
+      truncated: boolean;
+    };
+
+/**
+ * 读文本应答（`fs_read` 的唯一下行）
+ *
+ * `size` 是**文件真实字节数**，`truncated` 表示只回了前 N 字节——
+ * 手机据此显式提示「仅显示开头」，不能把截断内容当完整文件展示。
+ */
+export interface FsReadOkFrame {
+  t: 'fs_read_ok';
+  ch: 'ctl';
+  rid: string;
+  root: number;
+  path: string;
+  text: string;
+  size: number;
+  truncated: boolean;
+}
+
 /**
  * 提醒帧（§6.5 `attention`）—— 事件通知，手机据此知道"有审批要处理"
  *
@@ -411,6 +515,8 @@ export type BridgeServerFrame =
   | SessionListOkFrame
   | SessionCreatedFrame
   | RoleListOkFrame
+  | FsListOkFrame
+  | FsReadOkFrame
   | AttentionFrame;
 
 /** 解析成功 */
@@ -499,6 +605,38 @@ export function parseBridgeFrame(raw: string): ParseResult {
       return { ok: true, frame: { t: 'session_list', rid: frame.rid as string | undefined } };
     case 'role_list':
       return { ok: true, frame: { t: 'role_list', rid: frame.rid as string | undefined } };
+    case 'fs_list': {
+      // rid 必填：目录 / 根列表都可能并发请求（用户连点两个目录），错误帧按它配对
+      if (!isNonEmptyString(frame.rid)) return { ok: false, reason: 'fs_list.rid missing' };
+      if (frame.root !== undefined && !isSeqNumber(frame.root)) {
+        return { ok: false, reason: 'fs_list.root invalid' };
+      }
+      if (frame.path !== undefined && typeof frame.path !== 'string') {
+        return { ok: false, reason: 'fs_list.path must be string' };
+      }
+      // 根列表请求不许带非空 path：带了就是写坏（不猜「先列根还是先列目录」）
+      if (frame.root === undefined && typeof frame.path === 'string' && frame.path.length > 0) {
+        return { ok: false, reason: 'fs_list.path without root' };
+      }
+      return {
+        ok: true,
+        frame: {
+          t: 'fs_list',
+          rid: frame.rid,
+          ...(typeof frame.root === 'number' ? { root: frame.root } : {}),
+          ...(typeof frame.path === 'string' && frame.path.length > 0 ? { path: frame.path } : {}),
+        },
+      };
+    }
+    case 'fs_read': {
+      if (!isNonEmptyString(frame.rid)) return { ok: false, reason: 'fs_read.rid missing' };
+      if (!isSeqNumber(frame.root)) return { ok: false, reason: 'fs_read.root invalid' };
+      if (!isNonEmptyString(frame.path)) return { ok: false, reason: 'fs_read.path missing' };
+      return {
+        ok: true,
+        frame: { t: 'fs_read', rid: frame.rid, root: frame.root, path: frame.path },
+      };
+    }
     case 'session_create': {
       // rid 必填：错误帧 / 回执都按它定址，缺了手机就不知道「这条结果对应哪次点击」
       if (!isNonEmptyString(frame.rid)) return { ok: false, reason: 'session_create.rid missing' };
@@ -766,6 +904,64 @@ export function buildRoleListOkFrame(
     packs,
     ...(defaultName ? { defaultName } : {}),
   };
+}
+
+/**
+ * 构造根列表应答（`fs_list_ok` + `kind:'roots'`）
+ *
+ * **唯一构造点**：桥的 `handleFsList` 调用它。只搬名称——绝对路径留在 PC，
+ * 不下发给手机（远端拿到盘符 / 用户名没有用途，只有泄漏面）。
+ *
+ * @param rid 与上行 `fs_list.rid` 同值
+ * @param roots 根名称（顺序即手机端定址序号）
+ */
+export function buildFsRootsFrame(rid: string, roots: readonly string[]): FsListOkFrame {
+  if (rid.length === 0) throw new Error('fs_list_ok.rid must be non-empty');
+  return { t: 'fs_list_ok', ch: 'ctl', rid, kind: 'roots', roots };
+}
+
+/**
+ * 构造目录内容应答（`fs_list_ok` + `kind:'dir'`）
+ *
+ * @param rid       与上行 `fs_list.rid` 同值
+ * @param root      根序号（与上行同值）
+ * @param relPath   已归一化的相对路径（空串 = 根目录）
+ * @param entries   目录项（宿主排序 / 过滤后）
+ * @param truncated 是否截断
+ */
+export function buildFsDirFrame(
+  rid: string,
+  root: number,
+  relPath: string,
+  entries: readonly BridgeFsEntry[],
+  truncated: boolean,
+): FsListOkFrame {
+  if (rid.length === 0) throw new Error('fs_list_ok.rid must be non-empty');
+  if (!isSeqNumber(root)) throw new Error('fs_list_ok.root must be a non-negative integer');
+  return { t: 'fs_list_ok', ch: 'ctl', rid, kind: 'dir', root, path: relPath, entries, truncated };
+}
+
+/**
+ * 构造读文本应答（`fs_read_ok`）
+ *
+ * @param rid       与上行 `fs_read.rid` 同值
+ * @param root      根序号
+ * @param relPath   已归一化的相对路径
+ * @param text      文本内容（可能被截断，见 `truncated`）
+ * @param size      文件真实字节数
+ * @param truncated 是否只回了前 N 字节
+ */
+export function buildFsReadOkFrame(
+  rid: string,
+  root: number,
+  relPath: string,
+  text: string,
+  size: number,
+  truncated: boolean,
+): FsReadOkFrame {
+  if (rid.length === 0) throw new Error('fs_read_ok.rid must be non-empty');
+  if (!isSeqNumber(root)) throw new Error('fs_read_ok.root must be a non-negative integer');
+  return { t: 'fs_read_ok', ch: 'ctl', rid, root, path: relPath, text, size, truncated };
 }
 
 /**

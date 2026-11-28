@@ -1,7 +1,7 @@
 /**
  * 远程桥协议单测 —— 封套白名单 / 上行帧解析 / 下行序列化
  *
- * 判据来源：docs/方案-手机远程控制-20261110.md §6.1（字段）、§6.5（23 条封套）、§6.6（命令九条）
+ * 判据来源：docs/方案-手机远程控制-20261110.md §6.1（字段）、§6.5（27 条封套）、§6.6（命令九条）
  */
 import { describe, expect, it } from 'vitest';
 import { REMOTE_COMMANDS } from '../remoteCommandPolicy.js';
@@ -9,6 +9,9 @@ import {
   BRIDGE_ENVELOPE_TYPES,
   buildAppendTextDeltaFrame,
   buildConfirmAttentionFrame,
+  buildFsDirFrame,
+  buildFsReadOkFrame,
+  buildFsRootsFrame,
   buildProcessEventDeltaFrame,
   buildResetRequiredFrame,
   buildResumeOkFrame,
@@ -20,13 +23,14 @@ import {
   DEFAULT_REMOTE_CAPS,
   hasProcessEventsCap,
   parseBridgeFrame,
+  REMOTE_CAP_FS,
   REMOTE_CAP_PROCESS_EVENTS,
   REMOTE_CAP_ROLE_LIST,
   serializeBridgeFrame,
   type SnapshotPayload,
 } from '../remoteBridgeProtocol.js';
 
-describe('remoteBridgeProtocol — 封套类型（23 条）', () => {
+describe('remoteBridgeProtocol — 封套类型（27 条）', () => {
   it('清单与方案 §6.5 逐条一致（不多不少、顺序稳定）', () => {
     expect([...BRIDGE_ENVELOPE_TYPES]).toEqual([
       'hello',
@@ -52,8 +56,12 @@ describe('remoteBridgeProtocol — 封套类型（23 条）', () => {
       'session_created',
       'role_list',
       'role_list_ok',
+      'fs_list',
+      'fs_list_ok',
+      'fs_read',
+      'fs_read_ok',
     ]);
-    expect(BRIDGE_ENVELOPE_TYPES).toHaveLength(23);
+    expect(BRIDGE_ENVELOPE_TYPES).toHaveLength(27);
   });
 });
 
@@ -166,6 +174,45 @@ describe('remoteBridgeProtocol — 上行帧解析', () => {
     if (bare.ok && bare.frame.t === 'role_list') expect(bare.frame.rid).toBeUndefined();
     const withRid = parseBridgeFrame(JSON.stringify({ t: 'role_list', rid: 'rl-1' }));
     if (withRid.ok && withRid.frame.t === 'role_list') expect(withRid.frame.rid).toBe('rl-1');
+  });
+
+  it('fs_list：rid 必填；不带 root = 根列表，带 root 才允许带 path', () => {
+    const roots = parseBridgeFrame(JSON.stringify({ t: 'fs_list', rid: 'f-1' }));
+    expect(roots.ok).toBe(true);
+    if (roots.ok && roots.frame.t === 'fs_list') {
+      expect(roots.frame.root).toBeUndefined();
+      expect(roots.frame.path).toBeUndefined();
+    }
+    const dir = parseBridgeFrame(
+      JSON.stringify({ t: 'fs_list', rid: 'f-2', root: 1, path: 'docs' }),
+    );
+    expect(dir.ok).toBe(true);
+    if (dir.ok && dir.frame.t === 'fs_list') {
+      expect(dir.frame.root).toBe(1);
+      expect(dir.frame.path).toBe('docs');
+    }
+    // 缺 rid / 根列表却带 path / root 非整数 —— 都是写坏（断连，不猜意图）
+    expect(parseBridgeFrame(JSON.stringify({ t: 'fs_list', root: 0 })).ok).toBe(false);
+    expect(parseBridgeFrame(JSON.stringify({ t: 'fs_list', rid: 'x', path: 'docs' })).ok).toBe(
+      false,
+    );
+    expect(parseBridgeFrame(JSON.stringify({ t: 'fs_list', rid: 'x', root: -1 })).ok).toBe(false);
+    expect(parseBridgeFrame(JSON.stringify({ t: 'fs_list', rid: 'x', root: 0.5 })).ok).toBe(false);
+  });
+
+  it('fs_read：rid / root / path 全必填', () => {
+    const ok = parseBridgeFrame(
+      JSON.stringify({ t: 'fs_read', rid: 'r-1', root: 0, path: 'a.md' }),
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok && ok.frame.t === 'fs_read') expect(ok.frame.path).toBe('a.md');
+    expect(parseBridgeFrame(JSON.stringify({ t: 'fs_read', root: 0, path: 'a.md' })).ok).toBe(
+      false,
+    );
+    expect(parseBridgeFrame(JSON.stringify({ t: 'fs_read', rid: 'r', root: 0 })).ok).toBe(false);
+    expect(parseBridgeFrame(JSON.stringify({ t: 'fs_read', rid: 'r', path: 'a.md' })).ok).toBe(
+      false,
+    );
   });
 
   it('未知 t / 下行专用 t / 非 JSON 一律拒绝', () => {
@@ -362,6 +409,50 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
     expect(() => buildResetRequiredFrame('')).toThrow();
   });
 
+  it('fs 帧：根列表 / 目录 / 文本三种形状互不混淆，空 rid 构造即抛', () => {
+    // 根列表分支只有 roots，不带 entries / truncated（判别靠 kind，不靠可选字段）
+    expect(JSON.parse(serializeBridgeFrame(buildFsRootsFrame('f-1', ['主工作区'])))).toEqual({
+      t: 'fs_list_ok',
+      ch: 'ctl',
+      rid: 'f-1',
+      kind: 'roots',
+      roots: ['主工作区'],
+    });
+    // 目录分支带 root / path / entries / truncated
+    expect(
+      JSON.parse(
+        serializeBridgeFrame(
+          buildFsDirFrame('f-2', 0, 'docs', [{ name: 'a.md', kind: 'file' }], true),
+        ),
+      ),
+    ).toEqual({
+      t: 'fs_list_ok',
+      ch: 'ctl',
+      rid: 'f-2',
+      kind: 'dir',
+      root: 0,
+      path: 'docs',
+      entries: [{ name: 'a.md', kind: 'file' }],
+      truncated: true,
+    });
+    // 文本分支：size 报真实大小、truncated 表达「只回了前 N 字节」
+    expect(
+      JSON.parse(serializeBridgeFrame(buildFsReadOkFrame('f-3', 0, 'a.md', '# hi', 100, true))),
+    ).toEqual({
+      t: 'fs_read_ok',
+      ch: 'ctl',
+      rid: 'f-3',
+      root: 0,
+      path: 'a.md',
+      text: '# hi',
+      size: 100,
+      truncated: true,
+    });
+    expect(() => buildFsRootsFrame('', [])).toThrow();
+    expect(() => buildFsDirFrame('', 0, '', [], false)).toThrow();
+    expect(() => buildFsReadOkFrame('', 0, 'a.md', '', 0, false)).toThrow();
+  });
+
   it('resume_ok 按 recvSeq+1 → sentSeq 回放；空回放合法，倒挂与零起点构造即抛', () => {
     const replay = JSON.parse(serializeBridgeFrame(buildResumeOkFrame('s-1', 3, 7))) as Record<
       string,
@@ -381,8 +472,11 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
   it('§6.8 caps 词表唯一：默认含 process_events；关闭时快照整键删明细', () => {
     expect(REMOTE_CAP_PROCESS_EVENTS).toBe('process_events');
     expect(REMOTE_CAP_ROLE_LIST).toBe('role_list');
+    expect(REMOTE_CAP_FS).toBe('fs');
     // 取值域只列手机真实消费的能力：新增条目必须同时有手机侧消费点
     expect(DEFAULT_REMOTE_CAPS).toEqual(['process_events', 'role_list']);
+    // 文件能力不进默认集：回环档不开放文件面，声明了就是对外撒谎
+    expect(DEFAULT_REMOTE_CAPS).not.toContain(REMOTE_CAP_FS);
     expect(hasProcessEventsCap(undefined)).toBe(true);
     expect(hasProcessEventsCap([])).toBe(false);
     const snapshot = {

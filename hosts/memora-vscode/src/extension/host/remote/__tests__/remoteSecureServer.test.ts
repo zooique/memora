@@ -285,6 +285,10 @@ describe('RemoteSecureServer + RemoteBridge — LAN 组合（真 TLS）', () => 
       answerConfirm: () => true,
       pendingConfirm: () => ({ count: 0 }),
       createSession: async () => ({ ok: false as const }),
+      // 本用例只验 TLS 握手贯通，不碰文件面：给空桩（类型要求，零调用）
+      listWorkspaceRoots: () => [],
+      listWorkspaceFiles: async () => ({ ok: true as const, entries: [], truncated: false }),
+      readWorkspaceFile: async () => ({ ok: true as const, text: '', size: 0, truncated: false }),
     };
     const security: RemoteBridgeSecurity = {
       fingerprintOf: (socket) => secure.fingerprintOf(socket),

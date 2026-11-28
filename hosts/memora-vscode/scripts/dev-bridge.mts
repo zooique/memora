@@ -25,6 +25,10 @@ import {
 } from '../src/extension/host/remote/remoteBridge.js';
 import { createRemoteSecureServer } from '../src/extension/host/remote/remoteSecureServer.js';
 import {
+  DEFAULT_REMOTE_CAPS,
+  REMOTE_CAP_FS,
+} from '../src/extension/host/remote/remoteBridgeProtocol.js';
+import {
   fingerprintOfCertDer,
   shortFingerprint,
 } from '../src/extension/host/remote/remoteFingerprint.js';
@@ -128,6 +132,35 @@ function makePorts(): RemoteBridgePorts {
       log(`createSession title=${title ?? ''} role=${role ?? ''}`);
       return { ok: false as const };
     },
+    // 文件面夹具（真桥 + 假数据）：手机端文件树 / 文本预览在离线联调时也能走通
+    listWorkspaceRoots: () => ['联调工作区'],
+    listWorkspaceFiles: async (root, relPath) => {
+      log(`listWorkspaceFiles root=${root} path=${relPath}`);
+      if (root !== 0) return { ok: false as const, reason: 'bad_root' as const };
+      if (relPath === '') {
+        return {
+          ok: true as const,
+          entries: [
+            { name: 'docs', kind: 'dir' as const },
+            { name: 'README.md', kind: 'file' as const },
+          ],
+          truncated: false,
+        };
+      }
+      if (relPath === 'docs') {
+        return {
+          ok: true as const,
+          entries: [{ name: '样例-设定.md', kind: 'file' as const }],
+          truncated: false,
+        };
+      }
+      return { ok: false as const, reason: 'not_found' as const };
+    },
+    readWorkspaceFile: async (root, relPath) => {
+      log(`readWorkspaceFile root=${root} path=${relPath}`);
+      const text = `# 联调样例\n\n这是夹具文件：\`${relPath}\`。\n\n- 支持 Markdown\n- 真桥 + 假数据\n`;
+      return { ok: true as const, text, size: Buffer.byteLength(text), truncated: false };
+    },
   };
 }
 
@@ -227,6 +260,8 @@ async function main(): Promise<void> {
     port,
     server: secure.server,
     security,
+    // 与真宿主 LAN 档同口径：文件能力要显式声明，手机才会显示文件入口
+    caps: [...DEFAULT_REMOTE_CAPS, REMOTE_CAP_FS],
     log,
   });
   const started = await bridge.start();
@@ -248,6 +283,8 @@ async function main(): Promise<void> {
 }
 
 void main().catch((err: unknown) => {
-  console.error(`DEV_BRIDGE_FAILED ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+  console.error(
+    `DEV_BRIDGE_FAILED ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+  );
   process.exitCode = 1;
 });

@@ -141,6 +141,10 @@ function makePorts(overrides: Partial<RemoteBridgePorts> = {}): {
     pendingConfirm: () => ({ count: 0 }),
     // 默认新建失败（本文件用例不建会话；建会话用例在 overrides 里给成功桩）
     createSession: async () => ({ ok: false as const }),
+    // 文件面默认空工作区（文件用例在 overrides 里给真值）
+    listWorkspaceRoots: () => [],
+    listWorkspaceFiles: async () => ({ ok: true as const, entries: [], truncated: false }),
+    readWorkspaceFile: async () => ({ ok: true as const, text: '', size: 0, truncated: false }),
     ...overrides,
   };
   return { ports, delivered };
@@ -579,6 +583,124 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 1_000): Promise<v
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+describe('RemoteBridge — 工作区文件面（fs_list / fs_read）', () => {
+  /** LAN 档握手（指纹与 TLS 指纹一致，已配对档位由用例给） */
+  async function connectLan(
+    ports: ReturnType<typeof makePorts>['ports'],
+    tier: RemoteDeviceTier,
+  ): Promise<{ client: TestClient; audits: Array<{ event: string; detail?: string }> }> {
+    const { security, state } = makeSecurity({ tier });
+    const { port } = await startBridge(ports, security, ['fs']);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    return { client, audits: state.audits };
+  }
+
+  it('send 档：根列表 → 目录 → 读文本，路径判据全交执行面', async () => {
+    // 执行面调用记录：证明桥只是转交，没在桥里另判路径
+    const calls: string[] = [];
+    const { ports } = makePorts({
+      listWorkspaceRoots: () => ['主工作区'],
+      listWorkspaceFiles: async (root, relPath) => {
+        calls.push(`list ${root}:${relPath}`);
+        return { ok: true, entries: [{ name: 'docs', kind: 'dir' }], truncated: false };
+      },
+      readWorkspaceFile: async (root, relPath) => {
+        calls.push(`read ${root}:${relPath}`);
+        return { ok: true, text: '# hi', size: 4, truncated: false };
+      },
+    });
+    const { client } = await connectLan(ports, 'send');
+
+    client.send({ t: 'fs_list', rid: 'f1' });
+    expect(await client.next()).toEqual({
+      t: 'fs_list_ok',
+      ch: 'ctl',
+      rid: 'f1',
+      kind: 'roots',
+      roots: ['主工作区'],
+    });
+
+    client.send({ t: 'fs_list', rid: 'f2', root: 0, path: 'docs' });
+    expect(await client.next()).toEqual({
+      t: 'fs_list_ok',
+      ch: 'ctl',
+      rid: 'f2',
+      kind: 'dir',
+      root: 0,
+      path: 'docs',
+      entries: [{ name: 'docs', kind: 'dir' }],
+      truncated: false,
+    });
+
+    client.send({ t: 'fs_read', rid: 'f3', root: 0, path: 'docs/a.md' });
+    expect(await client.next()).toEqual({
+      t: 'fs_read_ok',
+      ch: 'ctl',
+      rid: 'f3',
+      root: 0,
+      path: 'docs/a.md',
+      text: '# hi',
+      size: 4,
+      truncated: false,
+    });
+    expect(calls).toEqual(['list 0:docs', 'read 0:docs/a.md']);
+    client.close();
+  });
+
+  it('observe 档拒绝文件面，且不触达执行面', async () => {
+    let touched = false;
+    const { ports } = makePorts({
+      listWorkspaceFiles: async () => {
+        touched = true;
+        return { ok: true, entries: [], truncated: false };
+      },
+    });
+    const { client } = await connectLan(ports, 'observe');
+    client.send({ t: 'fs_list', rid: 'f1', root: 0, path: '' });
+    const err = await client.next<{ t: string; code: string; rid: string }>();
+    expect(err).toMatchObject({ t: 'err', ch: 'ctl', rid: 'f1', code: 'forbidden' });
+    expect(touched).toBe(false);
+    client.close();
+  });
+
+  it('回环档（无 security）不开放文件面（能力也未声明）', async () => {
+    let touched = false;
+    const { ports } = makePorts({
+      readWorkspaceFile: async () => {
+        touched = true;
+        return { ok: true, text: 'x', size: 1, truncated: false };
+      },
+    });
+    const { port } = await startBridge(ports);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: 'AB12' });
+    const helloOk = await client.next<{ caps: string[] }>();
+    expect(helloOk.caps).not.toContain('fs');
+
+    client.send({ t: 'fs_read', rid: 'f1', root: 0, path: 'a.md' });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err).toMatchObject({ t: 'err', ch: 'ctl', code: 'forbidden' });
+    expect(touched).toBe(false);
+    client.close();
+  });
+
+  it('执行面失败原因翻成中文 msg（固定码仍是 forbidden）', async () => {
+    const { ports } = makePorts({
+      readWorkspaceFile: async () => ({ ok: false, reason: 'binary' }),
+    });
+    const { client, audits } = await connectLan(ports, 'send');
+    client.send({ t: 'fs_read', rid: 'f1', root: 0, path: 'image.png' });
+    const err = await client.next<{ code: string; msg?: string }>();
+    expect(err.code).toBe('forbidden');
+    expect(err.msg).toBe('不是文本文件，暂不支持预览');
+    // 拒绝也是安全事实：审计留一条 fs_denied（只记路径与原因，不记内容）
+    await waitUntil(() => audits.some((a) => a.event === 'fs_denied'));
+    client.close();
+  });
+});
 
 describe('RemoteBridge — security 缺省（回环档行为不变）', () => {
   it('没有 security 时不校验 phoneFp（任意值都回 hello_ok）', async () => {

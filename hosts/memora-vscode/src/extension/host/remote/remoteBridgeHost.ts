@@ -40,8 +40,14 @@ import type { WebviewToExtensionMessage } from '../../../shared/protocol.js';
 import type { SessionViewProjection } from '../../../shared/sessionProjection.js';
 import type { PendingLiveRound } from '../../../shared/turnProjection.js';
 import { remotePhaseOf } from './remoteCommandPolicy.js';
-import type { BridgeRolePackMeta } from './remoteBridgeProtocol.js';
+import {
+  DEFAULT_REMOTE_CAPS,
+  REMOTE_CAP_FS,
+  type BridgeRolePackMeta,
+} from './remoteBridgeProtocol.js';
 import { RemoteBridge, type RemoteBridgePorts } from './remoteBridge.js';
+// 工作区文件读取执行面（纯逻辑 + 注入 IO）；本文件只提供真实 fs 实现
+import { createRemoteFs, type RemoteFs, type RemoteFsEntry } from './remoteFs.js';
 // 会话 id 形态单点（草稿首发送 / 启动建空会话 / 主控建会话 / 远程新建共用，禁本文件另拼）
 import { newSessionId } from '../../../webview/helpers/draftSession.js';
 // 会话展示标题读口（与列表 / 标题条同一口径：标题不在这里另造第二份取法）
@@ -330,6 +336,8 @@ export function getRemoteBridgeRuntime(): { mode: 'loopback' | 'lan'; port: numb
  */
 export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridgePorts {
   const { panel, store, createSession: createSessionOnHost } = deps;
+  // 文件访问器：无状态（每次调用现读 `workspaceFolders`），两份桥档位各建一份也不共享缓存
+  const remoteFs: RemoteFs = createHostRemoteFs();
   return {
     // 列表：currentSessionId 传空串 = 不排除任何会话（手机端有自己的「当前」概念）；
     // 助手会话仍排除（它不是工作会话，助手身份经 hello_ok.assistantSid 单独下发）
@@ -352,6 +360,10 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     },
     // 角色包列表：投影与默认名都由装配点注入（本文件不判目录、不读配置）
     listRolePacks: () => deps.listRolePacks(),
+    // 文件面：根名称 / 列目录 / 读文本全部落 `remoteFs`（路径判据与截断只在那里）
+    listWorkspaceRoots: () => remoteFs.roots(),
+    listWorkspaceFiles: (root, relPath) => remoteFs.list(root, relPath),
+    readWorkspaceFile: (root, relPath) => remoteFs.read(root, relPath),
     // 定址：只认存储里的会话 id（草稿态无 id，天然落空 ⇒ no_session，§6.6 断路器）
     hasSession: (sessionId) => store.listSessions().includes(sessionId),
     // 相位：素材来自实时投影（不是 `_turnStates` —— 那份只在有视图时更新）；
@@ -575,6 +587,9 @@ async function startLanBridge(
       port: resolvePort(),
       host: '0.0.0.0',
       server: secureServer.server,
+      // 只有 LAN 档声明文件能力：它要求已配对档位（≥ send），回环档没有档位表、
+      // 且可能被任意本地进程连上 ⇒ 不给 `fs` 声明，手机不显示文件入口。
+      caps: [...DEFAULT_REMOTE_CAPS, REMOTE_CAP_FS],
       security: {
         fingerprintOf: (socket) => secureServer.fingerprintOf(socket),
         tierOf: (fingerprint) => devices.get(fingerprint)?.tier,
@@ -705,6 +720,58 @@ async function requestDeviceApproval(
     message: `手机「${info.name}」请求配对（指纹 ${info.shortFp}${from}）`,
     detail: `允许后该设备可发送提示词（send 档），之后免口令重连。${quota}取消或关闭窗口视为拒绝。`,
     confirmLabel: '允许',
+  });
+}
+
+/**
+ * 工作区文件访问器的真实 IO 实现
+ *
+ * 判据全在 `remoteFs`（路径逃逸 / 隐藏面 / 排序 / 截断 / 二进制）；本函数只回答两件事：
+ *   - 「这个目录里有什么」（符号链接一律不列：链接可指向工作区外，是逃逸通道）；
+ *   - 「这个文件的前 N 字节是什么 + 总大小」（用文件句柄读，不把整文件读进内存）。
+ *
+ * 根来源用函数而不是快照：工作区文件夹可随时增删，快照会让手机看到已关闭的根。
+ */
+function createHostRemoteFs(): RemoteFs {
+  return createRemoteFs({
+    roots: () =>
+      (vscode.workspace.workspaceFolders ?? []).map((folder) => ({
+        name: folder.name,
+        path: folder.uri.fsPath,
+      })),
+    io: {
+      readdir: async (absPath) => {
+        const dirents = await fs.promises.readdir(absPath, { withFileTypes: true });
+        const entries: RemoteFsEntry[] = [];
+        for (const dirent of dirents) {
+          // 不跟随符号链接：即使链接落在工作区内，目标也可能在外部（判据不依赖解析时机）
+          if (dirent.isSymbolicLink()) continue;
+          if (dirent.isDirectory()) entries.push({ name: dirent.name, kind: 'dir' });
+          else if (dirent.isFile()) entries.push({ name: dirent.name, kind: 'file' });
+        }
+        return entries;
+      },
+      readHead: async (absPath, maxBytes) => {
+        const handle = await fs.promises.open(absPath, 'r');
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile()) {
+            // 目录 / 设备节点不给读：映射成 `not_file`（不把 EISDIR 的原文透给手机）
+            const err: NodeJS.ErrnoException = new Error('EISDIR');
+            err.code = 'EISDIR';
+            throw err;
+          }
+          const length = Math.min(stat.size, maxBytes);
+          const buffer = Buffer.alloc(length);
+          if (length > 0) await handle.read(buffer, 0, length, 0);
+          return { bytes: buffer, size: stat.size };
+        } finally {
+          await handle.close();
+        }
+      },
+      // 真实路径：用于「工作区内软链指向区外」的第二道包含判据（见 remoteFs 注释）
+      realpath: (absPath) => fs.promises.realpath(absPath),
+    },
   });
 }
 

@@ -57,6 +57,9 @@ import type { PairingVerdict } from './remotePairing.js';
 import {
   buildAppendTextDeltaFrame,
   buildConfirmAttentionFrame,
+  buildFsDirFrame,
+  buildFsReadOkFrame,
+  buildFsRootsFrame,
   buildProcessEventDeltaFrame,
   buildResetRequiredFrame,
   buildResumeOkFrame,
@@ -76,6 +79,7 @@ import {
   type EvtFrame,
   type SnapshotPayload,
 } from './remoteBridgeProtocol.js';
+import type { RemoteFsFailure, RemoteFsListResult, RemoteFsReadResult } from './remoteFs.js';
 import { diffRichDelta, initRichCursor, type RichCursor } from './remoteDeltaDiff.js';
 
 /**
@@ -101,6 +105,26 @@ export interface RemoteBridgePorts {
     packs: readonly BridgeRolePackMeta[];
     defaultName?: string;
   };
+  /**
+   * 工作区根名称（`fs_list` 不带 `root` 时的应答）
+   *
+   * 只给名称：绝对路径留在 PC（远端拿盘符 / 用户名没有用途，只有泄漏面）；
+   * 手机用**序号**定址，序号即本数组下标（与执行面读的是同一份 `workspaceFolders`）。
+   */
+  listWorkspaceRoots: () => readonly string[];
+  /**
+   * 列某根下某相对路径的目录项（`fs_list` 带 `root` 的落点）
+   *
+   * 实现方 = 宿主的 `remoteFs.list`（路径判据 / 隐藏面 / 排序 / 截断全在那里，桥不重写）。
+   * 失败原因由执行面给出，桥只负责翻成固定错误码与一句中文。
+   */
+  listWorkspaceFiles: (root: number, relPath: string) => Promise<RemoteFsListResult>;
+  /**
+   * 读某根下某相对路径的文本（`fs_read` 的落点）
+   *
+   * 实现方 = 宿主的 `remoteFs.read`（二进制 / 上限判据同样不在这里）。
+   */
+  readWorkspaceFile: (root: number, relPath: string) => Promise<RemoteFsReadResult>;
   /** 该 sid 是否存在于会话存储（定址判据的唯一来源） */
   hasSession: (sessionId: string) => boolean;
   /** 该 sid 当前相位（由宿主按 `deriveSessionProjection` 折算，见 `remotePhaseOf`） */
@@ -238,6 +262,22 @@ const MAX_DELTA_WINDOW_BYTES = 2 * 1024 * 1024;
  * 又不会把每个 token 都变成一帧（那正是富 delta 要消除的伤）。
  */
 const STREAM_TICK_MS = 250;
+
+/**
+ * 文件面失败原因 → 手机可见的一句话（固定错误码之外的唯一补充信息）
+ *
+ * 为什么用 `err.msg` 而不是新增错误码：`REMOTE_COMMAND_CODES` 是「相位 × 命令」的固定集合，
+ * 文件读取失败不是相位问题；`msg` 是协议里本来就有的可选说明位（手机按它显示具体原因）。
+ */
+const FS_FAILURE_TEXT: Readonly<Record<RemoteFsFailure, string>> = {
+  bad_root: '工作区不存在或已关闭',
+  bad_path: '路径不合法',
+  not_found: '文件或目录不存在',
+  not_dir: '不是目录',
+  not_file: '不是文件',
+  binary: '不是文本文件，暂不支持预览',
+  denied: '没有读取权限',
+};
 
 /** 回放窗内的一帧（`bytes` 用 UTF-8 实测，不拿字符数冒充） */
 interface DeltaWindowEntry {
@@ -602,6 +642,19 @@ export class RemoteBridge {
       case 'role_list':
         this.handleRoleList(conn, frame);
         return;
+      case 'fs_list':
+        // 读盘是异步 IO：失败必须收回成错误帧，不能漏成未处理拒绝
+        void this.handleFsList(conn, frame).catch((err: unknown) => {
+          this.options.log?.(`[REMOTE-BRIDGE] fs_list failed: ${String(err)}`);
+          this.sendFsError(conn, frame.rid, 'denied');
+        });
+        return;
+      case 'fs_read':
+        void this.handleFsRead(conn, frame).catch((err: unknown) => {
+          this.options.log?.(`[REMOTE-BRIDGE] fs_read failed: ${String(err)}`);
+          this.sendFsError(conn, frame.rid, 'denied');
+        });
+        return;
       case 'session_create':
         // 建会话要等宿主落盘（异步），失败必须收回本连接之外的错误帧，不能漏成未处理拒绝
         void this.handleSessionCreate(conn, frame).catch((err: unknown) => {
@@ -775,6 +828,145 @@ export class RemoteBridge {
   ): void {
     const { packs, defaultName } = this.ports.listRolePacks();
     this.send(conn, buildRoleListOkFrame(packs, defaultName, frame.rid));
+  }
+
+  /**
+   * 文件面公共前置（回环档 / 未配对 / 档位不足一律拒绝）
+   *
+   * 为什么集中成一处：`fs_list` 与 `fs_read` 是**同一个权限面**的两条命令，
+   * 若各自写一遍档位判断，加档 / 改档时必然漏一条（且没有测试会红——另一条照常工作）。
+   *
+   * @returns 放行时返回 security（审计口），拒绝时返回 undefined 且已回错误帧
+   */
+  private admitFileRequest(
+    conn: ClientConnection,
+    rid: string,
+    deniedMessage?: string,
+  ): RemoteBridgeSecurity | undefined {
+    const security = this.options.security;
+    if (!security) {
+      // 回环档没有档位表，且可能被任意本地进程连上：文件面整档不开放
+      // （与 profile 2「只放行 answer」同源；能力声明也不含 `fs`，手机不会显示入口）
+      this.sendFsError(conn, rid, deniedMessage);
+      return undefined;
+    }
+    const tier = conn.deviceFp ? security.tierOf(conn.deviceFp) : undefined;
+    if (!tier) {
+      this.sendFsError(conn, rid, deniedMessage);
+      return undefined;
+    }
+    // 档位：与 `send` 同档（`observe` 只读会话，不给工作区文件面）。
+    // 复用 `evaluateTierGate` 而不是另写一份档位集合——否则「send 档有哪些能力」会有两份真源。
+    const gate = evaluateTierGate(tier, 'send');
+    if (!gate.allow) {
+      this.sendFsError(conn, rid, deniedMessage);
+      return undefined;
+    }
+    return security;
+  }
+
+  /**
+   * 列工作区（`fs_list`）
+   *
+   * 两种请求共用本方法：不带 `root` = 根名称列表（不读盘）；带 `root` = 列该目录（现读盘）。
+   * 审计只记「根序号 + 相对路径」，**不记文件内容**（§16.2 G5 的口径）。
+   */
+  private async handleFsList(
+    conn: ClientConnection,
+    frame: Extract<BridgeClientFrame, { t: 'fs_list' }>,
+  ): Promise<void> {
+    const security = this.admitFileRequest(conn, frame.rid, '当前连接不支持文件浏览');
+    if (!security) return;
+    if (frame.root === undefined) {
+      this.send(conn, buildFsRootsFrame(frame.rid, this.ports.listWorkspaceRoots()));
+      this.audit(security, {
+        event: 'fs_list',
+        deviceFp: conn.deviceFp,
+        ip: conn.peerIp,
+        detail: 'roots',
+      });
+      return;
+    }
+    const relPath = frame.path ?? '';
+    const result = await this.ports.listWorkspaceFiles(frame.root, relPath);
+    if (!result.ok) {
+      this.audit(security, {
+        event: 'fs_denied',
+        deviceFp: conn.deviceFp,
+        ip: conn.peerIp,
+        detail: `list ${frame.root}:${relPath || '.'} (${result.reason})`,
+      });
+      this.sendFsError(conn, frame.rid, FS_FAILURE_TEXT[result.reason]);
+      return;
+    }
+    this.audit(security, {
+      event: 'fs_list',
+      deviceFp: conn.deviceFp,
+      ip: conn.peerIp,
+      detail: `${frame.root}:${relPath || '.'}`,
+    });
+    this.send(
+      conn,
+      buildFsDirFrame(frame.rid, frame.root, relPath, result.entries, result.truncated),
+    );
+  }
+
+  /**
+   * 读文本文件（`fs_read`）
+   *
+   * 内容一律经宿主 `remoteFs.read`（二进制 / 上限 / 路径判据都在那边），桥只做权限与回执。
+   * 审计同上：只留路径。
+   */
+  private async handleFsRead(
+    conn: ClientConnection,
+    frame: Extract<BridgeClientFrame, { t: 'fs_read' }>,
+  ): Promise<void> {
+    const security = this.admitFileRequest(conn, frame.rid, '当前连接不支持文件浏览');
+    if (!security) return;
+    const result = await this.ports.readWorkspaceFile(frame.root, frame.path);
+    if (!result.ok) {
+      this.audit(security, {
+        event: 'fs_denied',
+        deviceFp: conn.deviceFp,
+        ip: conn.peerIp,
+        detail: `read ${frame.root}:${frame.path} (${result.reason})`,
+      });
+      this.sendFsError(conn, frame.rid, FS_FAILURE_TEXT[result.reason]);
+      return;
+    }
+    this.audit(security, {
+      event: 'fs_read',
+      deviceFp: conn.deviceFp,
+      ip: conn.peerIp,
+      detail: `${frame.root}:${frame.path}`,
+    });
+    this.send(
+      conn,
+      buildFsReadOkFrame(
+        frame.rid,
+        frame.root,
+        frame.path,
+        result.text,
+        result.size,
+        result.truncated,
+      ),
+    );
+  }
+
+  /**
+   * 文件面错误帧（固定码 `forbidden` + 可选中文说明）
+   *
+   * 不新增错误码：文件读取失败不是「相位 / 档位」问题，但固定集合里没有更贴切的格子；
+   * 具体原因（不存在 / 二进制 / 无权限）由 `msg` 承载，手机直接显示。
+   */
+  private sendFsError(conn: ClientConnection, rid: string, message?: string): void {
+    this.send(conn, {
+      t: 'err',
+      ch: 'ctl',
+      rid,
+      code: REMOTE_COMMAND_CODES.FORBIDDEN,
+      ...(message ? { msg: message } : {}),
+    });
   }
 
   /**
