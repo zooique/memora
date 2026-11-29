@@ -40,6 +40,8 @@ import {
   toolRowStatus,
 } from '../helpers/processFlowModel.js';
 import { setTerminus } from '../helpers/statusAttrs.js';
+// 工具行展开体（参数级卡片）：流式升级与收场/重放共用同一实现，防两处形态漂移
+import { buildToolBody } from '../helpers/toolCardBody.js';
 import { getIconSvg } from './icons.js';
 
 import type { MemoryHitsBlock } from './memoryHitsBlock.js';
@@ -698,12 +700,12 @@ export function createProcessFlowCells(deps: ProcessFlowCellsDeps): ProcessFlowC
     const statusEl = row.querySelector<HTMLElement>('.round-block__tool-status');
     // 状态文案与 renderToolRow 同源（toolRowStatus 的 'Running' 键），不另造一条同义键
     if (statusEl) statusEl.textContent = ` (${l10n.t('Running')})`;
-    // 参数补挂（与 renderToolRow 的 args pre 同构）：展开可看本次调用入参
-    if (start.payload.args && !row.querySelector(':scope > .round-block__pre')) {
-      const pre = document.createElement('pre');
-      pre.className = 'round-block__pre';
-      pre.textContent = start.payload.args;
-      row.appendChild(pre);
+    // 参数补挂：与 renderToolRow 的展开体同源（同一 buildToolBody），流式与收场形态一致
+    if (
+      start.payload.args &&
+      !row.querySelector(':scope > .round-block__tool-body, :scope > .round-block__pre')
+    ) {
+      row.appendChild(buildToolBody(document, start));
     }
   }
 
@@ -912,10 +914,8 @@ export function createProcessFlowCells(deps: ProcessFlowCellsDeps): ProcessFlowC
       // 派发段：task 全文 + capabilities（唯一可见的联网权说明）
       row.appendChild(buildDelegateDispatch(document, start.payload.args));
     } else if (start.payload.args) {
-      const pre = document.createElement('pre');
-      pre.className = 'round-block__pre';
-      pre.textContent = start.payload.args;
-      row.appendChild(pre);
+      // 参数级卡片：长字段只报长度，原始参数收进二级折叠（与流式升级共用 buildToolBody）
+      row.appendChild(buildToolBody(document, start));
     }
     // 结构化命中明细（本行可用时先取，供下方摘要取舍复用同一份判据）
     const memHits = resolveMemoryHits?.(start.payload.toolCallId);

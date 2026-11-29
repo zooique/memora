@@ -1615,5 +1615,8 @@
   "Public address storage is unavailable.": "当前无法保存对外地址。",
   "LAN bridge listening on port {0}, reachable via public address {1}.": "局域网远程桥监听端口 {0}，可经对外地址 {1} 连接。",
   "Tunnel bridge listening on 127.0.0.1:{0}. Point your tunnel to this port; the phone connects via the public address below.": "隧道远程桥只监听 127.0.0.1:{0}。请把你的隧道指到这个端口，手机通过下方对外地址连接。",
-  "No public address configured — set one below to enable pairing.": "未配置对外地址——请在下方填写后才能配对。"
+  "No public address configured — set one below to enable pairing.": "未配置对外地址——请在下方填写后才能配对。",
+  "Raw arguments": "原始参数",
+  "{0} characters": "{0} 个字符",
+  "Arguments truncated": "参数过长，已截断"
 }

@@ -3369,6 +3369,29 @@ export const chatStyles = `
     font-size: var(--font-xs, 10px); line-height: var(--lh-snug);
     white-space: pre-wrap; word-break: break-all; overflow-wrap: anywhere;
   }
+  /* 工具行参数级卡片：命令原文 + 参数键值表 + 原始参数折叠（默认收起；纯显示，无处置动作） */
+  .round-block__tool-body {
+    display: flex; flex-direction: column; gap: var(--sp-1, 4px);
+    margin: var(--sp-1, 4px) 0;
+  }
+  .round-block__tool-command {
+    margin: 0; padding: var(--sp-2, 6px);
+    background: var(--surface-code, rgba(127, 127, 127, 0.15));
+    border-radius: var(--radius, 6px);
+    font-family: var(--font-mono);
+    font-size: var(--font-xs, 10px);
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .round-block__tool-params {
+    display: grid; grid-template-columns: max-content 1fr;
+    gap: var(--sp-hair) var(--sp-3); margin: 0;
+    font-size: var(--font-xs, 10px);
+  }
+  .round-block__tool-params dt { color: var(--text-secondary); }
+  .round-block__tool-params dd { margin: 0; word-break: break-word; }
+  .round-block__tool-raw > summary {
+    cursor: pointer; font-size: var(--font-xs, 10px); color: var(--text-secondary);
+  }
   /* delegate_task 派发回执：主行四态徽标 + 两段展开体（派发 / 回执）。
      只给状态文字染色，不整行染色——避免与进行中/失败块的左缘色打架。
      视觉口径：incomplete 用警告色（不是错误色），interrupted 用灰色（不是红色）。 */

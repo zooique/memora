@@ -1615,5 +1615,8 @@
   "Public address storage is unavailable.": "",
   "LAN bridge listening on port {0}, reachable via public address {1}.": "",
   "Tunnel bridge listening on 127.0.0.1:{0}. Point your tunnel to this port; the phone connects via the public address below.": "",
-  "No public address configured — set one below to enable pairing.": ""
+  "No public address configured — set one below to enable pairing.": "",
+  "Raw arguments": "",
+  "{0} characters": "",
+  "Arguments truncated": ""
 }
