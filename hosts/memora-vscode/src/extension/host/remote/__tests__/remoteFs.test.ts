@@ -244,4 +244,45 @@ describe('remoteFs — read', () => {
     const dirAsFile = createRemoteFs({ roots: () => [{ name: 'w', path: ROOT }], io: dirIo });
     expect(await dirAsFile.read(0, 'a.md')).toEqual({ ok: false, reason: 'not_file' });
   });
+
+  it('目标已被删除（realpath 抛 ENOENT）：读与列都报 not_found，不冒充越界 / 权限问题', async () => {
+    // 真机场景：清单里的文件被用户删掉后再点开。旧实现把 realpath 的 ENOENT 也算「无法确认在根内」，
+    // 结果报 bad_path（用户看到「路径不合法」/「没有权限」），而不是「文件不存在」。
+    const goneFile = path.join(ROOT, 'gone.md');
+    const goneDir = path.join(ROOT, 'gone-dir');
+    const io: RemoteFsIo = {
+      readdir: async () => [],
+      realpath: async (absPath) => {
+        if (absPath === goneFile || absPath === goneDir) {
+          const err: NodeJS.ErrnoException = new Error('ENOENT');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return absPath;
+      },
+      readHead: async () => {
+        throw new Error('目标不存在时不应再尝试读盘');
+      },
+    };
+    const fsApi = createRemoteFs({ roots: () => [{ name: 'w', path: ROOT }], io });
+    expect(await fsApi.read(0, 'gone.md')).toEqual({ ok: false, reason: 'not_found' });
+    expect(await fsApi.list(0, 'gone-dir')).toEqual({ ok: false, reason: 'not_found' });
+  });
+
+  it('根解析失败仍不放行（缺失分类不得放松安全面）', async () => {
+    const io: RemoteFsIo = {
+      readdir: async () => [],
+      realpath: async () => {
+        const err: NodeJS.ErrnoException = new Error('EACCES');
+        err.code = 'EACCES';
+        throw err;
+      },
+      readHead: async () => {
+        throw new Error('不应读盘');
+      },
+    };
+    const fsApi = createRemoteFs({ roots: () => [{ name: 'w', path: ROOT }], io });
+    expect(await fsApi.read(0, 'a.md')).toEqual({ ok: false, reason: 'bad_path' });
+    expect(await fsApi.list(0, '')).toEqual({ ok: false, reason: 'bad_path' });
+  });
 });

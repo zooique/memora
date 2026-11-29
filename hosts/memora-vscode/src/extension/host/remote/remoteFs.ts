@@ -163,6 +163,15 @@ function resolveWithinRoot(rootPath: string, relPath: string): string | undefine
 }
 
 /**
+ * 真实路径判定（跟随软链后的第二道闸）三态结果
+ *
+ * 为什么不是 boolean：`realpath` 失败有两种完全不同的含义——「目标不存在」与「不敢肯定
+ * 它在根内」。压成一个 `false` 会把「文件被删了」谎报成「路径不合法 / 没有权限」，
+ * 用户拿着错原因去排查（2026-11-29 桌面端真机实测：删掉文件后点开报「这台设备没有这个权限」）。
+ */
+type RealPathVerdict = 'allow' | 'missing' | 'deny';
+
+/**
  * 真实路径包含判据（跟随软链后的第二道闸）
  *
  * 与 {@link resolveWithinRoot} 的分工：那边判「写出的路径字符串是否越界」，这边判
@@ -171,22 +180,31 @@ function resolveWithinRoot(rootPath: string, relPath: string): string | undefine
  *
  * @param rootPath 根绝对路径（词法）
  * @param absPath  已通过词法判据的目标绝对路径
- * @returns 是否允许读取；解析失败（软链悬空等）一律拒绝
+ * @returns `allow` 放行；`missing` 目标不存在（交上层如实报 `not_found`，安全面不放松：
+ *          悬空软链同样读不到内容）；`deny` 无法确认在根内（根解析失败 / 越界 / 权限不足）
  */
-async function isReallyWithinRoot(
+async function realPathVerdict(
   io: RemoteFsIo,
   rootPath: string,
   absPath: string,
-): Promise<boolean> {
+): Promise<RealPathVerdict> {
+  let rootReal: string;
   try {
-    const rootReal = await io.realpath(path.resolve(rootPath));
-    const targetReal = await io.realpath(absPath);
-    if (targetReal === rootReal) return true;
-    return targetReal.startsWith(rootReal + path.sep);
+    rootReal = await io.realpath(path.resolve(rootPath));
   } catch {
-    // 解析不出真实路径（悬空软链 / 权限不足）⇒ 不放行
-    return false;
+    // 连根都解析不出来：工作区状态异常，不能放行
+    return 'deny';
   }
+  let targetReal: string;
+  try {
+    targetReal = await io.realpath(absPath);
+  } catch (err) {
+    // 目标不存在 = 删了 / 改名了 / 悬空软链：报「不存在」，不要冒充越界或权限问题
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    return code === 'ENOENT' ? 'missing' : 'deny';
+  }
+  if (targetReal === rootReal) return 'allow';
+  return targetReal.startsWith(rootReal + path.sep) ? 'allow' : 'deny';
 }
 
 /**
@@ -237,9 +255,9 @@ export function createRemoteFs(options: RemoteFsOptions): RemoteFs {
       const abs = resolveWithinRoot(rootItem.path, normalized);
       if (abs === undefined) return { ok: false, reason: 'bad_path' };
       // 第二道闸：跟随软链后的真实路径仍须在真实根内（防「根内软链指向根外」）
-      if (!(await isReallyWithinRoot(options.io, rootItem.path, abs))) {
-        return { ok: false, reason: 'bad_path' };
-      }
+      const verdict = await realPathVerdict(options.io, rootItem.path, abs);
+      if (verdict === 'deny') return { ok: false, reason: 'bad_path' };
+      if (verdict === 'missing') return { ok: false, reason: 'not_found' };
 
       let rawEntries: readonly RemoteFsEntry[];
       try {
@@ -269,9 +287,9 @@ export function createRemoteFs(options: RemoteFsOptions): RemoteFs {
       const abs = resolveWithinRoot(rootItem.path, normalized);
       if (abs === undefined) return { ok: false, reason: 'bad_path' };
       // 第二道闸：同上（读文件同样会被软链带出根外）
-      if (!(await isReallyWithinRoot(options.io, rootItem.path, abs))) {
-        return { ok: false, reason: 'bad_path' };
-      }
+      const verdict = await realPathVerdict(options.io, rootItem.path, abs);
+      if (verdict === 'deny') return { ok: false, reason: 'bad_path' };
+      if (verdict === 'missing') return { ok: false, reason: 'not_found' };
 
       let head: { bytes: Buffer; size: number };
       try {
