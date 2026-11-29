@@ -449,20 +449,18 @@ export class ProviderStore {
   }
 
   /**
-   * 删除一个 Provider（同时清理其 apiKey 与激活状态）
+   * 删除一个 Provider（同时清理其 apiKey、激活态与后台引用）
+   *
+   * 删除**当前激活项不再拒绝**：删成功后自动清空激活态。否则 activeProvider 会悬空指向
+   * 已不存在的 name，而它唯一的清理入口（clearActive）不在 UI 上——把「唯一一条配置」
+   * 设为当前后用户再也删不掉它（死锁）。
    *
    * @param name 待删除的 Provider 别名
-   * @returns 成功返回 {ok:true}；激活中禁止删除返回 {ok:false, message}
+   * @returns 成功返回 {ok:true}；任一步骤失败按半完成态如实返回 {ok:false, message}（不谎报 ok）
    */
   async remove(name: string): Promise<{ ok: boolean; message?: string }> {
-    if (this.getActiveName() === name) {
-      return {
-        ok: false,
-        message: vscode.l10n.t(
-          'Cannot delete the currently active provider; switch to another provider first',
-        ),
-      };
-    }
+    // 删除前记录是否为当前激活项：删除动作会同时清空激活态，此判据只在这里算一次
+    const wasActive = this.getActiveName() === name;
     // 同上：删除只过滤目标条，别条的非法 contextWindow 必须原样留在磁盘上
     const providers = this.readRawProviders().filter((p) => p.name !== name);
     // 配置没删掉就不能删 apiKey：否则配置里还留着服务商、密钥却没了（下次激活必然失败）
@@ -491,6 +489,21 @@ export class ProviderStore {
       // 删除本身已生效（配置 + 密钥都清了）⇒ 清引用失败不反向否决结果，但必须留痕：
       // 后台通道会悬空指向不存在的 name（读取侧回落前台，功能不坏，但配置里是脏数据）
       if (!cleared.ok) console.warn(`Memora 后台模型引用清理失败：${cleared.message}`);
+    }
+    // 激活态清理放在配置与密钥都删成功之后：若先清激活再删配置失败，会留下
+    // 「配置还在、激活已被清空」的半完成态，回执却说删除失败——两处事实互相矛盾。
+    if (wasActive) {
+      const cleared = await this.clearActive();
+      // 配置与密钥确已删除，但激活态没落盘 ⇒ activeProvider 悬空（读取侧回落环境变量，
+      // 配置里是脏数据）。与密钥清理失败同属半完成态：如实报 ok:false，不谎报成功。
+      if (!cleared.ok)
+        return {
+          ok: false,
+          message: vscode.l10n.t(
+            'The provider was removed, but {0}; the active provider now points to a missing entry. Set another provider as current or reload the window',
+            cleared.message ?? '',
+          ),
+        };
     }
     return { ok: true };
   }

@@ -12,10 +12,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 /** 内存版 configuration 存储（hoisted 以便在 vi.mock 工厂内引用） */
 const h = vi.hoisted(() => {
   const store: Record<string, unknown> = {};
+  /** 下一次写指定 key 时抛错（模拟只读 / 受管设置落盘失败；用后即删 = 一次性注入） */
+  const failUpdateKeys = new Set<string>();
   const config = {
     store,
+    failUpdateKeys,
     get: (key: string, def?: unknown) => (key in store ? store[key] : def),
-    update: (key: string, val: unknown) => {
+    update: async (key: string, val: unknown) => {
+      if (failUpdateKeys.has(key)) {
+        failUpdateKeys.delete(key);
+        throw new Error('设置文件只读');
+      }
       store[key] = val;
     },
     inspect: (key: string) => ({ globalValue: key in store ? store[key] : undefined }),
@@ -209,6 +216,7 @@ describe('ProviderStore · save/remove 语义', () => {
     delete h.store['maxContextTokens'];
     delete h.store['activeProvider'];
     delete h.store['backgroundProvider'];
+    h.config.failUpdateKeys.clear();
     for (const k of Object.keys(secretsStore)) delete secretsStore[k];
     store = new ProviderStore(secrets as unknown as import('vscode').SecretStorage);
   });
@@ -241,14 +249,53 @@ describe('ProviderStore · save/remove 语义', () => {
     expect(h.store['backgroundProvider']).toBeUndefined();
   });
 
-  it('remove 删除的是激活 Provider → 拒绝并提示先切换', async () => {
+  it('remove 删除的是当前激活项 → 删除成功并同步清空激活态（不再拒绝，解除「删不掉唯一配置」死锁）', async () => {
     h.store['providers'] = [
       { name: 'act', displayName: 'Act', model: 'm', baseUrl: 'http://x/v1' },
     ];
     h.store['activeProvider'] = 'act';
+    secretsStore['memora.provider.act.apiKey'] = 'sk-act';
     const res = await store.remove('act');
+    expect(res.ok).toBe(true);
+    // 配置不悬空：唯一一条已删，active 不再指向不存在的 name
+    expect(h.store['providers']).toHaveLength(0);
+    expect(h.store['activeProvider']).toBeUndefined();
+    expect(store.getActiveName()).toBeUndefined();
+    // 密钥一并清理
+    expect(secretsStore['memora.provider.act.apiKey']).toBeUndefined();
+  });
+
+  it('remove 删除非当前项 → 激活态保持不动（不误清别人的当前项）', async () => {
+    h.store['providers'] = [
+      { name: 'act', displayName: 'Act', model: 'm', baseUrl: 'http://x/v1' },
+      { name: 'other', displayName: 'Other', model: 'm', baseUrl: 'http://x/v1' },
+    ];
+    h.store['activeProvider'] = 'act';
+    const res = await store.remove('other');
+    expect(res.ok).toBe(true);
+    expect(h.store['providers']).toHaveLength(1);
+    expect(h.store['activeProvider']).toBe('act');
+  });
+
+  it('remove 当前项但激活态清理写失败 → ok:false 且如实报告半完成态（配置与密钥已删、active 悬空）', async () => {
+    h.store['providers'] = [
+      { name: 'act', displayName: 'Act', model: 'm', baseUrl: 'http://x/v1' },
+    ];
+    h.store['activeProvider'] = 'act';
+    secretsStore['memora.provider.act.apiKey'] = 'sk-act';
+    // 只让 activeProvider 的写入失败：providers 删除与 secret 清理都正常走完
+    h.config.failUpdateKeys.add('activeProvider');
+
+    const res = await store.remove('act');
+
+    // 不谎报 ok：删除已生效但激活态没清掉，回执必须点出悬空后果与出路
     expect(res.ok).toBe(false);
-    expect(res.message).toContain('currently active provider');
+    expect(res.message).toContain('The provider was removed');
+    expect(res.message).toContain('active provider now points to a missing entry');
+    // 磁盘事实与回执一致：配置与密钥确已删，active 仍指向不存在的 name（半完成态）
+    expect(h.store['providers']).toHaveLength(0);
+    expect(secretsStore['memora.provider.act.apiKey']).toBeUndefined();
+    expect(h.store['activeProvider']).toBe('act');
   });
 });
 

@@ -171,7 +171,7 @@ describe('configView 渲染分支（ui-redesign §6.2）', () => {
   it('编辑打开弹窗：回填 contextWindow 到表单', () => {
     mountConfigView();
     dispatchLoaded([makeProvider('deepseek', { contextWindow: 64000 })], 'deepseek');
-    // 激活卡仅有「编辑」按钮（.btn-secondary）
+    // 激活卡的编辑按钮（.btn-secondary；删除按钮是 .btn-danger）
     (document.querySelector('.card .btn-secondary') as HTMLButtonElement).click();
     const cw = document.getElementById('f-contextwindow') as HTMLInputElement;
     // K 值回显（label 已标 K 单位，输入框填 K 数字）
@@ -369,6 +369,21 @@ describe('configView 渲染分支（ui-redesign §6.2）', () => {
     expect(feedback.textContent).toContain('200,000 tokens');
   });
 
+  it('当前 Provider 也渲染删除按钮；点击发 cfg_delete（判据只在状态层，UI 不再自算谓词）', () => {
+    const { postMessage } = mountConfigView();
+    dispatchLoaded([makeProvider('deepseek')], 'deepseek');
+    const card = document.querySelector('.card') as HTMLElement;
+    const del = card.querySelector('.btn-danger') as HTMLButtonElement;
+    expect(del).not.toBeNull();
+    expect(del.title).toContain('cannot be undone');
+    del.click();
+    expect(postMessage).toHaveBeenCalledWith({ type: 'cfg_delete', name: 'deepseek' });
+    // 「设为当前」仍只对非当前项渲染（该守卫保留）；当前卡只剩编辑 + 删除
+    const titles = Array.from(card.querySelectorAll('.btn')).map((b) => b.getAttribute('title'));
+    expect(titles.some((t) => t && t.includes('Switch the default LLM'))).toBe(false);
+    expect(card.querySelectorAll('.btn-secondary').length).toBe(1); // 编辑按钮
+  });
+
   it('卡片按钮 tooltip：解释各操作语义（可发现性，对齐角色卡）', () => {
     mountConfigView();
     dispatchLoaded(
@@ -377,11 +392,16 @@ describe('configView 渲染分支（ui-redesign §6.2）', () => {
     );
     const list = document.getElementById('list') as HTMLElement;
     const cards = list.querySelectorAll('.card');
-    // 激活卡：仅「编辑」按钮带 tooltip
+    // 激活卡：编辑 + 删除（删除不再因「当前项」被隐藏），无「设为当前」
     const activeCard = cards[0] as HTMLElement;
     expect(activeCard?.querySelector('.btn-secondary')?.getAttribute('title')).toContain(
       'Edit this API configuration',
     );
+    const activeTitles = Array.from(activeCard.querySelectorAll('.btn')).map((b) =>
+      b.getAttribute('title'),
+    );
+    expect(activeTitles.some((t) => t && t.includes('cannot be undone'))).toBe(true);
+    expect(activeTitles.some((t) => t && t.includes('Switch the default LLM'))).toBe(false);
     // 其他卡：设为当前 / 编辑 / 删除 均带 tooltip
     const otherCard = cards[1] as HTMLElement;
     const titles = Array.from(otherCard.querySelectorAll('.btn')).map((b) =>
@@ -584,7 +604,7 @@ describe('configView 视觉能力位 supportsVision（与工具能力位**取值
   function openEdit(opts: { supportsVision?: boolean } = {}): void {
     mountConfigView();
     dispatchLoaded([makeProvider('deepseek', opts as never)], 'deepseek');
-    // 激活卡仅有「编辑」按钮（.btn-secondary）
+    // 激活卡的编辑按钮（.btn-secondary；删除按钮是 .btn-danger）
     (document.querySelector('.card .btn-secondary') as HTMLButtonElement).click();
   }
 

@@ -379,18 +379,18 @@ export function createConfigView({ vscode, window, root }: ConfigViewDeps): void
     editBtn.title = l10n.t('Edit this API configuration (alias / model / key, etc.)');
     editBtn.addEventListener('click', () => openModal(p.name));
     actions.appendChild(editBtn);
-    if (p.name !== activeName) {
-      const delBtn = document.createElement('button');
-      delBtn.className = 'btn btn-danger';
-      delBtn.textContent = l10n.t('Delete');
-      delBtn.title = l10n.t('Delete this API configuration (cannot be undone)');
-      delBtn.addEventListener('click', () => {
-        // 危险操作确认在 extension host 侧完成（VSCode webview 禁用原生 confirm()，
-        // 由 host 弹原生 modal，避免确认框静默失效 → 按钮无反应）
-        vscode.postMessage({ type: 'cfg_delete', name: p.name });
-      });
-      actions.appendChild(delBtn);
-    }
+    // 删除按钮对当前项同样渲染：删除成功后由状态层（ProviderStore.remove）自动清空激活态。
+    // UI 不再复算「当前项不能删」的谓词——该判据只留状态层一处，避免两边漂移成死锁。
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn btn-danger';
+    delBtn.textContent = l10n.t('Delete');
+    delBtn.title = l10n.t('Delete this API configuration (cannot be undone)');
+    delBtn.addEventListener('click', () => {
+      // 危险操作确认在 extension host 侧完成（VSCode webview 禁用原生 confirm()，
+      // 由 host 弹原生 modal，避免确认框静默失效 → 按钮无反应）
+      vscode.postMessage({ type: 'cfg_delete', name: p.name });
+    });
+    actions.appendChild(delBtn);
 
     card.appendChild(icon);
     card.appendChild(info);
