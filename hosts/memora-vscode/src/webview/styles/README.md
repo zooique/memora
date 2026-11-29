@@ -42,7 +42,7 @@ styles/
 
 * 以「样式字符串」形式导出，由面板 buildHtml 拼进 `<style>`。
 
-* 操作按钮（复制等）「主动可见」，避免 hover-only。
+* 操作按钮（复制等）默认 hover / `:focus-within` 显形（键盘可达，TRAE / WorkBuddy 同口径）——2026-11-29 订正：旧文「主动可见，避免 hover-only」与实现相悖，勿据此改回常驻。
 
 * 键盘可访问：所有可交互控件带 `:focus-visible` 焦点环；`chatStyles` 内置 `prefers-reduced-motion` 全局降级。
 
