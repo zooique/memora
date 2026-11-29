@@ -1038,7 +1038,7 @@ export const chatStyles = `
     width: 100%; padding: 0; border: 0; background: none; cursor: pointer;
     font: inherit; color: inherit; text-align: left;
   }
-  .round-changed-files__chevron { flex: 0 0 auto; width: var(--sp-3); }
+  .round-changed-files__chevron { flex: 0 0 auto; display: inline-flex; }
   .round-changed-files__list {
     list-style: none; margin: 0; padding: 0;
     display: flex; flex-direction: column; gap: var(--sp-hair);

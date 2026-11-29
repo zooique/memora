@@ -12,6 +12,8 @@
  * 路径来自写盘事实，仍走 `textContent` 构建（防注入）。
  */
 import * as l10n from '@vscode/l10n';
+// 图标单一真源：折叠指示只用 icons.ts 的 SVG（字符图标 ▸/▾ 会被图标语言守卫拦下）
+import { getIconSvg } from '../scripts/icons.js';
 
 /** 清单容器 class（幂等重建的定位键） */
 export const ROUND_CHANGED_FILES_CLASS = 'round-changed-files';
@@ -48,7 +50,7 @@ export function renderRoundChangedFiles(
   toggle.setAttribute('aria-expanded', 'false');
   const chevron = doc.createElement('span');
   chevron.className = 'round-changed-files__chevron';
-  chevron.textContent = '▸';
+  chevron.innerHTML = getIconSvg('chevron-right', 10, 10); // 静态 SVG，无外部输入
   const title = doc.createElement('span');
   title.className = 'round-changed-files__title';
   title.textContent =
@@ -79,7 +81,7 @@ export function renderRoundChangedFiles(
   toggle.addEventListener('click', () => {
     const expanded = toggle.getAttribute('aria-expanded') === 'true';
     toggle.setAttribute('aria-expanded', String(!expanded));
-    chevron.textContent = expanded ? '▸' : '▾';
+    chevron.innerHTML = getIconSvg(expanded ? 'chevron-right' : 'chevron-down', 10, 10); // 静态 SVG
     list.hidden = expanded;
   });
 
