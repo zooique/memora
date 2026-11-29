@@ -1032,11 +1032,19 @@ export const chatStyles = `
     font-size: var(--font-xs, 10px);
     color: var(--text-secondary);
   }
-  .round-changed-files__title { margin-bottom: var(--sp-0); }
+  /* 摘要行 = 折叠开关（对齐 TRAE 工作集：chevron 指示、整行可点） */
+  .round-changed-files__toggle {
+    display: flex; align-items: center; gap: var(--sp-hair);
+    width: 100%; padding: 0; border: 0; background: none; cursor: pointer;
+    font: inherit; color: inherit; text-align: left;
+  }
+  .round-changed-files__chevron { flex: 0 0 auto; width: var(--sp-3); }
   .round-changed-files__list {
     list-style: none; margin: 0; padding: 0;
     display: flex; flex-direction: column; gap: var(--sp-hair);
   }
+  /* 作者样式会覆盖 UA 的 [hidden]，必须显式兜住「默认折叠」 */
+  .round-changed-files__list[hidden] { display: none; }
   .round-changed-files__item {
     display: block; width: 100%; text-align: left;
     padding: var(--sp-hair) 0; border: 0; background: none; cursor: pointer;

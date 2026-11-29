@@ -5,6 +5,7 @@
  * 变异验证锚点：
  *  - 去掉形态判据 → 「宝形态不渲染」转红；
  *  - 去掉幂等清理 → 「重复渲染叠加」转红；
+ *  - 默认不折叠 / 点开关不展开 → 「默认折叠、点击展开」转红；
  *  - 点击回调路径错 → 「点击带原路径」转红。
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -18,11 +19,32 @@ function host(): HTMLElement {
   return el;
 }
 
+/** 取摘要开关（折叠状态的唯一入口） */
+function toggleOf(el: HTMLElement): HTMLButtonElement {
+  return el.querySelector<HTMLButtonElement>(`.${ROUND_CHANGED_FILES_CLASS}__toggle`)!;
+}
+
 describe('renderRoundChangedFiles', () => {
-  it('渲染摘要 + 每行路径，点击回传原路径', () => {
+  it('默认折叠：摘要可见、列表隐藏，点摘要展开后可见', () => {
+    const el = host();
+    renderRoundChangedFiles(document, el, ['src/a.ts', 'docs/b.md'], () => {});
+    const toggle = toggleOf(el);
+    const list = el.querySelector<HTMLUListElement>(`.${ROUND_CHANGED_FILES_CLASS}__list`)!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(list.hidden).toBe(true);
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(list.hidden).toBe(false);
+    // 再点收回
+    toggle.click();
+    expect(list.hidden).toBe(true);
+  });
+
+  it('展开后点击某行 → 回传原路径', () => {
     const el = host();
     const onOpen = vi.fn();
     renderRoundChangedFiles(document, el, ['src/a.ts', 'docs/b.md'], onOpen);
+    toggleOf(el).click();
     const items = el.querySelectorAll<HTMLButtonElement>(`.${ROUND_CHANGED_FILES_CLASS}__item`);
     expect(items).toHaveLength(2);
     expect(items[0]!.textContent).toBe('src/a.ts');

@@ -5,8 +5,11 @@
  *   - 本模块只画**轮收场快照**（`Round.changedFiles`），可看不可改；
  *   - 确认 / 回退仍归全局改动条（live 真源 = FileChangeTracker），本模块不提供任何写动作。
  *
- * 展示纪律：仅已收场轮调用（运行中轮由调用方不传）；宝（assistant）形态整段不渲染，
- * 与派发凭证同一形态判据。路径来自写盘事实，仍走 `textContent` 构建（防注入）。
+ * 展示纪律（对齐 TRAE 工作集的做法）：
+ *   - **默认折叠**：摘要行 = 开关，点一下展开文件列表（chevron 指示状态）；
+ *   - 折叠是消息级瞬时状态，不落盘、不跨会话记忆——重放 / 刷新回到折叠（TRAE 切会话也重置折叠）；
+ *   - 仅已收场轮调用（运行中轮由调用方不传）；宝（assistant）形态整段不渲染。
+ * 路径来自写盘事实，仍走 `textContent` 构建（防注入）。
  */
 import * as l10n from '@vscode/l10n';
 
@@ -38,17 +41,27 @@ export function renderRoundChangedFiles(
   const box = doc.createElement('div');
   box.className = ROUND_CHANGED_FILES_CLASS;
 
-  const title = doc.createElement('div');
+  // 摘要行本身就是开关（整行可点）：单复数分键，英文不出现 "1 files"
+  const toggle = doc.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'round-changed-files__toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+  const chevron = doc.createElement('span');
+  chevron.className = 'round-changed-files__chevron';
+  chevron.textContent = '▸';
+  const title = doc.createElement('span');
   title.className = 'round-changed-files__title';
-  // 单复数分键：英文文案不出现 "1 files"；中文两键同译（复数不敏感）
   title.textContent =
     files.length === 1
       ? l10n.t('Changed {0} file this turn', String(files.length))
       : l10n.t('Changed {0} files this turn', String(files.length));
-  box.appendChild(title);
+  toggle.append(chevron, title);
+  box.appendChild(toggle);
 
+  // 文件列表：默认折叠（TRAE 同款），展开才渲染可见行
   const list = doc.createElement('ul');
   list.className = 'round-changed-files__list';
+  list.hidden = true;
   for (const path of files) {
     const row = doc.createElement('li');
     const item = doc.createElement('button');
@@ -61,5 +74,14 @@ export function renderRoundChangedFiles(
     list.appendChild(row);
   }
   box.appendChild(list);
+
+  // 折叠态只存在于本次 DOM（不落盘）：重放 / 刷新后恢复默认折叠
+  toggle.addEventListener('click', () => {
+    const expanded = toggle.getAttribute('aria-expanded') === 'true';
+    toggle.setAttribute('aria-expanded', String(!expanded));
+    chevron.textContent = expanded ? '▸' : '▾';
+    list.hidden = expanded;
+  });
+
   host.appendChild(box);
 }
