@@ -309,3 +309,19 @@ export function createRemoteFs(options: RemoteFsOptions): RemoteFs {
     },
   };
 }
+
+/**
+ * 文件面失败原因 → 中文说明（桥与页面共用的唯一文案表）
+ *
+ * 归属本模块而不是桥：`RemoteFsFailure` 的封闭集合在这里定义，文案与该集合同源才不会漂移
+ * （新增原因时编译器会在此报缺项）。桥只负责把它塞进 `err.msg`。
+ */
+export const FS_FAILURE_TEXT: Readonly<Record<RemoteFsFailure, string>> = {
+  bad_root: '工作区不存在或已关闭',
+  bad_path: '路径不合法',
+  not_found: '文件或目录不存在',
+  not_dir: '不是目录',
+  not_file: '不是文件',
+  binary: '不是文本文件，暂不支持预览',
+  denied: '没有读取权限',
+};

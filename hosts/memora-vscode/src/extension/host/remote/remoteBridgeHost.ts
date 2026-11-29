@@ -48,6 +48,7 @@ import {
 import { RemoteBridge, type RemoteBridgePorts } from './remoteBridge.js';
 // 工作区文件读取执行面（纯逻辑 + 注入 IO）；本文件只提供真实 fs 实现
 import { createRemoteFs, type RemoteFs, type RemoteFsEntry } from './remoteFs.js';
+import { readAttachmentBytes } from './remoteAttachment.js';
 // 会话 id 形态单点（草稿首发送 / 启动建空会话 / 主控建会话 / 远程新建共用，禁本文件另拼）
 import { newSessionId } from '../../../webview/helpers/draftSession.js';
 // 会话展示标题读口（与列表 / 标题条同一口径：标题不在这里另造第二份取法）
@@ -400,6 +401,18 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     listWorkspaceRoots: () => remoteFs.roots(),
     listWorkspaceFiles: (root, relPath) => remoteFs.list(root, relPath),
     readWorkspaceFile: (root, relPath) => remoteFs.read(root, relPath),
+    // 图片字节：按 sha256 + mime 经 projectDataDir 同源定位（blob 通道，与文本面不同族）
+    readAttachment: (ref, mime) =>
+      readAttachmentBytes(ref, mime, {
+        workspacePath: deps.workspacePath,
+        io: {
+          stat: async (absPath) => {
+            const stat = await fs.promises.stat(absPath);
+            return { isFile: stat.isFile(), size: stat.size };
+          },
+          readFile: (absPath) => fs.promises.readFile(absPath),
+        },
+      }),
     // 手机发图：提案 → 落盘换真（真值链复用 imageIngest，缓存预热同一实例）
     ingestRemoteImages: (proposals) =>
       ingestRemoteImages(proposals, {

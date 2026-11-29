@@ -251,6 +251,21 @@ export interface FsReadFrame {
   path: string;
 }
 
+/**
+ * 取图片字节请求（`blob_get`，跨会话帧）
+ *
+ * `ref` 取值域**封闭**到「图片 = `ImageRef.sha256`」（64 位十六进制摘要），**不接受路径**：
+ * 宿主据此经 `projectDataDir.resolveAttachmentFilePath` 定位 `.memora/attachments/{sha}.{ext}`，
+ * 任何路径段都在宿主判据里被拒（见 `remoteAttachment.ts`）。`mime` 决定扩展名，缺省/不支持 = 查不到。
+ */
+export interface BlobGetFrame {
+  t: 'blob_get';
+  ch: 'blob';
+  rid: string;
+  ref: string;
+  mime?: string;
+}
+
 /** 桥可解析的上行帧联合 */
 export type BridgeClientFrame =
   | HelloFrame
@@ -264,7 +279,8 @@ export type BridgeClientFrame =
   | SessionCreateFrame
   | RoleListFrame
   | FsListFrame
-  | FsReadFrame;
+  | FsReadFrame
+  | BlobGetFrame;
 
 // ─── 下行帧（PC → 手机） ───────────────────────────────────────────────
 
@@ -479,6 +495,27 @@ export interface FsReadOkFrame {
 }
 
 /**
+ * 图片字节分片应答（`blob_data`，`blob_get` 的唯一下行）
+ *
+ * 字段与分片口径见方案 §6.9 与台账 `BLOB-CHANNEL-CONTRACT-1`：
+ *   - `seq` 0 起、`total` 分片总数、`base64` = **该片原始字节**的 base64；
+ *   - 手机逐片 base64 解码后按 `seq` 拼接，**不是**把整段 base64 拼接（各片独立编码）；
+ *   - `ref` 原样回显，手机据此确认归属（一次可能同时取多张图）。
+ *
+ * 为什么必须分片：单帧有 1MB 上限，图片 base64 后可达数 MB；单片原始 64KB
+ * （base64 后 < 90KB）留足封套与转义余量，超限一律分片而不是拆协议。
+ */
+export interface BlobDataFrame {
+  t: 'blob_data';
+  ch: 'blob';
+  rid: string;
+  ref: string;
+  seq: number;
+  total: number;
+  base64: string;
+}
+
+/**
  * 提醒帧（§6.5 `attention`）—— 事件通知，手机据此知道"有审批要处理"
  *
  * `requestId` 只在 `kind:'confirm'` 时必带（手机回执 `confirm_answer` 的定址凭据）；
@@ -517,6 +554,7 @@ export type BridgeServerFrame =
   | RoleListOkFrame
   | FsListOkFrame
   | FsReadOkFrame
+  | BlobDataFrame
   | AttentionFrame;
 
 /** 解析成功 */
@@ -635,6 +673,25 @@ export function parseBridgeFrame(raw: string): ParseResult {
       return {
         ok: true,
         frame: { t: 'fs_read', rid: frame.rid, root: frame.root, path: frame.path },
+      };
+    }
+    case 'blob_get': {
+      // rid 必填：回执 / 错误都按它配对（手机可能同时取多张图）
+      if (!isNonEmptyString(frame.rid)) return { ok: false, reason: 'blob_get.rid missing' };
+      // ref 必填字符串；**取值域校验归宿主判据**（remoteAttachment），这里只判类型不判形状
+      if (!isNonEmptyString(frame.ref)) return { ok: false, reason: 'blob_get.ref missing' };
+      if (frame.mime !== undefined && typeof frame.mime !== 'string') {
+        return { ok: false, reason: 'blob_get.mime must be string' };
+      }
+      return {
+        ok: true,
+        frame: {
+          t: 'blob_get',
+          ch: 'blob',
+          rid: frame.rid,
+          ref: frame.ref,
+          ...(typeof frame.mime === 'string' && frame.mime.length > 0 ? { mime: frame.mime } : {}),
+        },
       };
     }
     case 'session_create': {
@@ -962,6 +1019,40 @@ export function buildFsReadOkFrame(
   if (rid.length === 0) throw new Error('fs_read_ok.rid must be non-empty');
   if (!isSeqNumber(root)) throw new Error('fs_read_ok.root must be a non-negative integer');
   return { t: 'fs_read_ok', ch: 'ctl', rid, root, path: relPath, text, size, truncated };
+}
+
+/**
+ * 图片字节分片大小（原始字节；单片 base64 后 < 90KB，远低于 1MB 帧上限）
+ *
+ * 与 1MB 帧上限不是同一个量：帧上限是「整条 JSON」的硬顶，这里是「每片原始字节」的取值，
+ * 留出 base64 膨胀（4/3）+ JSON 转义 + 其它字段的余量。
+ */
+export const BLOB_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * 构造一片图片字节应答（`blob_data`）
+ *
+ * **唯一构造点**：桥的 `handleBlobGet` 调用它。分片越界 / 序号非法属于编程错误，直接抛。
+ *
+ * @param rid    与上行 `blob_get.rid` 同值
+ * @param ref    与上行 `blob_get.ref` 同值（原样回显，手机据此确认归属）
+ * @param seq    分片序号（0 起）
+ * @param total  分片总数（>=1；空文件按 1 处理）
+ * @param base64 该片原始字节的 base64（客户端逐片解码后拼接）
+ */
+export function buildBlobDataFrame(
+  rid: string,
+  ref: string,
+  seq: number,
+  total: number,
+  base64: string,
+): BlobDataFrame {
+  if (rid.length === 0) throw new Error('blob_data.rid must be non-empty');
+  if (ref.length === 0) throw new Error('blob_data.ref must be non-empty');
+  if (!isSeqNumber(seq)) throw new Error('blob_data.seq must be a non-negative integer');
+  if (!isSeqNumber(total) || total < 1) throw new Error('blob_data.total must be >= 1');
+  if (seq >= total) throw new Error('blob_data.seq must be < total');
+  return { t: 'blob_data', ch: 'blob', rid, ref, seq, total, base64 };
 }
 
 /**

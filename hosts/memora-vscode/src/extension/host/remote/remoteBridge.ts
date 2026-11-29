@@ -83,7 +83,9 @@ import {
   type EvtFrame,
   type SnapshotPayload,
 } from './remoteBridgeProtocol.js';
-import type { RemoteFsFailure, RemoteFsListResult, RemoteFsReadResult } from './remoteFs.js';
+import { FS_FAILURE_TEXT, type RemoteFsListResult, type RemoteFsReadResult } from './remoteFs.js';
+import type { RemoteAttachmentReadResult } from './remoteAttachment.js';
+import { serveBlobGet, type BlobServeDeps } from './remoteBlob.js';
 import { diffRichDelta, initRichCursor, type RichCursor } from './remoteDeltaDiff.js';
 
 /**
@@ -129,6 +131,13 @@ export interface RemoteBridgePorts {
    * 实现方 = 宿主的 `remoteFs.read`（二进制 / 上限判据同样不在这里）。
    */
   readWorkspaceFile: (root: number, relPath: string) => Promise<RemoteFsReadResult>;
+  /**
+   * 按 sha256 + mime 读图片附件字节（`blob_get` 的落点）
+   *
+   * 实现方 = 宿主的 `readAttachmentBytes`（ref 封闭取值域 / mime 支持集 / 大小闸全在那里，
+   * 桥只负责分片下发）。缺省 = 该宿主不接图片字节（旧宿主行为不变，手机按超时降级文字卡）。
+   */
+  readAttachment?: (ref: string, mime: string) => Promise<RemoteAttachmentReadResult>;
   /** 该 sid 是否存在于会话存储（定址判据的唯一来源） */
   hasSession: (sessionId: string) => boolean;
   /** 该 sid 当前相位（由宿主按 `deriveSessionProjection` 折算，见 `remotePhaseOf`） */
@@ -277,22 +286,6 @@ const MAX_DELTA_WINDOW_BYTES = 2 * 1024 * 1024;
  * 又不会把每个 token 都变成一帧（那正是富 delta 要消除的伤）。
  */
 const STREAM_TICK_MS = 250;
-
-/**
- * 文件面失败原因 → 手机可见的一句话（固定错误码之外的唯一补充信息）
- *
- * 为什么用 `err.msg` 而不是新增错误码：`REMOTE_COMMAND_CODES` 是「相位 × 命令」的固定集合，
- * 文件读取失败不是相位问题；`msg` 是协议里本来就有的可选说明位（手机按它显示具体原因）。
- */
-const FS_FAILURE_TEXT: Readonly<Record<RemoteFsFailure, string>> = {
-  bad_root: '工作区不存在或已关闭',
-  bad_path: '路径不合法',
-  not_found: '文件或目录不存在',
-  not_dir: '不是目录',
-  not_file: '不是文件',
-  binary: '不是文本文件，暂不支持预览',
-  denied: '没有读取权限',
-};
 
 /** 回放窗内的一帧（`bytes` 用 UTF-8 实测，不拿字符数冒充） */
 interface DeltaWindowEntry {
@@ -670,6 +663,13 @@ export class RemoteBridge {
           this.sendFsError(conn, frame.rid, 'denied');
         });
         return;
+      case 'blob_get':
+        // 读盘 + 多片下发是异步的：失败必须收回成错误帧，不能漏成未处理拒绝
+        void serveBlobGet(this.blobDeps(conn), frame).catch((err: unknown) => {
+          this.options.log?.(`[REMOTE-BRIDGE] blob_get failed: ${String(err)}`);
+          this.sendFsError(conn, frame.rid, '没有读取权限', 'blob');
+        });
+        return;
       case 'session_create':
         // 建会话要等宿主落盘（异步），失败必须收回本连接之外的错误帧，不能漏成未处理拒绝
         void this.handleSessionCreate(conn, frame).catch((err: unknown) => {
@@ -979,19 +979,48 @@ export class RemoteBridge {
   }
 
   /**
-   * 文件面错误帧（固定码 `forbidden` + 可选中文说明）
+   * 文件 / blob 面错误帧（固定码 `forbidden` + 可选中文说明）
    *
-   * 不新增错误码：文件读取失败不是「相位 / 档位」问题，但固定集合里没有更贴切的格子；
-   * 具体原因（不存在 / 二进制 / 无权限）由 `msg` 承载，手机直接显示。
+   * 不新增错误码：读取失败不是「相位 / 档位」问题，但固定集合里没有更贴切的格子；
+   * 具体原因（不存在 / 二进制 / 过大 / 无权限）由 `msg` 承载，手机直接显示。
+   *
+   * @param ch 错误所属通道：文件面为 `ctl`，blob 面为 `blob`（手机按 `rid` 配对，两者都可消费）
    */
-  private sendFsError(conn: ClientConnection, rid: string, message?: string): void {
+  private sendFsError(
+    conn: ClientConnection,
+    rid: string,
+    message?: string,
+    ch: 'ctl' | 'blob' = 'ctl',
+  ): void {
     this.send(conn, {
       t: 'err',
-      ch: 'ctl',
+      ch,
       rid,
       code: REMOTE_COMMAND_CODES.FORBIDDEN,
       ...(message ? { msg: message } : {}),
     });
+  }
+
+  /**
+   * 构造 `blob_get` 的接线依赖（把类内私有能力收成 `serveBlobGet` 需要的四个回调）
+   *
+   * 判据全在 `admitFileRequest`（档位门）与 `remoteAttachment`（ref/mime/大小），
+   * 分片在 `remoteBlob.chunkBlobFrames`——本方法只接线，不新增判据。
+   */
+  private blobDeps(conn: ClientConnection): BlobServeDeps {
+    return {
+      admit: (rid) => this.admitFileRequest(conn, rid, '当前连接不支持图片预览'),
+      readAttachment: this.ports.readAttachment,
+      sendFrames: (frames) => frames.forEach((frame) => this.send(conn, frame)),
+      sendError: (rid, message) => this.sendFsError(conn, rid, message, 'blob'),
+      audit: (security, event, detail) =>
+        this.audit(security as RemoteBridgeSecurity, {
+          event,
+          deviceFp: conn.deviceFp,
+          ip: conn.peerIp,
+          detail,
+        }),
+    };
   }
 
   /**

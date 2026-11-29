@@ -8,6 +8,7 @@ import { REMOTE_COMMANDS } from '../remoteCommandPolicy.js';
 import {
   BRIDGE_ENVELOPE_TYPES,
   buildAppendTextDeltaFrame,
+  buildBlobDataFrame,
   buildConfirmAttentionFrame,
   buildFsDirFrame,
   buildFsReadOkFrame,
@@ -213,6 +214,28 @@ describe('remoteBridgeProtocol — 上行帧解析', () => {
     expect(parseBridgeFrame(JSON.stringify({ t: 'fs_read', rid: 'r', path: 'a.md' })).ok).toBe(
       false,
     );
+  });
+
+  it('blob_get：rid / ref 必填；mime 可省略，非字符串拒绝', () => {
+    const ok = parseBridgeFrame(
+      JSON.stringify({ t: 'blob_get', rid: 'b-1', ref: 'a'.repeat(64), mime: 'image/png' }),
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok && ok.frame.t === 'blob_get') {
+      expect(ok.frame.ref).toBe('a'.repeat(64));
+      expect(ok.frame.mime).toBe('image/png');
+      expect(ok.frame.ch).toBe('blob');
+    }
+    // mime 省略合法（宿主按「未指定」处理，不拒绝整帧）
+    const noMime = parseBridgeFrame(JSON.stringify({ t: 'blob_get', rid: 'b-2', ref: 'x' }));
+    expect(noMime.ok).toBe(true);
+    // rid / ref 缺一即拒绝
+    expect(parseBridgeFrame(JSON.stringify({ t: 'blob_get', ref: 'x' })).ok).toBe(false);
+    expect(parseBridgeFrame(JSON.stringify({ t: 'blob_get', rid: 'b', ref: '' })).ok).toBe(false);
+    // mime 类型不符即拒绝
+    expect(
+      parseBridgeFrame(JSON.stringify({ t: 'blob_get', rid: 'b', ref: 'x', mime: 1 })).ok,
+    ).toBe(false);
   });
 
   it('未知 t / 下行专用 t / 非 JSON 一律拒绝', () => {
@@ -451,6 +474,26 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
     expect(() => buildFsRootsFrame('', [])).toThrow();
     expect(() => buildFsDirFrame('', 0, '', [], false)).toThrow();
     expect(() => buildFsReadOkFrame('', 0, 'a.md', '', 0, false)).toThrow();
+  });
+
+  it('blob_data：分片字段完整；空 rid/ref、越界 seq、total<1 构造即抛', () => {
+    expect(
+      JSON.parse(serializeBridgeFrame(buildBlobDataFrame('b-1', 'sha', 0, 2, 'AAAA'))),
+    ).toEqual({
+      t: 'blob_data',
+      ch: 'blob',
+      rid: 'b-1',
+      ref: 'sha',
+      seq: 0,
+      total: 2,
+      base64: 'AAAA',
+    });
+    expect(() => buildBlobDataFrame('', 'sha', 0, 1, '')).toThrow();
+    expect(() => buildBlobDataFrame('b', '', 0, 1, '')).toThrow();
+    expect(() => buildBlobDataFrame('b', 'sha', -1, 1, '')).toThrow();
+    // seq 不得 >= total（否则手机永远等不到最后一片）
+    expect(() => buildBlobDataFrame('b', 'sha', 2, 2, '')).toThrow();
+    expect(() => buildBlobDataFrame('b', 'sha', 0, 0, '')).toThrow();
   });
 
   it('resume_ok 按 recvSeq+1 → sentSeq 回放；空回放合法，倒挂与零起点构造即抛', () => {
