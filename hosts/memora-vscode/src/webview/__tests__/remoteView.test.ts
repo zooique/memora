@@ -85,6 +85,46 @@ describe('remoteView', () => {
     expect((el('remoteRegenerateBtn') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('隧道档：显示回环监听 + 对外地址，配对语义与 LAN 一致（复用安全接线）', () => {
+    const { el, postMessage } = mount();
+    push(
+      baseStatus({
+        mode: 'tunnel',
+        port: 4123,
+        publicAddress: 'home.example.com:5890',
+        pcShortFp: 'ABCD1234',
+        pairingCode: '123456',
+        pairingExpiresAt: Date.now() + 60_000,
+      }),
+    );
+    const mode = el('remoteModeText');
+    expect(mode.textContent).toContain('127.0.0.1:4123');
+    expect(mode.textContent).toContain('Point your tunnel');
+    // 地址行显示对外地址（隧道域名），不是回环、不是 LAN IP
+    expect(el('remoteAddressText').textContent).toContain('home.example.com:5890');
+    // 配对行与设备摘要照常渲染（隧道档有完整安全接线）
+    expect(el('remoteFingerprintText').textContent).toContain('ABCD1234');
+    expect(el('remotePairingText').textContent).toContain('123456');
+    expect(el('remotePairedSummary').hidden).toBe(false);
+    expect((el('remoteRegenerateBtn') as HTMLButtonElement).disabled).toBe(false);
+    // 隧道档也能重新生成配对码
+    (el('remoteRegenerateBtn') as HTMLButtonElement).click();
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'remote_settings',
+      action: 'regenerate',
+    });
+  });
+
+  it('隧道档未配对外地址：如实说无法配对，不渲染必然失败的串', () => {
+    const { el } = mount();
+    push(baseStatus({ mode: 'tunnel', port: 4123, pcShortFp: 'ABCD1234' }));
+    expect(el('remoteModeText').textContent).toContain('127.0.0.1:4123');
+    expect(el('remoteAddressText').textContent).toContain('No public address configured');
+    expect(el('remoteFingerprintText').textContent).toBe('');
+    expect(el('remotePairingText').textContent).toBe('');
+    expect(el('remotePairingLinkBox').hidden).toBe(true);
+  });
+
   it('局域网：渲染地址 / 指纹 / 口令 / 设备表 / 审计，当前档位按钮禁用', () => {
     const { el, root, postMessage } = mount();
     push(

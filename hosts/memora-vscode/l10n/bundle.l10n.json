@@ -1565,7 +1565,7 @@
   "The port this PC listens on inside the LAN (1024–65535, recommended 47831). Keep it fixed so paired phones keep connecting after a restart. Changing it while the bridge is running restarts it immediately. If another window already uses that port, choose a different one.": "",
   "Remote control is on, but the bridge could not start: {0}": "",
   "Remote control is on, but the bridge is not listening yet.": "",
-  "The switch above turns remote control on or off; the choice is remembered and restored after a window reload. MEMORA_REMOTE_BRIDGE only overrides the state at window startup (lan, or loopback for development).": "",
+  "The switch above turns remote control on or off; the choice is remembered and restored after a window reload. MEMORA_REMOTE_BRIDGE only overrides the state at window startup (lan, tunnel, or loopback for development).": "",
   "First-time pairing (one-time)": "",
   "A pairing code is valid for 5 minutes and can be used once. After you approve the phone on this PC, the phone stores a device profile and connects automatically from then on — no code is needed again.": "",
   "Device profiles (long-term)": "",
@@ -1610,5 +1610,7 @@
   "Public address saved. Generate a new pairing code and pair the phone again for the change to take effect.": "",
   "Public address cleared. Pairing links will use the detected LAN address again.": "",
   "Public address storage is unavailable.": "",
-  "LAN bridge listening on port {0}, reachable via public address {1}.": ""
+  "LAN bridge listening on port {0}, reachable via public address {1}.": "",
+  "Tunnel bridge listening on 127.0.0.1:{0}. Point your tunnel to this port; the phone connects via the public address below.": "",
+  "No public address configured — set one below to enable pairing.": ""
 }

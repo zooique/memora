@@ -342,8 +342,13 @@ export interface RemoteAuditTailDto {
   detail?: string;
 }
 
-/** 远程桥当前运行时模式（`off` = 未监听；`loopback` = 开发回环；`lan` = 局域网） */
-export type RemoteBridgeModeDto = 'off' | 'loopback' | 'lan';
+/**
+ * 远程桥当前运行时模式
+ *
+ * `off` = 未监听；`loopback` = 开发回环；`lan` = 局域网；
+ * `tunnel` = 隧道档（回环监听 + 用户自接隧道，复用 LAN 安全接线，§19.3 profile 4）。
+ */
+export type RemoteBridgeModeDto = 'off' | 'loopback' | 'lan' | 'tunnel';
 
 /**
  * 远程控制页的状态快照（E→W 唯一推送形态）

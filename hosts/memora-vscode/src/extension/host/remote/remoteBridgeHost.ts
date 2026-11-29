@@ -226,7 +226,7 @@ let remoteLanHandle: RemoteLanHandle | undefined;
  * 只按句柄判断会让 UI 把运行中的回环档显示成「未启动」——那是谎报。
  * 成功监听后赋值，deactivate 时由订阅清理（与句柄同一退出路径）。
  */
-let remoteBridgeRuntime: { mode: 'loopback' | 'lan'; port: number } | undefined;
+let remoteBridgeRuntime: { mode: RemoteBridgeMode; port: number } | undefined;
 
 /**
  * 当前桥实例登记（**实例唯一**，供停止与启动去重共用）
@@ -277,17 +277,18 @@ export function getActiveRemoteBridge(): RemoteBridge | undefined {
 }
 
 /** 按实例身份清运行时登记（LAN 句柄只在 LAN 实例退场时清） */
-function clearRemoteBridgeRuntime(runtime: { mode: 'loopback' | 'lan'; port: number }): void {
+function clearRemoteBridgeRuntime(runtime: { mode: RemoteBridgeMode; port: number }): void {
   if (remoteBridgeRuntime !== runtime) return;
   remoteBridgeRuntime = undefined;
-  if (runtime.mode === 'lan') remoteLanHandle = undefined;
+  // tunnel 档与 lan 档共用同一套安全句柄（配对 / 指纹 / 限流 / 审计），退场都要清
+  if (runtime.mode === 'lan' || runtime.mode === 'tunnel') remoteLanHandle = undefined;
 }
 
 /** 登记新桥实例，并把同一份身份守卫挂进扩展订阅表（deactivate 与运行时开关共用） */
 function registerActiveRemoteBridge(
   bridge: RemoteBridge,
   context: vscode.ExtensionContext,
-  runtime: { mode: 'loopback' | 'lan'; port: number },
+  runtime: { mode: RemoteBridgeMode; port: number },
 ): void {
   const registration: ActiveRemoteBridgeRegistration = {
     bridge,
@@ -348,7 +349,7 @@ export function getRemoteLanHandle(): RemoteLanHandle | undefined {
  *
  * @returns `{ mode, port }`；未监听 / 启动失败 = `undefined`
  */
-export function getRemoteBridgeRuntime(): { mode: 'loopback' | 'lan'; port: number } | undefined {
+export function getRemoteBridgeRuntime(): { mode: RemoteBridgeMode; port: number } | undefined {
   return remoteBridgeRuntime;
 }
 
@@ -436,8 +437,35 @@ export const REMOTE_BRIDGE_ENV = 'MEMORA_REMOTE_BRIDGE';
 /** 端口覆盖（开发预设；用户面端口走设置页，持久值优先于它） */
 export const REMOTE_BRIDGE_PORT_ENV = 'MEMORA_REMOTE_BRIDGE_PORT';
 
-/** 桥档位（§19.3 profile 2 / profile 3） */
-export type RemoteBridgeMode = 'loopback' | 'lan';
+/**
+ * 桥档位（§19.3 profile 2 / 3 / 4）
+ *
+ * - `loopback`：开发验证，无安全接线，仅绑 127.0.0.1；
+ * - `lan`：局域网档，完整安全接线，绑 0.0.0.0；
+ * - `tunnel`：隧道档（profile 4），**复用 lan 的完整安全接线**但只绑 127.0.0.1，
+ *   对外由用户自接隧道进程转发（§4.6.1 第 5 条：R1 不破例）。
+ */
+export type RemoteBridgeMode = 'loopback' | 'lan' | 'tunnel';
+
+/**
+ * LAN / 隧道两档的绑定配置（安全判据唯一实现，纯函数）
+ *
+ * 两档共用同一套安全接线，差别只有两个值：
+ * - 绑定地址：LAN 绑 `0.0.0.0`；隧道绑 `127.0.0.1`（§4.6.1 第 5 条，R1 不破例）；
+ * - 句柄地址：LAN 用识别到的 LAN 地址；隧道**置空** ⇒ 配对串必须走用户配置的对外地址，
+ *   且不会把手机拨不到的 LAN 地址塞进 `hp` 附加候选（fail-closed，§5.3）。
+ *
+ * @param mode       安全档位
+ * @param lanAddress 识别到的 LAN 地址（隧道档忽略）
+ */
+export function remoteBindConfig(
+  mode: 'lan' | 'tunnel',
+  lanAddress: string | undefined,
+): { host: string; handleAddress: string } {
+  return mode === 'tunnel'
+    ? { host: '127.0.0.1', handleAddress: '' }
+    : { host: '0.0.0.0', handleAddress: lanAddress ?? '0.0.0.0' };
+}
 
 /** 审计文件名（放 `globalStorage`，不写 `.memora`，§16.2 G5） */
 const AUDIT_FILE_NAME = 'remote-audit.log';
@@ -459,6 +487,9 @@ function resolveMode(
   if (raw) {
     if (raw === '1' || raw === 'loopback') return { mode: 'loopback', raw };
     if (raw === 'lan') return { mode: 'lan', raw };
+    // 隧道档只做启动预设：页内开关固定走 lan（§19.3「启动预设 ≠ 运行时开关」），
+    // 用户要在隧道场景用，须显式设 MEMORA_REMOTE_BRIDGE=tunnel 后重载窗口。
+    if (raw === 'tunnel') return { mode: 'tunnel', raw };
     return { raw };
   }
   // 无环境预设：恢复用户上次在设置页显式开启过的 LAN 状态（REMOTE-RECONNECT-1 修法 b）
@@ -554,7 +585,7 @@ export async function startRemoteBridge(
   const pending = (
     mode === 'loopback'
       ? startLoopbackBridge(deps, hostEnv.context)
-      : startLanBridge(deps, hostEnv.context, portOverride)
+      : startLanBridge(deps, hostEnv.context, portOverride, mode)
   ).finally(() => {
     startInFlight = undefined;
   });
@@ -611,12 +642,15 @@ async function startLoopbackBridge(
  * @param deps    宿主能力
  * @param context 扩展上下文
  * @param portOverride 显式端口（测试 / 内部调用；缺省走设置页保存值 → 环境预设 → 47831）
+ * @param mode 档位：`lan` 绑 0.0.0.0；`tunnel` 绑 127.0.0.1（安全接线逐字共用，§4.6.1 第 5 条）
  */
 async function startLanBridge(
   deps: RemoteBridgeHostDeps,
   context: vscode.ExtensionContext,
   portOverride?: number,
+  mode: 'lan' | 'tunnel' = 'lan',
 ): Promise<RemoteBridge | undefined> {
+  const isTunnel = mode === 'tunnel';
   const { log } = deps;
   // 本次实际要监听的端口：固定端口是「重启后手机还能连」的前提（REMOTE-RECONNECT-1 修法 a）
   const port = resolveLanPortValue(
@@ -679,9 +713,10 @@ async function startLanBridge(
     // 供 catch 分支关闭半启动的 server（正常路径由 bridge.stop() 关闭）
     secure = secureServer;
     const bridge = new RemoteBridge(createRemoteBridgePorts(deps), {
-      pcId: `memora-lan-${identity.shortFp}`,
+      pcId: `memora-${isTunnel ? 'tunnel' : 'lan'}-${identity.shortFp}`,
       port,
-      host: '0.0.0.0',
+      // 安全边界（§4.6.1 第 5 条）：绑定地址判据唯一实现在 remoteBindConfig
+      host: remoteBindConfig(mode, undefined).host,
       server: secureServer.server,
       // 只有 LAN 档声明文件能力：它要求已配对档位（≥ send），回环档没有档位表、
       // 且可能被任意本地进程连上 ⇒ 不给 `fs` 声明，手机不显示文件入口。
@@ -719,8 +754,11 @@ async function startLanBridge(
       log,
     });
     const started = await bridge.start();
-    // 运行时登记（两种档位共用一份）：设置页据此显示「局域网 · 端口」
-    const runtime = { mode: 'lan' as const, port: started.port };
+    // 运行时登记（lan / tunnel 共用一份安全接线）：设置页据此显示「局域网 / 隧道 · 端口」
+    const runtime: { mode: 'lan' | 'tunnel'; port: number } = {
+      mode: isTunnel ? 'tunnel' : 'lan',
+      port: started.port,
+    };
     remoteBridgeRuntime = runtime;
     // 监听成功即清失败记忆（设置页不再显示上一次的端口占用等旧原因）
     remoteBridgeLastError = undefined;
@@ -734,15 +772,19 @@ async function startLanBridge(
     };
     const addresses = listLanAddresses();
     const where = addresses.length > 0 ? addresses.join(' / ') : '（未找到局域网地址）';
+    // 隧道档只绑回环：日志与审计如实说 127.0.0.1，不拿 LAN 地址冒充拨号地址（§4.6.1 第 5 条）
+    const listenWhere = isTunnel ? '127.0.0.1' : where;
     // 监听成功 / 停止都是安全事实（§16.2 G5）：地址 + 端口与用户看到的提示同源
-    void auditLog.record({ event: 'bridge_listening', detail: `${where}:${started.port}` });
+    void auditLog.record({ event: 'bridge_listening', detail: `${listenWhere}:${started.port}` });
     // 设备管理命令的运行时句柄：与桥共用同一套设备表 / 口令 / 审计实例（不重建第二份）
     remoteLanHandle = {
       devices,
       identity,
       pairingIdentity,
       pairing,
-      address: addresses[0] ?? '0.0.0.0',
+      // 隧道档句柄地址置空（判据见 remoteBindConfig）：配对串必须走用户配置的对外地址，
+      // 且不会把手机拨不到的 LAN 地址塞进 hp 附加候选拖长失败等待。
+      address: remoteBindConfig(mode, addresses[0]).handleAddress,
       port: started.port,
       // 换代：换口令 + 铸新身份（顺序上先换口令；铸证完成前 pairingMaterialOfHandle 会因
       // challengeCode 不匹配而不产出连接串，宁可短暂隐藏也不给错配组合）
@@ -761,11 +803,12 @@ async function startLanBridge(
     };
     // 同一份登记供 deactivate 与运行时开关共用（stop 与 deactivate 是同一退出路径）
     registerActiveRemoteBridge(bridge, context, runtime);
+    const label = isTunnel ? '隧道' : '局域网';
     log(
-      `[REMOTE-BRIDGE] listening on ${where}:${started.port}（LAN · 配对口令 ${challenge.code}，PC 指纹 ${identity.shortFp}）`,
+      `[REMOTE-BRIDGE] listening on ${listenWhere}:${started.port}（${label} · 配对口令 ${challenge.code}，PC 指纹 ${identity.shortFp}）`,
     );
     void vscode.window.showInformationMessage(
-      `Memora 远程桥（局域网）已监听 ${where}:${started.port}；` +
+      `Memora 远程桥（${label}）已监听 ${listenWhere}:${started.port}；` +
         `配对口令 ${challenge.code}（5 分钟内有效、一次即废）；PC 指纹 ${identity.shortFp}`,
     );
     return bridge;
@@ -773,8 +816,10 @@ async function startLanBridge(
     // 监听失败 / 身份材料不可用：显式报错 + 保持未监听（禁止「失败但 UI 显示已连接」）
     const message = describeListenError(err, port);
     remoteBridgeLastError = message;
-    log(`[REMOTE-BRIDGE] LAN 档启动失败: ${message}`);
-    void vscode.window.showWarningMessage(`Memora 远程桥（局域网）启动失败：${message}`);
+    log(`[REMOTE-BRIDGE] ${isTunnel ? '隧道' : 'LAN'} 档启动失败: ${message}`);
+    void vscode.window.showWarningMessage(
+      `Memora 远程桥（${isTunnel ? '隧道' : '局域网'}）启动失败：${message}`,
+    );
     await secure?.close().catch(() => undefined);
     return undefined;
   }

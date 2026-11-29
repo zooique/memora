@@ -218,4 +218,18 @@ describe('对外地址覆盖（Mode D / Mode T）', () => {
     expect(new URL(link).searchParams.get('h')).toBe('192.168.1.9');
     expect(new URL(link).searchParams.get('p')).toBe('41234');
   });
+
+  it('隧道档（句柄地址为空）未配对外地址：不产出串，fail-closed', () => {
+    expect(pairingLinkOfHandle(makeHandle({ address: '' }), 1)).toBeUndefined();
+  });
+
+  it('隧道档配了对外地址：主端点指向隧道域名，且不塞拨不到的 LAN 候选', () => {
+    const link = pairingLinkOfHandle(makeHandle({ address: '' }), 1, {
+      host: 'tunnel.example.com',
+    })!;
+    const url = new URL(link);
+    expect(url.searchParams.get('h')).toBe('tunnel.example.com');
+    expect(url.searchParams.get('p')).toBe('41234');
+    expect(url.searchParams.get('hp')).toBeNull();
+  });
 });

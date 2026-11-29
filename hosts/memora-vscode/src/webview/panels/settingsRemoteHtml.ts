@@ -44,7 +44,7 @@ export function buildRemoteBodyHtml(l10n: {
         </div>
         <p class="hint">${l10n.t('Optional. Use a DDNS domain or tunnel hostname when the phone is outside the LAN. Include the router port if it differs from the bridge port above. Leave empty to use the detected LAN address. After saving, generate a new pairing code and pair the phone again.')}</p>
         <p id="remoteFingerprintText" class="remote-value"></p>
-        <p class="hint">${l10n.t('The switch above turns remote control on or off; the choice is remembered and restored after a window reload. MEMORA_REMOTE_BRIDGE only overrides the state at window startup (lan, or loopback for development).')}</p>
+        <p class="hint">${l10n.t('The switch above turns remote control on or off; the choice is remembered and restored after a window reload. MEMORA_REMOTE_BRIDGE only overrides the state at window startup (lan, tunnel, or loopback for development).')}</p>
       </div>
     </div>
     <div class="remote-section">

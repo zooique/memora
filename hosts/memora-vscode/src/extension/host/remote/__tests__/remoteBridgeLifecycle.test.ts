@@ -28,6 +28,7 @@ import {
   getActiveRemoteBridge,
   getRemoteBridgeRuntime,
   registerRemoteBridgeLifecycle,
+  remoteBindConfig,
   startRemoteBridge,
   stopActiveRemoteBridge,
   toggleRemoteBridge,
@@ -64,6 +65,31 @@ function makeDeps(): never {
 afterEach(async () => {
   await stopActiveRemoteBridge();
   vi.clearAllMocks();
+});
+
+describe('remoteBridgeHost · tunnel 档绑定判据（§19.3 profile 4 / §4.6.1）', () => {
+  it('隧道档只绑回环 127.0.0.1，不破 R1 不监听公网的例外', () => {
+    expect(remoteBindConfig('tunnel', '192.168.1.10')).toEqual({
+      host: '127.0.0.1',
+      handleAddress: '',
+    });
+  });
+
+  it('隧道档句柄地址恒空：即便识别到 LAN 地址也不塞进配对串候选', () => {
+    expect(remoteBindConfig('tunnel', '192.168.1.10').handleAddress).toBe('');
+    expect(remoteBindConfig('tunnel', undefined).handleAddress).toBe('');
+  });
+
+  it('LAN 档行为逐字不变（不带伤边界）', () => {
+    expect(remoteBindConfig('lan', '192.168.1.10')).toEqual({
+      host: '0.0.0.0',
+      handleAddress: '192.168.1.10',
+    });
+    expect(remoteBindConfig('lan', undefined)).toEqual({
+      host: '0.0.0.0',
+      handleAddress: '0.0.0.0',
+    });
+  });
 });
 
 describe('remoteBridgeHost · 运行时实例登记', () => {

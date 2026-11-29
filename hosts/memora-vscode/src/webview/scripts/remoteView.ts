@@ -204,8 +204,53 @@ export function createRemoteView({
     }
   }
 
-  /** 按模式渲染桥状态行（未启动 / 开发回环 / 局域网三态如实区分） */
+  /**
+   * 配对凭据三行（指纹 / 一次性码）：lan 与 tunnel 共用
+   *
+   * 两档的安全接线逐字相同（都配对、都限流、都审计），差别只在绑定地址；
+   * 故配对行的渲染不许按档位复制第二份。
+   */
+  function renderPairingLines(next: RemoteSettingsStatus): void {
+    setLine(fingerprintText, next.pcShortFp ? l10n.t('PC fingerprint: {0}', next.pcShortFp) : '');
+    if (next.pairingCode && next.pairingExpiresAt) {
+      setLine(
+        pairingText,
+        l10n.t(
+          'One-time pairing code {0} · valid until {1}',
+          next.pairingCode,
+          new Date(next.pairingExpiresAt).toLocaleTimeString(),
+        ),
+      );
+    } else {
+      setLine(pairingText, l10n.t('No active one-time code.'));
+    }
+  }
+
+  /** 按模式渲染桥状态行（未启动 / 开发回环 / 局域网 / 隧道四态如实区分） */
   function renderMode(next: RemoteSettingsStatus): void {
+    // 隧道档（§19.3 profile 4）：桥只绑 127.0.0.1，对外由用户自接隧道转发；句柄地址为空，
+    // 配对串必须走对外地址。没配对外地址就如实说「无法配对」，不给拨不到的串（fail-closed）。
+    if (next.mode === 'tunnel') {
+      setLine(
+        modeText,
+        l10n.t(
+          'Tunnel bridge listening on 127.0.0.1:{0}. Point your tunnel to this port; the phone connects via the public address below.',
+          String(next.port ?? ''),
+        ),
+      );
+      if (!next.publicAddress) {
+        setLine(
+          addressText,
+          l10n.t('No public address configured — set one below to enable pairing.'),
+        );
+        setLine(fingerprintText, '');
+        setLine(pairingText, '');
+        return;
+      }
+      setLine(addressText, l10n.t('Address: {0}', next.publicAddress));
+      renderPairingLines(next);
+      return;
+    }
     if (next.mode === 'lan') {
       // 本机地址未识别（0.0.0.0 是绑定值不是可拨地址）时先看有没有显式对外地址，
       // 两者都没有才如实说「监听在，但拨不到」
@@ -246,19 +291,7 @@ export function createRemoteView({
           l10n.t('Address: {0}', next.publicAddress ?? `${next.address}:${next.port ?? ''}`),
         );
       }
-      setLine(fingerprintText, next.pcShortFp ? l10n.t('PC fingerprint: {0}', next.pcShortFp) : '');
-      if (next.pairingCode && next.pairingExpiresAt) {
-        setLine(
-          pairingText,
-          l10n.t(
-            'One-time pairing code {0} · valid until {1}',
-            next.pairingCode,
-            new Date(next.pairingExpiresAt).toLocaleTimeString(),
-          ),
-        );
-      } else {
-        setLine(pairingText, l10n.t('No active one-time code.'));
-      }
+      renderPairingLines(next);
       return;
     }
     if (next.mode === 'loopback') {
@@ -297,7 +330,8 @@ export function createRemoteView({
    */
   function renderPairedSummary(next: RemoteSettingsStatus): void {
     if (!pairedSummary) return;
-    if (next.mode !== 'lan') {
+    // 隧道档与 LAN 档共用设备表 / 免码重连语义，摘要同样适用
+    if (next.mode !== 'lan' && next.mode !== 'tunnel') {
       pairedSummary.hidden = true;
       pairedSummary.textContent = '';
       return;
@@ -349,15 +383,19 @@ export function createRemoteView({
           : l10n.t('Start the LAN bridge (port {0})', String(next.configuredListenPort));
     }
     // 口令到期即向宿主请求刷新（真值仍在宿主，页面只负责别把过期码留在屏上）
-    scheduleExpiryRefresh(next.mode === 'lan' ? next.pairingExpiresAt : undefined);
+    scheduleExpiryRefresh(
+      next.mode === 'lan' || next.mode === 'tunnel' ? next.pairingExpiresAt : undefined,
+    );
     // 连接串只在宿主给出时展示（过期 / 地址未识别 ⇒ 隐藏，绝不显示必然失败的串）
     if (pairingLinkBox && pairingLinkText) {
       const link = next.pairingLink;
       pairingLinkBox.hidden = !link;
       pairingLinkText.textContent = link ?? '';
     }
-    // 只有局域网档能生成配对口令：回环档没有配对概念，按钮禁用而不是点了必失败
-    if (regenerateBtn) regenerateBtn.disabled = status.mode !== 'lan';
+    // 只有 LAN / 隧道档能生成配对口令：回环档没有配对概念，按钮禁用而不是点了必失败
+    if (regenerateBtn) {
+      regenerateBtn.disabled = status.mode !== 'lan' && status.mode !== 'tunnel';
+    }
     renderDevices(next.devices);
     renderAudit(next);
   }
@@ -384,7 +422,7 @@ export function createRemoteView({
       return;
     }
     if (action === 'regenerate') {
-      if (status?.mode !== 'lan') return;
+      if (status?.mode !== 'lan' && status?.mode !== 'tunnel') return;
       vscode.postMessage({ type: 'remote_settings', action: 'regenerate' });
       return;
     }
