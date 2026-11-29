@@ -61,8 +61,9 @@ describe('buildToolBody', () => {
     const code = body.querySelector('.round-block__tool-command');
     expect(code?.textContent?.length).toBeLessThan(command.length);
     expect(code?.textContent).toContain('Command truncated');
-    // 截断的是主内容预览，原始参数折叠体仍在（细节不丢，只是不默认上屏）
+    // 截断的是主内容预览；原始参数折叠体仍在，但自身也受 RAW_LIMIT 4000 约束（双层都明示，都不冒充完整）
     expect(body.querySelector('.round-block__tool-raw')).not.toBeNull();
+    expect(body.querySelector('.round-block__tool-raw pre')?.textContent).toContain('Arguments truncated');
   });
 
   it('普通工具：长值截断到 160 字符并带省略号', () => {
