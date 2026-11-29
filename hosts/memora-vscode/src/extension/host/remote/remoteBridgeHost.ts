@@ -718,8 +718,9 @@ async function startLanBridge(
       // 安全边界（§4.6.1 第 5 条）：绑定地址判据唯一实现在 remoteBindConfig
       host: remoteBindConfig(mode, undefined).host,
       server: secureServer.server,
-      // 只有 LAN 档声明文件能力：它要求已配对档位（≥ send），回环档没有档位表、
-      // 且可能被任意本地进程连上 ⇒ 不给 `fs` 声明，手机不显示文件入口。
+      // LAN / 隧道档都声明文件能力：此函数只服务两档，均要求已配对档位（≥ send）；
+      // 回环档走 startLoopbackBridge、没有档位表且可能被任意本地进程连上 ⇒ 不给 `fs`
+      // 声明，手机不显示文件入口。隧道档虽只绑回环，但安全接线与 LAN 逐字共用。
       caps: [...DEFAULT_REMOTE_CAPS, REMOTE_CAP_FS],
       security: {
         fingerprintOf: (socket) => secureServer.fingerprintOf(socket),
