@@ -69,6 +69,47 @@ function makeHandle(options: {
 }
 
 describe('buildPairingLink', () => {
+  it('附加候选 hp：只放主端点之外的端点，去重去非法，主端点仍在 h/p', () => {
+    const link = buildPairingLink({
+      address: '192.168.1.9',
+      port: 41234,
+      certDerBase64: DER_BASE64,
+      code: '123456',
+      shortFp: 'ABCD-1234',
+      expiresAt: 4102444800000,
+      clientKeyPem: CLIENT_KEY_PEM,
+      clientCertPem: CLIENT_CERT_PEM,
+      clientFingerprint: CLIENT_FP,
+      extraEndpoints: [
+        { host: '10.0.0.5', port: 41234 },
+        // 与主端点重复、绑定值、越界端口：都不进 hp
+        { host: '192.168.1.9', port: 41234 },
+        { host: '0.0.0.0', port: 41234 },
+        { host: '10.0.0.6', port: 0 },
+        { host: 'home.example.com', port: 5890 },
+      ],
+    });
+    const url = new URL(link);
+    expect(url.searchParams.get('h')).toBe('192.168.1.9');
+    expect(url.searchParams.get('p')).toBe('41234');
+    expect(url.searchParams.get('hp')).toBe('10.0.0.5:41234,home.example.com:5890');
+  });
+
+  it('无附加候选：不产出 hp 字段（旧串形状零变化）', () => {
+    const link = buildPairingLink({
+      address: '192.168.1.9',
+      port: 41234,
+      certDerBase64: DER_BASE64,
+      code: '123456',
+      shortFp: 'ABCD-1234',
+      expiresAt: 4102444800000,
+      clientKeyPem: CLIENT_KEY_PEM,
+      clientCertPem: CLIENT_CERT_PEM,
+      clientFingerprint: CLIENT_FP,
+    });
+    expect(new URL(link).searchParams.get('hp')).toBeNull();
+  });
+
   it('固定 v2 版本前缀与字段名，pin / PEM 转 base64url 且去 padding', () => {
     const link = buildPairingLink({
       address: '192.168.1.9',
@@ -154,6 +195,13 @@ describe('对外地址覆盖（Mode D / Mode T）', () => {
     const url = new URL(link);
     expect(url.searchParams.get('h')).toBe('home.example.com');
     expect(url.searchParams.get('p')).toBe('5890');
+    // 主端点是对外地址时，把本机 LAN 地址补进附加候选（回家不必绕公网）
+    expect(url.searchParams.get('hp')).toBe('192.168.1.9:41234');
+  });
+
+  it('未配对外地址：主端点就是 LAN，不产出附加候选', () => {
+    const link = pairingLinkOfHandle(makeHandle({}), 1)!;
+    expect(new URL(link).searchParams.get('hp')).toBeNull();
   });
 
   it('覆盖只给 host 时沿用桥监听端口', () => {

@@ -19,10 +19,14 @@
  * 格式（v2，手机解析器 `lib/src/contract/pairing_link.dart` 只消费、不发明）：
  *   memora-pair://v2?h=<host>&p=<port>&pin=<base64url(DER)>&c=<口令>&fp=<短指纹>&e=<过期 epoch ms>
  *                   &ck=<base64url(客户端私钥 PEM)>&cc=<base64url(客户端证书 PEM)>&cfp=<客户端证书指纹>
+ *                   [&hp=<host>:<port>,<host>:<port>]
  *   - `pin` / `ck` / `cc` 一律 base64url 且去尾部 `=`：避免 `+` `/` `=` 在 URI/二维码里的转义损耗；
  *   - `e` 与配对口令同一个过期时刻：链接不会比口令活得更久；
  *   - `cfp` = 客户端证书 DER 的 SHA-256（全大写 hex），供手机原样填进 `hello.phoneFp`
- *     （手机侧无需自带 SHA-256 实现；真值仍以 TLS 证书为准，宿主会逐字比对）。
+ *     （手机侧无需自带 SHA-256 实现；真值仍以 TLS 证书为准，宿主会逐字比对）；
+ *   - `hp`（可选）= **附加候选端点**（逗号分隔 `host:port`），不含主端点 `h`/`p`。
+ *     手机按「主端点 → hp 顺序」依次尝试；换端点不换身份（同一份 `pin` 仍逐字校验），
+ *     因此只允许是**同一台 PC** 的其它可达地址（如配了公网地址时补上局域网地址）。
  *
  * 🔴 安全纪律：连接串含**一次性口令**（短时有效）+ **客户端私钥**。
  *   - **一次配对码 = 一把客户端身份 = 一台手机**（最多登记 3 台，见 `remoteDevices`）：
@@ -38,6 +42,14 @@ import type { PublicAddress } from './remotePublicAddress.js';
 
 /** 连接串前缀（版本写进路径，解析方按前缀 fail-closed；v1 已废弃） */
 export const PAIRING_LINK_PREFIX = 'memora-pair://v2';
+
+/** 一个可拨端点（主端点之外的附加候选） */
+export interface PairingEndpoint {
+  /** IPv4 / 主机名 */
+  host: string;
+  /** 该端点对应的端口（公网映射后可能与监听端口不同） */
+  port: number;
+}
 
 /** 构造连接串所需材料 */
 export interface PairingLinkInput {
@@ -59,7 +71,12 @@ export interface PairingLinkInput {
   clientCertPem: string;
   /** 客户端证书 DER 的 SHA-256（全大写 hex；手机原样作为 `hello.phoneFp`） */
   clientFingerprint: string;
+  /** 附加候选端点（可选；主端点之外的同一台 PC 地址，手机按序回退） */
+  extraEndpoints?: readonly PairingEndpoint[];
 }
+
+/** 附加候选上限：超过它只会拖长手机逐个尝试的失败时间 */
+const MAX_EXTRA_ENDPOINTS = 4;
 
 /**
  * 标准 base64 → base64url（去 padding）
@@ -97,7 +114,38 @@ export function buildPairingLink(input: PairingLinkInput): string {
     cc: textToBase64Url(input.clientCertPem),
     cfp: input.clientFingerprint,
   });
+  // 附加候选只做「补充」：主端点仍在 h/p，hp 不重复它（避免同一条串里出现两份主端点）
+  const extras = normalizeExtraEndpoints(input.extraEndpoints, input.address, input.port);
+  if (extras.length > 0) params.set('hp', extras.join(','));
   return `${PAIRING_LINK_PREFIX}?${params.toString()}`;
+}
+
+/**
+ * 规范化附加候选端点（去空、去非法、去与主端点重复、限幅）
+ *
+ * @param extra  原始附加候选
+ * @param host   主端点 host
+ * @param port   主端点 port
+ * @returns `host:port` 文本列表（可直接拼进 `hp`）
+ */
+export function normalizeExtraEndpoints(
+  extra: readonly PairingEndpoint[] | undefined,
+  host: string,
+  port: number,
+): string[] {
+  if (!extra || extra.length === 0) return [];
+  const out: string[] = [];
+  for (const item of extra) {
+    // 令牌纪律与主端点同口径：空 / 绑定值 / 越界端口都不是可拨端点
+    if (!item.host || item.host === '0.0.0.0') continue;
+    if (!Number.isInteger(item.port) || item.port < 1 || item.port > 65535) continue;
+    if (item.host === host && item.port === port) continue;
+    const text = `${item.host}:${item.port}`;
+    if (out.includes(text)) continue;
+    out.push(text);
+    if (out.length >= MAX_EXTRA_ENDPOINTS) break;
+  }
+  return out;
 }
 
 /** 一次取齐的配对材料：口令快照与它的连接串**必须来自同一次读取** */
@@ -142,6 +190,12 @@ export function pairingMaterialOfHandle(
   // 口令与身份必须同代：换代期间（challengeCode 已变、铸证未回）不产出
   const pairingIdentity = handle.pairingIdentity;
   if (pairingIdentity.challengeCode !== challenge.code) return undefined;
+  // 配了对外地址时，把本机 LAN 地址作为附加候选：同一台手机回到家里不必先绕公网
+  //（hairpin NAT 常不可用）。未配对外地址时主端点就是 LAN，没有第二个已知端点。
+  const extraEndpoints: PairingEndpoint[] = [];
+  if (publicAddress && handle.address && handle.address !== '0.0.0.0') {
+    extraEndpoints.push({ host: handle.address, port: handle.port });
+  }
   return {
     challenge,
     link: buildPairingLink({
@@ -154,6 +208,7 @@ export function pairingMaterialOfHandle(
       clientKeyPem: pairingIdentity.identity.keyPem,
       clientCertPem: pairingIdentity.identity.certPem,
       clientFingerprint: pairingIdentity.identity.fingerprint,
+      extraEndpoints,
     }),
   };
 }

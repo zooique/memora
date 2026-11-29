@@ -103,6 +103,11 @@ const PAIRING_LINK_INPUT = {
   clientKeyPem: '-----BEGIN PRIVATE KEY-----\nAAECAwQ=\n-----END PRIVATE KEY-----\n',
   clientCertPem: '-----BEGIN CERTIFICATE-----\nBQYHCAk=\n-----END CERTIFICATE-----\n',
   clientFingerprint: 'A'.repeat(64),
+  // 附加候选端点：锁死 `hp` 的 host:port 列表形态（主端点仍由 address/port 承担）
+  extraEndpoints: [
+    { host: '10.0.0.5', port: 41234 },
+    { host: 'home.example.com', port: 5890 },
+  ],
 };
 
 /** 富增量样本：用协议层唯一构造点生成，禁止在生成器里手写第二份帧形状 */
