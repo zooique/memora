@@ -63,6 +63,8 @@ export function createRemoteView({
   root: HTMLElement;
 }): void {
   const modeText = root.querySelector<HTMLElement>('#remoteModeText');
+  // 设备档案摘要（已配对 / 在线台数 + 「重启后免码重连」说明）：只在本机已监听时显示
+  const pairedSummary = root.querySelector<HTMLElement>('#remotePairedSummary');
   const addressText = root.querySelector<HTMLElement>('#remoteAddressText');
   const publicAddressInput = root.querySelector<HTMLInputElement>('#remotePublicAddressInput');
   // 内网监听端口输入框（与对外地址是两个概念：这里是 PC 监听端口，外网端口在配对串里）
@@ -249,13 +251,13 @@ export function createRemoteView({
         setLine(
           pairingText,
           l10n.t(
-            'Pairing code {0} · valid until {1}',
+            'One-time pairing code {0} · valid until {1}',
             next.pairingCode,
             new Date(next.pairingExpiresAt).toLocaleTimeString(),
           ),
         );
       } else {
-        setLine(pairingText, l10n.t('No active pairing code.'));
+        setLine(pairingText, l10n.t('No active one-time code.'));
       }
       return;
     }
@@ -285,6 +287,35 @@ export function createRemoteView({
   }
 
   /**
+   * 渲染设备档案摘要（已配对 / 在线台数 + 「重启后免码重连」说明）
+   *
+   * 为什么单独一行：用户此前的误解正是把一次性配对码当长期凭据；
+   * 这里用宿主设备表的**现有事实**（`devices` 数组）直接回答「以后还要不要输码」。
+   * 非 LAN 档（未启动 / 回环 / 监听失败）不显示——那时说「自动重连」是假话。
+   *
+   * @param next 宿主回推的快照
+   */
+  function renderPairedSummary(next: RemoteSettingsStatus): void {
+    if (!pairedSummary) return;
+    if (next.mode !== 'lan') {
+      pairedSummary.hidden = true;
+      pairedSummary.textContent = '';
+      return;
+    }
+    const paired = next.devices.length;
+    const online = next.devices.filter((device) => device.online).length;
+    pairedSummary.hidden = false;
+    pairedSummary.textContent =
+      paired > 0
+        ? l10n.t(
+            'Paired devices: {0} · online: {1}. They reconnect automatically after a restart — no pairing code is needed.',
+            String(paired),
+            String(online),
+          )
+        : l10n.t('No phone is paired yet. Generate a one-time code below to pair the first phone.');
+  }
+
+  /**
    * 渲染一次完整状态
    *
    * @param next 宿主回推的快照
@@ -302,6 +333,7 @@ export function createRemoteView({
         next.configuredListenPort === undefined ? '' : String(next.configuredListenPort);
     }
     renderMode(next);
+    renderPairedSummary(next);
     // 开关文案只从宿主回推的 mode 派生：页面不持有「用户点过什么」的第二份状态，
     // 也不做乐观翻转；启停结果由宿主回推的真值决定。
     if (toggleBtn) {

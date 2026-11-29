@@ -24,11 +24,11 @@ export function buildRemoteBodyHtml(l10n: {
       </div>
     </div>
     <p id="remoteModeText" class="hint">${l10n.t('Checking bridge status…')}</p>
+    <p id="remotePairedSummary" class="hint" hidden></p>
     <div class="remote-section">
       <div class="remote-item">
         <div class="remote-item-header">
           <span class="remote-label">${l10n.t('Bridge')}</span>
-          <button id="remoteRegenerateBtn" class="btn btn-secondary" type="button" data-remote-act="regenerate">${l10n.t('New pairing code')}</button>
         </div>
         <p id="remoteAddressText" class="remote-value"></p>
         <div class="remote-address-row">
@@ -44,6 +44,16 @@ export function buildRemoteBodyHtml(l10n: {
         </div>
         <p class="hint">${l10n.t('Optional. Use a DDNS domain or tunnel hostname when the phone is outside the LAN. Include the router port if it differs from the bridge port above. Leave empty to use the detected LAN address. After saving, generate a new pairing code and pair the phone again.')}</p>
         <p id="remoteFingerprintText" class="remote-value"></p>
+        <p class="hint">${l10n.t('The switch above turns remote control on or off; the choice is remembered and restored after a window reload. MEMORA_REMOTE_BRIDGE only overrides the state at window startup (lan, or loopback for development).')}</p>
+      </div>
+    </div>
+    <div class="remote-section">
+      <div class="remote-item">
+        <div class="remote-item-header">
+          <span class="remote-label">${l10n.t('First-time pairing (one-time)')}</span>
+          <button id="remoteRegenerateBtn" class="btn btn-secondary" type="button" data-remote-act="regenerate">${l10n.t('New pairing code')}</button>
+        </div>
+        <p class="hint">${l10n.t('A pairing code is valid for 5 minutes and can be used once. After you approve the phone on this PC, the phone stores a device profile and connects automatically from then on — no code is needed again.')}</p>
         <p id="remotePairingText" class="remote-value"></p>
         <div id="remotePairingLinkBox" hidden>
           <div class="remote-item-header">
@@ -53,16 +63,15 @@ export function buildRemoteBodyHtml(l10n: {
           <code id="remotePairingLinkText" class="remote-link-text"></code>
           <p class="hint">${l10n.t('Send this link to one phone. It carries the PC certificate, a client identity for that phone and a one-time code, and expires together with the code. Generate a new pairing code for every phone — one link registers one device (up to 3).')}</p>
         </div>
-        <p class="hint">${l10n.t('The switch above turns remote control on or off; the choice is remembered and restored after a window reload. MEMORA_REMOTE_BRIDGE only overrides the state at window startup (lan, or loopback for development).')}</p>
       </div>
     </div>
     <div class="remote-section">
       <div class="remote-item-header">
-        <span class="remote-label">${l10n.t('Paired devices')}</span>
+        <span class="remote-label">${l10n.t('Device profiles (long-term)')}</span>
       </div>
-      <p class="hint">${l10n.t('Up to 3 devices can be paired. Each pairing code registers one phone, so generate a new code for every phone. Revoke a device before pairing a fourth.')}</p>
+      <p class="hint">${l10n.t('Each row is a phone that has already been approved. It reconnects automatically after a restart or network change, with no pairing code. Revoke a row to make that phone pair again. Up to 3 phones can be paired; generate a separate code for each phone.')}</p>
       <ul id="remoteDeviceList" class="remote-list"></ul>
-      <p id="remoteDeviceEmpty" class="hint">${l10n.t('No device is paired yet. Use "New pairing code" and confirm the phone on this PC.')}</p>
+      <p id="remoteDeviceEmpty" class="hint">${l10n.t('No phone is paired yet. Use "New pairing code" above and approve the phone on this PC; after that it connects without a code.')}</p>
     </div>
     <div class="remote-section">
       <div class="remote-item-header">

@@ -68,6 +68,8 @@ describe('remoteView', () => {
     expect((el('remoteRegenerateBtn') as HTMLButtonElement).disabled).toBe(true);
     expect(el('remotePairingText').hidden).toBe(true);
     expect(el('remotePairingLinkBox').hidden).toBe(true);
+    // 未监听时不能说「重启后自动重连」（那时根本没在监听）
+    expect(el('remotePairedSummary').hidden).toBe(true);
     expect(el('remoteDeviceEmpty').hidden).toBe(false);
     expect(el('remoteAuditEmpty').hidden).toBe(false);
   });
@@ -108,6 +110,9 @@ describe('remoteView', () => {
       }),
     );
     expect(el('remoteModeText').textContent).toContain('192.168.1.9:4123');
+    // 设备档案摘要：直接回答「以后还要不要输配对码」
+    expect(el('remotePairedSummary').textContent).toContain('Paired devices: 1 · online: 1');
+    expect(el('remotePairedSummary').textContent).toContain('no pairing code is needed');
     expect(el('remoteFingerprintText').textContent).toBe('PC fingerprint: ABCD1234');
     expect(el('remotePairingText').textContent).toContain('123456');
     expect((el('remoteRegenerateBtn') as HTMLButtonElement).disabled).toBe(false);
@@ -139,6 +144,14 @@ describe('remoteView', () => {
 
     expect(root.querySelectorAll('.remote-audit-row').length).toBe(1);
     expect(el('remoteAuditEmpty').hidden).toBe(true);
+  });
+
+  it('LAN 档尚无设备：摘要引导生成一次性配对码，不谎称已可自动重连', () => {
+    const { el } = mount();
+    push(baseStatus({ mode: 'lan', address: '192.168.1.9', port: 4123 }));
+    expect(el('remotePairedSummary').hidden).toBe(false);
+    expect(el('remotePairedSummary').textContent).toContain('No phone is paired yet');
+    expect(el('remotePairedSummary').textContent).not.toContain('reconnect automatically');
   });
 
   it('设备名按文本渲染：不生成元素、不执行标记', () => {
