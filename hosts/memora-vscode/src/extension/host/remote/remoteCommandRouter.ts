@@ -21,6 +21,32 @@
  */
 
 import type { WebviewToExtensionMessage } from '../../../shared/protocol.js';
+
+/**
+ * 手机发图的**提案**（未落盘、未复算真值）
+ *
+ * 字段与手机 `send_image.dart` 的 `ImageProposal.toJson()` 同形；与 webview 协议
+ * `image_ingest` 载荷同字段（去掉 `type`）。**禁止**直接塞进 `input.attachments`——
+ * 必须先经宿主 `ingestImage` 复算 sha / mime / 尺寸并落盘，换回真 `ImageRef`。
+ */
+export interface RemoteImageProposal {
+  readonly base64: string;
+  readonly mime: string;
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+  readonly sha256: string;
+}
+
+/**
+ * 宿主落盘后换回的真值
+ *
+ * 从 `input.attachments` 取型而非直接 import `ImageRef`：`protocol.ts` 只从内核
+ * 引入该类型、未 re-export，取型既保持与 `handleInput` 同一形状，又不新增导入源。
+ */
+export type RemoteCommandAttachments = NonNullable<
+  Extract<WebviewToExtensionMessage, { type: 'input' }>['attachments']
+>;
 import {
   REMOTE_COMMAND_CODES,
   evaluateRemoteCommand,
@@ -39,7 +65,24 @@ export type RemoteInputMessage = Extract<WebviewToExtensionMessage, { type: 'inp
  * 其余六条命令没有 input 落点 ⇒ 不进本执行面（桥直接回 `forbidden`，见 `remoteBridge`）。
  */
 export type RemoteInputCommand =
-  | { readonly kind: 'send'; readonly text: string }
+  | {
+      readonly kind: 'send';
+      readonly text: string;
+      /**
+       * 已由宿主落盘换真的 `ImageRef[]`（手机发图）
+       *
+       * 类型取自 `input.attachments` 的同一来源：桥层只搬运，不复算 sha / mime / 尺寸。
+       * **禁止**把手机提案值直接塞这里——`protocol.ts` 明确只接受 `ingestImage` 的 ok 回执 ref。
+       * 落盘在桥的 `ingestRemoteImages` 端口完成（见 remoteBridge.ts），这里只收结果。
+       */
+      readonly attachments?: RemoteCommandAttachments;
+      /**
+       * 未落盘的图片提案（仅桥内部：解析 → 落盘端口 → 换成 `attachments` 后即丢弃）
+       *
+       * 不进 `toInputMessage`：提案值绝不能冒充真 `ImageRef` 流到 `handleInput`。
+       */
+      readonly proposals?: readonly RemoteImageProposal[];
+    }
   | { readonly kind: 'answer'; readonly answers: readonly string[] }
   | { readonly kind: 'resume' };
 
@@ -119,7 +162,12 @@ export function routeConfirmAnswer(
 function toInputMessage(command: RemoteInputCommand): RemoteInputMessage {
   switch (command.kind) {
     case 'send':
-      return { type: 'input', kind: 'send', text: command.text };
+      return {
+        type: 'input',
+        kind: 'send',
+        text: command.text,
+        ...(command.attachments?.length ? { attachments: [...command.attachments] } : {}),
+      };
     case 'answer':
       return { type: 'input', kind: 'answer', answers: [...command.answers] };
     case 'resume':

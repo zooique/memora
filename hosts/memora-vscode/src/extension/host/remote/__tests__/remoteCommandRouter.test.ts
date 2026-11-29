@@ -99,6 +99,38 @@ describe('routeRemoteCommand — send / resume 落到同一条 input 路', () =>
     expect(h.delivered[0].input).toEqual({ type: 'input', kind: 'send', text: '  你好  ' });
   });
 
+  it('send 带已落盘真 ImageRef → input.attachments 原样转发（不丢、不重排）', () => {
+    const h = ports();
+    h.state.phase = 'idle';
+    const refs = [
+      {
+        sha256: 'a'.repeat(64),
+        mime: 'image/jpeg',
+        width: 10,
+        height: 8,
+        bytes: 512,
+        name: 'a.jpg',
+      },
+      {
+        sha256: 'b'.repeat(64),
+        mime: 'image/png',
+        width: 4,
+        height: 4,
+        bytes: 64,
+        name: 'b.png',
+      },
+    ];
+    expect(
+      routeRemoteCommand({ kind: 'send', text: '看图', attachments: refs }, 's-a', h.value),
+    ).toEqual({ ok: true });
+    expect(h.delivered[0].input).toEqual({
+      type: 'input',
+      kind: 'send',
+      text: '看图',
+      attachments: refs,
+    });
+  });
+
   it('running + send → busy（相位层面拒绝，不投递）', () => {
     const h = ports();
     h.state.phase = 'running';

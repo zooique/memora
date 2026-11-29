@@ -794,6 +794,9 @@ export function activate(context: vscode.ExtensionContext): void {
     store: sessionStore,
     // 轮存储：注入后手机会话列表才有 `lastOutcome`（已完成 / 已中断 / 未收场）
     roundStore,
+    // 手机发图落盘：与 Agent / 图片缓存共用同一份工作区根，避免写到 A 读 B
+    workspacePath,
+    imageCache,
     log: (message: string) => memoraOutput.appendLine(message),
     // 手机「＋」建会话：后台建（不顶走 PC 当前页），出生来源缺省 user；
     // 远程桥只拿这个窄口，不把整个面板暴露进桥

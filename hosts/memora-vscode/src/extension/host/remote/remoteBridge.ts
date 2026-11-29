@@ -39,6 +39,8 @@ import {
   routeConfirmAnswer,
   routeRemoteCommand,
   type ConfirmAnswerCommand,
+  type RemoteCommandAttachments,
+  type RemoteImageProposal,
   type RemoteInputCommand,
   type RemoteInputMessage,
 } from './remoteCommandRouter.js';
@@ -133,6 +135,17 @@ export interface RemoteBridgePorts {
   snapshot: (sessionId: string) => SnapshotPayload;
   /** 投递输入（实现必须就是 `panel.handleInput(input, sid)` 那条路，不另建投递链） */
   deliverInput: (sessionId: string, input: RemoteInputMessage) => void;
+  /**
+   * 手机图片提案 → 落盘换真（`send.p.images` 的唯一落点）
+   *
+   * 实现方 = 宿主 `ingestImage` 的薄适配：复算 sha / mime / 尺寸、写 `attachments/{sha}.ext`、
+   * 预热 `ImageCache`，只把 ok 回执的真 `ImageRef` 返回。桥**不**碰字节、不猜真值、
+   * 不造 webview 回执帧（手机没有 chip 状态机）。返回 `[]` = 全部拒收（正文仍照发，不谎报图已到）。
+   * 缺省 = 该宿主不接图片（`p.images` 被忽略，旧宿主行为不变）。
+   */
+  ingestRemoteImages?: (
+    proposals: readonly RemoteImageProposal[],
+  ) => Promise<RemoteCommandAttachments>;
   /**
    * 按 sid + requestId 裁决执行类审批（实现必须就是 `ConfirmCoordinator.answerFor`，不自己 resolve）
    *
@@ -1048,10 +1061,10 @@ export class RemoteBridge {
    * 这里统一回 `forbidden`（固定错误码集合里没有「未实现」格，不新增码）。
    * `confirm_answer` 已接入（M3）：走 `routeConfirmAnswer` → `answerFor`。
    */
-  private handleCommand(
+  private async handleCommand(
     conn: ClientConnection,
     frame: Extract<BridgeClientFrame, { t: 'cmd' }>,
-  ): void {
+  ): Promise<void> {
     const { sid, rid, kind } = frame;
     const security = this.options.security;
     if (security) {
@@ -1083,16 +1096,29 @@ export class RemoteBridge {
       this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: REMOTE_COMMAND_CODES.FORBIDDEN });
       return;
     }
+    // 图片提案落盘换真：唯一发生点。先把提案换成真 ImageRef 再投递——
+    // 落盘失败时 proposals 丢弃、正文照发（不谎报图已到，也不因一张图拖垮整条消息）。
+    let command: RemoteInputCommand | ConfirmAnswerCommand = parsed;
+    if (parsed.kind === 'send' && parsed.proposals?.length) {
+      const attachments = this.ports.ingestRemoteImages
+        ? await this.ports.ingestRemoteImages(parsed.proposals)
+        : [];
+      command = {
+        kind: 'send',
+        text: parsed.text,
+        ...(attachments.length ? { attachments } : {}),
+      };
+    }
     // 两条投递面在此分流，判据仍各归其源（相位表只读一份、裁决只走 answerFor）
     const decision =
-      parsed.kind === 'confirm_answer'
-        ? routeConfirmAnswer(parsed, sid, {
+      command.kind === 'confirm_answer'
+        ? routeConfirmAnswer(command, sid, {
             hasSession: (id) => this.ports.hasSession(id),
             phaseOf: (id) => this.ports.phaseOf(id),
             answerConfirm: (id, requestId, approved) =>
               this.ports.answerConfirm(id, requestId, approved),
           })
-        : routeRemoteCommand(parsed, sid, {
+        : routeRemoteCommand(command, sid, {
             hasSession: (id) => this.ports.hasSession(id),
             // 相位素材来自宿主投影（`remotePhaseOf` 是唯一折算点，桥不再从 TurnState 推第二遍）
             phaseOf: (id) => this.ports.phaseOf(id),
@@ -1401,6 +1427,55 @@ function readText(payload: unknown): string | undefined {
 }
 
 /**
+ * 从 `send` 载荷取图片提案（可选扩张字段）
+ *
+ * 返回 `undefined` = 无图（旧帧兼容）；返回 `[]` 写在 `p` 里但形状坏 ⇒ `malformed`。
+ * **只校验形状，不复算真值**——sha / mime / 尺寸的真相在宿主 `ingestImage`，
+ * 这里信 proposal 只用于「拼帧是否合法」，绝不把它当 `ImageRef` 用。
+ */
+function readImageProposals(payload: unknown): readonly RemoteImageProposal[] | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const raw = (payload as { images?: unknown }).images;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: RemoteImageProposal[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) return undefined;
+    const p = item as Record<string, unknown>;
+    if (
+      typeof p.base64 !== 'string' ||
+      p.base64.length === 0 ||
+      typeof p.mime !== 'string' ||
+      p.mime.length === 0 ||
+      typeof p.name !== 'string' ||
+      typeof p.width !== 'number' ||
+      !Number.isFinite(p.width) ||
+      p.width <= 0 ||
+      typeof p.height !== 'number' ||
+      !Number.isFinite(p.height) ||
+      p.height <= 0 ||
+      typeof p.sha256 !== 'string'
+    ) {
+      return undefined;
+    }
+    out.push({
+      base64: p.base64,
+      mime: p.mime,
+      name: p.name,
+      width: p.width,
+      height: p.height,
+      sha256: p.sha256,
+    });
+  }
+  return out;
+}
+
+/** 载荷里是否显式带了 `images` 键（区分「无此键」与「写了但写坏」） */
+function isImagesKeyPresent(payload: unknown): boolean {
+  return typeof payload === 'object' && payload !== null && 'images' in payload;
+}
+
+/**
  * 载荷解析结果：已解析命令 / 未接入（`undefined`）/ 写坏（`'malformed'`）
  *
  * 三种结果对应三条不同的处置：正常路由 / 回固定码 `forbidden` / 断开连接，
@@ -1427,7 +1502,11 @@ function parseCommand(kind: RemoteCommand, payload: unknown): ParsedCommand {
   switch (kind) {
     case 'send': {
       const text = readText(payload);
-      return text === undefined ? 'malformed' : { kind: 'send', text };
+      if (text === undefined) return 'malformed';
+      const proposals = readImageProposals(payload);
+      // 有 images 键但形状坏 ⇒ 按写坏处理（不静默当成「没发图」，那会让用户以为图已到）
+      if (proposals === undefined && isImagesKeyPresent(payload)) return 'malformed';
+      return { kind: 'send', text, ...(proposals?.length ? { proposals } : {}) };
     }
     case 'answer': {
       const answers = readAnswers(payload);

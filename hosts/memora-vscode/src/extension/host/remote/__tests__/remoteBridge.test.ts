@@ -14,7 +14,7 @@ import {
 } from '../remoteBridge.js';
 import type { RemoteDeviceTier } from '../remoteDevices.js';
 import type { PairingVerdict } from '../remotePairing.js';
-import type { RemoteInputMessage } from '../remoteCommandRouter.js';
+import type { RemoteImageProposal, RemoteInputMessage } from '../remoteCommandRouter.js';
 import type { RemotePhase } from '../remoteCommandPolicy.js';
 import { TRIMMED_RECENT_EVENTS, TRIMMED_RECENT_LOG } from '../remoteSnapshotTrim.js';
 import { DEFAULT_REMOTE_CAPS, REMOTE_CAP_PROCESS_EVENTS } from '../remoteBridgeProtocol.js';
@@ -901,6 +901,65 @@ describe('RemoteBridge — LAN 档命令（设备权限档）', () => {
     expect(evt.kind).toBe('delta');
     expect(delivered).toEqual([
       { sid: 's1', input: { type: 'input', kind: 'send', text: '你好' } },
+    ]);
+  });
+
+  it('send 档 + p.images → 落盘端口换真后 attachments 投递（提案不进 input）', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    const trueRef = {
+      sha256: 'c'.repeat(64),
+      mime: 'image/jpeg',
+      width: 20,
+      height: 10,
+      bytes: 800,
+      name: 'photo.jpg',
+    };
+    const ingested: Array<readonly RemoteImageProposal[]> = [];
+    const { ports, delivered } = makePorts({
+      phaseOf: () => 'idle',
+      snapshot: () => ({ state: IDLE, rounds: [], pendingQueue: [] }),
+      // 端口只收「已解码的提案」；真值由它复算（测试里用固定 ref 代替）
+      ingestRemoteImages: async (proposals) => {
+        ingested.push(proposals);
+        return [trueRef];
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-img',
+      sid: 's1',
+      kind: 'send',
+      p: {
+        text: '看图',
+        images: [
+          {
+            base64: 'AAAA',
+            mime: 'image/jpeg',
+            name: 'photo.PNG',
+            width: 20,
+            height: 10,
+            sha256: '',
+          },
+        ],
+      },
+    });
+    const evt = await client.next<{ t: string; kind: string }>();
+    expect(evt.t).toBe('evt');
+    expect(ingested).toHaveLength(1);
+    expect(ingested[0][0]).toMatchObject({ mime: 'image/jpeg', name: 'photo.PNG' });
+    expect(delivered).toEqual([
+      {
+        sid: 's1',
+        input: { type: 'input', kind: 'send', text: '看图', attachments: [trueRef] },
+      },
     ]);
   });
 

@@ -83,6 +83,9 @@ import {
   type RemoteDeviceMenuSelection,
 } from './remoteDeviceMenu.js';
 import { confirmModal } from '../ui/confirmModal.js';
+// 手机发图落盘端口（复用 imageIngest 真值链；本文件只装配，不复制校验）
+import { ingestRemoteImages } from './remoteImageIngest.js';
+import type { ImageCache } from '../imageCache.js';
 
 /** 桥需要的面板窄接口（只列本适配用到的三个方法，防止顺手把整个面板传进桥） */
 export interface RemotePanelPort {
@@ -158,6 +161,15 @@ export interface RemoteBridgeHostDeps {
    * 此处长期传 `undefined` 会让那部分 UI 成为死代码——要么接真，要么删 UI，不留中间态。
    */
   roundStore?: IRoundStore;
+  /**
+   * 工作区根（绝对路径）：手机发图落盘的目录推导参数
+   *
+   * 与 `MemoraChatViewProvider` / `Agent` 共用同一份 `resolveWorkspacePath()` 结果——
+   * 不在桥里另算，否则图写到 A 目录、模型从 B 目录读 ⇒ 首发 `[图片不可用]`。
+   */
+  workspacePath: string;
+  /** 图片字节缓存（落盘后预热；不传会让新会话首发丢图，装配点必须传） */
+  imageCache: ImageCache;
 }
 
 /** 适配所需的 VS Code 环境（密钥 / 设备表 / 审计目录都从这里取） */
@@ -388,6 +400,13 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     listWorkspaceRoots: () => remoteFs.roots(),
     listWorkspaceFiles: (root, relPath) => remoteFs.list(root, relPath),
     readWorkspaceFile: (root, relPath) => remoteFs.read(root, relPath),
+    // 手机发图：提案 → 落盘换真（真值链复用 imageIngest，缓存预热同一实例）
+    ingestRemoteImages: (proposals) =>
+      ingestRemoteImages(proposals, {
+        workspacePath: deps.workspacePath,
+        imageCache: deps.imageCache,
+        log: deps.log,
+      }),
     // 定址：只认存储里的会话 id（草稿态无 id，天然落空 ⇒ no_session，§6.6 断路器）
     hasSession: (sessionId) => store.listSessions().includes(sessionId),
     // 相位：素材来自实时投影（不是 `_turnStates` —— 那份只在有视图时更新）；
