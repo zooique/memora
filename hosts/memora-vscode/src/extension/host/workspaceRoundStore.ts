@@ -148,6 +148,8 @@ const ROUND_PERSISTED_KEYS: Record<keyof Round, true> = {
   origin: true,
   // 派发归属（谁派来 / 派发还是新建）：跨重启读回「谁派给谁」的唯一真相源，必须落盘
   dispatchedBy: true,
+  // 每轮文件改动清单：轮收场快照，重放与远程快照的唯一来源，必须落盘
+  changedFiles: true,
 };
 
 /**

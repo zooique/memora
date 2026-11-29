@@ -76,6 +76,9 @@ export function loadRoundBasedHistory(
         // undefined，零冗余）。重放经本投影下发；运行时由宿主 settle 从同一 roundStore 读出随
         // done/interrupted 下发（证据是 Round 的独立字段 `Round.evidence`，随写点即时落盘，不进 processEvents）。
         evidence: round.evidence,
+        // 每轮文件改动清单（重放投影）：条件展开——缺省时不多出一个 undefined 键，
+        // 全等快照对拍按形状断言，多键即红；有值才透出（与 live 合并的保留语义成对）。
+        ...(round.changedFiles ? { changedFiles: round.changedFiles } : {}),
       });
     }
 

@@ -152,9 +152,15 @@ export interface ToolResultLike {
  */
 export interface FileChangeSink {
   noteToolStart(chunk: ToolStartLike): void;
-  noteToolResult(chunk: ToolResultLike): void;
-  /** 脚本类工具（opaque 写）执行前后快照 diff 得到的变更集收口 */
-  noteExternalMutations(changes: ExternalFileChange[]): void;
+  /**
+   * tool_result 接入，返回本次合并后的记录（无有效改动 / 被拦 / 失败 ⇒ null）
+   *
+   * 返回值不是为了展示，而是给「每轮文件改动清单」用：宿主把记录换算成主根相对路径，
+   * 按轮归集后随 Round 落盘。只消费返回值，不改本模块的判据。
+   */
+  noteToolResult(chunk: ToolResultLike): FileChangeRecord | null;
+  /** 脚本类工具（opaque 写）执行前后快照 diff 得到的变更集收口；返回本次新增/更新的记录 */
+  noteExternalMutations(changes: ExternalFileChange[]): FileChangeRecord[];
 }
 
 /** 写前快照的临时配对项（仅本次调用生命周期） */

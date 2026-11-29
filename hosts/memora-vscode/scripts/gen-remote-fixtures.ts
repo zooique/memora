@@ -52,6 +52,8 @@ const SIMPLE_INPUT = {
         attachmentUris: { 'sha256-demo': 'vscode-webview://demo.png' },
         processEvents: [{ kind: 'text', text: 'hello' }],
         assistantLog: [{ role: 'assistant', content: 'earlier' }],
+        // 每轮文件改动清单（主根相对 POSIX）：覆盖单层 + 多级目录两种形态
+        changedFiles: ['src/foo.ts', 'docs/deep/nested/note.md'],
       },
     ],
     pendingQueue: ['q-item-1'],
@@ -78,6 +80,8 @@ function buildTrimmedInput() {
             role: 'assistant',
             content: `log-${i}`,
           })),
+          // 裁剪用例同时锁「清单字段不被 50 条事件上限裁掉」
+          changedFiles: ['lib/main.dart'],
         },
       ],
       pendingQueue: [],

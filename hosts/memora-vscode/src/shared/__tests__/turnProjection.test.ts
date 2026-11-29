@@ -285,4 +285,18 @@ describe('mergeLiveRound', () => {
     expect(merged).toHaveLength(1);
     expect(merged[0]!.processEvents).toHaveLength(1);
   });
+
+  it('盘上 changedFiles 在 live 合并后仍保留（收场快照不被 live 投影掩盖）', () => {
+    // 回归锁（方案 R1）：live 不产该字段，若合并只取 toRoundView 输出，
+    // 收场快照里的清单会消失到「切会话重放才出现」——本用例即该缺陷的探针。
+    const history = [historyRound('round-1', { changedFiles: ['src/a.ts', 'docs/b.md'] })];
+    const merged = mergeLiveRound(history, { roundId: 'round-1', userMessage: userMsg });
+    expect(merged[0]!.changedFiles).toEqual(['src/a.ts', 'docs/b.md']);
+  });
+
+  it('盘上无 changedFiles 时合并结果也不多出该键（形状断言不被 undefined 污染）', () => {
+    const history = [historyRound('round-1')];
+    const merged = mergeLiveRound(history, { roundId: 'round-1', userMessage: userMsg });
+    expect('changedFiles' in merged[0]!).toBe(false);
+  });
 });

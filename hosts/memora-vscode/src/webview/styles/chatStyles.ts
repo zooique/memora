@@ -1022,6 +1022,28 @@ export const chatStyles = `
   /* 容器直系子块（AI 段/交互子行）全宽平铺——
    * 正文直接贴着消息区左右边距，铺满整个版面 */
   .round-group > .msg.assistant { padding-right: 0; padding-left: 0; }
+  /* 每轮文件改动清单（只读）：助手正文底部、过程折叠块之外，仅已收场轮渲染。
+   * 语义 = 历史事实（Round.changedFiles 快照），与全局未确认改动条（可确认/回退）分开；
+   * 点击行复用 open_ref（宿主主根守卫），本段不提供任何写动作、无额外色源。 */
+  .round-changed-files {
+    margin-top: var(--sp-2, 6px);
+    padding-top: var(--sp-1, 4px);
+    border-top: var(--line-dashed);
+    font-size: var(--font-xs, 10px);
+    color: var(--text-secondary);
+  }
+  .round-changed-files__title { margin-bottom: var(--sp-0); }
+  .round-changed-files__list {
+    list-style: none; margin: 0; padding: 0;
+    display: flex; flex-direction: column; gap: var(--sp-hair);
+  }
+  .round-changed-files__item {
+    display: block; width: 100%; text-align: left;
+    padding: var(--sp-hair) 0; border: 0; background: none; cursor: pointer;
+    font: inherit; color: var(--vscode-textLink-foreground);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .round-changed-files__item:hover { text-decoration: underline; }
   /* 容器级 footer：容器级操作的唯一入口——左侧复制整链/分叉/删除，右侧时间戳（闭环起点）。
    * 无背景色，顶部细虚线分隔（与 .interrupt-divider 语言一致），
    * 不突出操作行、不抢正文；承载「整链复制/分叉/删除」闭环能力 */

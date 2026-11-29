@@ -83,4 +83,11 @@ describe('remoteSnapshotTrim — TrimmedRound', () => {
     expect(round.processEvents?.length).toBe(before);
     expect(round.attachmentUris).toBeDefined();
   });
+
+  it('每轮文件改动清单原样透传（不被 50 条事件上限裁掉）', () => {
+    // 清单是轮级字段，裁剪只作用于 processEvents / assistantLog；浅拷贝自动带走它。
+    const round = { ...makeRound(0, 0), changedFiles: ['src/a.ts', 'lib/b.dart'] };
+    const trimmed = trimRound(round);
+    expect(trimmed.changedFiles).toEqual(['src/a.ts', 'lib/b.dart']);
+  });
 });

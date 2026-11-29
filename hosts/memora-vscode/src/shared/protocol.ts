@@ -1374,6 +1374,13 @@ export type ExtensionToWebviewMessage =
        * 缺省（无 store / 无 roundId / 旧消息）按已完成处理（兼容回放不破）。
        */
       roundStatus?: 'pending' | 'complete' | 'error' | 'interrupted';
+      /**
+       * 本轮文件改动清单（主根相对 POSIX；与落盘 `Round.changedFiles` 同源）
+       *
+       * 收场时宿主从盘面读出随 done 下发；缺省 = 无改动 / 旧数据 / 无 store，webview 不显示。
+       * 这是「轮收场历史快照」，与全局未确认改动条（live 真源）语义分开，允许不一致。
+       */
+      changedFiles?: string[];
     }
   | { type: 'error'; message: string; category?: 'connection' | 'timeout' | 'unknown' }
   /**
@@ -1385,7 +1392,13 @@ export type ExtensionToWebviewMessage =
    * roundId（与 done 同语义）：打断也可能产生部分回答，允许从该轮分叉。
    * evidence 同 done：本轮裁决证据随收场下发（见 done 注释），供 finalizeRound 重建补渲。
    */
-  | { type: 'interrupted'; roundId?: string; evidence?: RoundView['evidence'] }
+  | {
+      type: 'interrupted';
+      roundId?: string;
+      evidence?: RoundView['evidence'];
+      /** 本轮文件改动清单（同 done.changedFiles：盘面快照 + 缺省不显示） */
+      changedFiles?: string[];
+    }
   /**
    * 回抽正文
    *
@@ -2360,6 +2373,8 @@ export type RoundView = Pick<
   | 'evidence'
   // 输入来源标记（缺省 = 旧数据，读侧按 'user' 解释）；本片只透出数据，渲染属下一片
   | 'origin'
+  // 每轮文件改动清单（轮收场快照，主根相对 POSIX 路径；缺省 = 旧数据 / 无改动）
+  | 'changedFiles'
 > & {
   /** 末段回答（pending 轮无值）；跨暂停-续跑的前序段在 assistantLog */
   assistantMessage?: RoundMessage;

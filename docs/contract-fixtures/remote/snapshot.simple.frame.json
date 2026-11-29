@@ -24,7 +24,8 @@
             "role": "assistant",
             "content": "earlier"
           }
-        ]
+        ],
+        "changedFiles": ["src/foo.ts", "docs/deep/nested/note.md"]
       }
     ],
     "pendingQueue": ["q-item-1"]

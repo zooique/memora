@@ -20,7 +20,7 @@ import * as vscode from 'vscode';
 
 // 本文件通知文案全部走 l10n（切片 2 宿主面本地化，ADR-042）；短引用免 7 字符/处折行租金
 const { l10n } = vscode;
-import { diffWorkspaceSnapshots } from '../../extension/host/fileChangeTracker.js';
+import { trackToolResultFileChanges } from '../helpers/toolResultFileChangeTracking.js';
 import type { HostSessionStore } from '../../extension/host/sessionStore.js';
 import {
   createEphemeralSessionModeStore,
@@ -63,6 +63,11 @@ import {
 } from '@zooique/memora';
 // step 检查点落盘（已收场轮取盘上现值、只并事件；能力探测与判据单点外置）
 import { checkpointRoundEvents } from './roundEventCheckpoint.js';
+// 每轮文件改动清单：tracker 记录 → 主根相对路径归集 / 收场消息字段构造
+import {
+  buildRoundChangedFilesField,
+  createRoundChangedFilesCollector,
+} from '../helpers/roundChangedFiles.js';
 
 /** 插话条数上限提示文案用值：直接消费内核真源（webview 侧无法 import 内核包，
  *  其 shared/constants.ts 同名常量是本值的镜像，由 chatPanelInput 守卫测试锁同值） */
@@ -3323,21 +3328,11 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   /** 过程事件 / 指标段级合并已外置为纯函数模块（HOST-SPLIT-1 切片）：见 helpers/processEventMerge.ts */
 
   /**
-   * step 原子检查点：把当前轮已累积过程落盘到 pending Round。
-   *
-   * 崩溃发生在 appendAssistant 完成前时，过程经此逐步持久化（非等流尾一次性）→
-   * 进程被杀只丢当前 step，之前完成 step 的过程在库，重启后经
-   * IRoundStore.listInterruptedRecent 打捞 → upgradeInterruptedRounds 升级为正常 stop turn
-   * （中断轮非半成品草稿，见 step-atomic-persistence.md）。
-   * 幂等（seq 全局单调 + mergeProcessEvents），多次检查点/流尾各调无害不重复。
-   * fire-and-forget：失败仅记日志，不阻塞展示（降级语义）。
-   *
-   * @param roundId 当前 turn roundId（内核 chunk 携带）
-   * @param events 该轮当前已累积过程事件（含刚 emit 的边界/metrics）
+   * step 原子检查点：落盘判据 / 正文来源 / 改动清单并集全部内聚在 roundEventCheckpoint
+   * （幂等 / fire-and-forget 见该模块；崩溃打捞见 step-atomic-persistence.md）。
    */
-  private checkpointRound(roundId: string, events: ProcessEvent[]): void {
-    // 判据与正文来源单点外置（已收场轮取盘上现值、只并事件；见 roundEventCheckpoint）
-    checkpointRoundEvents(this._eventLogRoundStore, roundId, events);
+  private checkpointRound(roundId: string, events: ProcessEvent[], files?: string[]): void {
+    checkpointRoundEvents(this._eventLogRoundStore, roundId, events, files);
   }
 
   /** 消费 Agent 流：转发 text chunk，监听主动提问事件，透出运行状态，支持用户打断
@@ -3454,6 +3449,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 流式正文按 turn 分段累积：与 eventsByRound **同构分桶**（同一 currentRoundKey
     // 归属判据），供 live 轮投影把正文投为末段 assistantMessage。多 turn 编排各自独立成桶。
     const textByRound = liveBuffer.textByRound;
+    const changedFiles = createRoundChangedFilesCollector();
     /** 当前 turn 是否已补 meta 首条（每 turn 段首条身份 + 关键调用参数包） */
     let metaEmittedForRound = false;
     // meta 取证包：流首取一次激活 Provider 配置快照（本轮生效值），每 turn 首条 meta 携带
@@ -3600,42 +3596,19 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
             // delegate_task 回执原样透传（四态/摘录/执行耗时）；其它工具无此字段
             ...(chunk.delegate ? { delegate: chunk.delegate } : {}),
           });
-          // 文件改动追踪：写后合并（按文件路径；blocked/失败自动丢弃）
-          this._fileChangeSink?.noteToolResult({
-            toolCallId: chunk.toolCallId,
-            name: chunk.name,
-            ok: chunk.ok,
-            blocked: chunk.blocked,
-          });
-          // 脚本类（opaque 写）工具：写后扫快照 → diff → 喂改动追踪（blocked/失败不追踪）
-          // 判据 = 写前登记（tool_start 已按 diskWrite 声明判定并落 scriptSnapshots），此处**不重判工具名**
-          // ——写前/写后共用同一份判据，自定义 opaque 工具自动对称覆盖；
-          // 无 diskWrite 字段的事件不兜底静态名集：宿主与内核 dist 同代由 verify:dist-contract 保证
-          if (this.scriptSnapshots.has(chunk.toolCallId)) {
-            // ?? null：has 为真时 get 必有值，此处只为收窄类型（消除 undefined，null = 写前扫描已降级）
-            const before = this.scriptSnapshots.get(chunk.toolCallId) ?? null;
-            this.scriptSnapshots.delete(chunk.toolCallId);
-            if (before !== null && chunk.ok && !chunk.blocked) {
-              const after = scanWorkspaceTextFiles();
-              if (after === null) {
-                // 写后扫描超阈值：与写前降级同一条提示，不做内容 diff
-                this.postToSession(sessionId, {
-                  type: 'notice',
-                  level: 'info',
-                  message: snapshotOversizeNotice(),
-                });
-              } else {
-                this._fileChangeSink?.noteExternalMutations(diffWorkspaceSnapshots(before, after));
-              }
-            } else if (chunk.ok && !chunk.blocked) {
-              // 写前快照为 null（已超阈值降级）：写后不再扫描，直接提示用户用 git 核对
+          // 文件改动追踪：写工具合并 + 脚本类快照 diff（实现与清单归集见 helper）
+          trackToolResultFileChanges(chunk, {
+            sink: this._fileChangeSink,
+            scriptSnapshots: this.scriptSnapshots,
+            changedFiles,
+            roundKey: liveBuffer.currentRoundKey,
+            notifyOversize: () =>
               this.postToSession(sessionId, {
                 type: 'notice',
                 level: 'info',
                 message: snapshotOversizeNotice(),
-              });
-            }
-          }
+              }),
+          });
           // N/M 闪骨架：tool_start 时读到的 plan 是工具执行前的旧状态
           // （如会议骨架 2 个任务项），工具落定后才是新 plan（如 4 个任务项）——tool_result 补推一次快照，
           // 消除「1/2 → 1/4」的一次性闪烁
@@ -3723,6 +3696,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
             this.checkpointRound(
               liveBuffer.currentRoundKey,
               eventsByRound.get(liveBuffer.currentRoundKey) ?? [],
+              changedFiles.get(liveBuffer.currentRoundKey),
             );
           }
           // 瞬态透传：webview 据落盘点注销未升级的「（准备中）」预告行（本步工具宿命已定，
@@ -3858,7 +3832,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 与 step_boundary 时的增量检查点共用 mergeProcessEvents，靠 seq 幂等不重复、保序；
       // 跨流身份去重 / 终态净化均在 mergeProcessEvents 内，此处不重复实现。
       for (const [roundId, roundEvents] of eventsByRound) {
-        this.checkpointRound(roundId, roundEvents);
+        this.checkpointRound(roundId, roundEvents, changedFiles.get(roundId));
       }
     }
     // 流期间 view 重建过 → 新 webview 未投影本流（隐藏期消息被丢弃），数据已完整落盘 →
@@ -3884,11 +3858,18 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // ↓ P1 新增：托管 Worker 会话终态 → workStatus='completed'|'failed'|保持 'working'（helper 抽离）
     //   aborted → 'failed'；正常收场 → 'completed'；pausedOnPurpose → 不写（软暂停还能续跑）
     noteFlowSettled(sessionId, this.sessionStore, controller.signal.aborted, pausedOnPurpose);
+    // 每轮文件改动清单（收场快照）：优先读盘面，无 store 降级用本流归集
+    const settledFilesField = buildRoundChangedFilesField(
+      this._eventLogRoundStore,
+      latestRoundId,
+      changedFiles,
+    );
     if (controller.signal.aborted) {
       this.postToSession(sessionId, {
         type: 'interrupted',
         roundId: latestRoundId,
         evidence: settledRound?.evidence,
+        ...settledFilesField,
       });
       this.postToSession(sessionId, { type: 'status', state: 'done' });
       this.postTurnUpdateFor(sessionId, liveTurn);
@@ -3902,6 +3883,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         roundId: latestRoundId,
         evidence: settledRound?.evidence,
         roundStatus: settledRound?.status,
+        ...settledFilesField,
       });
       this.postTurnUpdateFor(sessionId, liveTurn);
       // 交互提醒（完成）：仅正常收场分支——用户停/软暂停都不是「任务完成」。

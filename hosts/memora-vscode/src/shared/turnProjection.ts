@@ -174,10 +174,16 @@ export function mergeLiveRound(history: RoundView[], live?: PendingLiveRound): R
   if (!userMessage) return history;
   // 来源标记合并：live 未带时沿用盘上值（resume 续跑轮不带 seed，不能让合并抹掉 origin）
   const origin = live.origin ?? existing?.origin;
-  const view = toRoundView(
+  // 每轮文件改动清单合并：同一手法——live 不产该字段（它由落盘快照承载），
+  // 必须沿用盘上值；否则收场快照会用 live 投影原位覆盖，字段被掩盖到「切会话重放才出现」。
+  let view = toRoundView(
     { ...live, userMessage, ...(origin ? { origin } : {}) },
     existing?.status ?? 'pending',
   );
+  if (existing?.changedFiles) {
+    // 条件展开：缺省时不多出 undefined 键（与 toRoundView 的 origin 同款，供形状断言）
+    view = { ...view, changedFiles: existing.changedFiles };
+  }
   if (idx < 0) return [...history, view];
   const next = [...history];
   next[idx] = view;

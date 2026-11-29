@@ -119,6 +119,8 @@ import { removeDispatchCards } from '../helpers/dispatchSessionCard.js';
 import { initDispatchCardClicks } from '../helpers/dispatchCardClicks.js';
 import { createDispatchCardProjection } from '../helpers/dispatchCardProjection.js';
 import { projectDispatchReceiptInRound } from '../helpers/dispatchReceiptHint.js';
+// 每轮文件改动清单（只读）：助手正文底部、过程折叠块之外；点击复用既有 open_ref
+import { renderRoundChangedFiles } from '../helpers/roundChangedFilesView.js';
 import { createAssistantWorkbenchDrawer } from '../helpers/assistantWorkbenchDrawer.js';
 import { hideWorkbenchDrawer, shouldOpenWorkbench } from '../helpers/workbenchDrawerToggle.js';
 import {
@@ -1352,11 +1354,13 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
    *   不传则该轮重放时明细与归因一并丢失（与 done 轮同一缺口，一并补齐）
    * @param fallbackTs 首条带 ts 的过程事件缺失时的起点兜底（重放传本轮 `createdAt`）：
    *   空事件轮只有这一个真实时刻，退到「现在」等于把该轮发生时刻抹掉
+   * @param changedFiles 本轮文件改动清单（重放传 `RoundView.changedFiles`；缺省不显示）
    */
   function renderInterruptedRound(
     roundId?: string,
     evidence?: RoundView['evidence'],
     fallbackTs?: string,
+    changedFiles?: string[],
   ): void {
     const host = document.createElement('div');
     host.className = 'msg assistant is-interrupted-host';
@@ -1377,6 +1381,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       ensureRoundGroup(roundId, host, false);
       renderRoundBlock(currentEvents, true, undefined, evidence);
       appendInterruptedRow(host, currentEvents);
+      // 每轮文件改动清单：中断轮也是收场轮（工具可能在中断前已写盘），与完成轮同形
+      renderRoundChangedFiles(document, host, changedFiles, openToolFile);
     } finally {
       activeAssistantEl = prevAssistant;
     }
@@ -2474,8 +2480,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
    *  形态甲：finalize 全量重建（合并流含运行时输入）+ 移除运行时平铺容器——
    *  QA 已由 renderRoundBlock 从合并流归位到对应任务项分组，无需再搬运（foldPending 已删）。
    *  evidence 随收场消息透传（done/interrupted 各带一轮证据）：重建时补渲 web_search 归因
-   *  三件套——运行时证据轨不进 processEvents，故必须由收场消息补入（缺口补齐）。 */
-  function finalizeRound(evidence?: RoundView['evidence']): void {
+   *  三件套——运行时证据轨不进 processEvents，故必须由收场消息补入（缺口补齐）。
+   *  changedFiles 同 evidence：收场消息携带的盘面快照，画在正文底部（只读）。 */
+  function finalizeRound(evidence?: RoundView['evidence'], changedFiles?: string[]): void {
     // renderRoundBlock 曾在 plan_item_boundary 嵌套场景抛 NotFoundError，导致后续
     // 「移除 flowEl / 收敛 QA / 关流式光标」全部不执行（过程不折叠 + 光标不消失，且异常在事件
     // 监听器内被静默吞掉）。收口三步放 finally：即便渲染失败，流式态也必收敛（不再带伤共存）。
@@ -2490,6 +2497,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         evidence,
         currentMemoryHitsByCall,
       );
+      // 每轮文件改动清单：正文底部、折叠块之外（折叠块默认收起，放进去等于看不见）
+      renderRoundChangedFiles(document, activeAssistantEl, changedFiles, openToolFile);
     } finally {
       flowEl?.remove();
       flowEl = null;
@@ -2797,7 +2806,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         // 单轮自洽：重放由 renderReplayFromRounds 先 resetChatView 再逐轮重建，批内不存在
         // 「上一轮残留」——此处**不得**做跨轮清理（历史事故 INTERRUPT-MULTI-1：删上一轮
         // 中断轮的 .round-group 连其过程块 / 问答行 / 底栏一并抹除，多中断轮会话只剩最后一个）
-        renderInterruptedRound(r.id, r.evidence, r.createdAt);
+        renderInterruptedRound(r.id, r.evidence, r.createdAt, r.changedFiles);
       } else if (!r.live) {
         // 普通轮：任务过程折叠区一次性渲染（finalize=true，收起态）；证据随轮透传（web_search 行补归因）
         renderRoundBlock(currentEvents, true, undefined, r.evidence);
@@ -2891,6 +2900,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
           );
         }
         renderRoundBlock(currentEvents, true, runtimeInteractiveInputs, r.evidence);
+        // 每轮文件改动清单（重放）：与实时收场同源同形，挂在最终回答气泡底部
+        renderRoundChangedFiles(document, finalEl, r.changedFiles, openToolFile);
         // 派发凭证（DISPATCH-RECEIPT-1）：重放与实时共用同一轮级投影；无回执的轮一字不加
         projectDispatchReceiptInRound(document, messages, r, dispatchCards);
         // ASSISTANT-WECHAT-UX-1：同上一处——助手形态上屏行是终位，不回收（删了就丢）。
@@ -3308,7 +3319,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // 收起任务过程折叠区（finalize 全量渲染）→ 收敛 QA 行进折叠块 → 关流式
       // （QA 不留在折叠块与报告之间）
       commitRoundId(msg.roundId);
-      finalizeRound(msg.evidence);
+      finalizeRound(msg.evidence, msg.changedFiles);
       // 终态定格（TERMINUS-SSOT-1）：标签 = 盘面轮收场投影（roundStatus）——complete=淡勾；
       // 其余（failed 收场 interrupted / 未收场 pending / 打捞保留 error）=「异常中断」红字。
       // 缺省（无 store/旧消息回放）按已完成兼容。通道分离纪律见 statusAttrs。
@@ -3334,7 +3345,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // 过程收进折叠块（保留已完成 step）→ 收尾分化（2026-10-13 终态标签收口底栏）：
       // 用户主动停止不铺行，宿主态 + 底栏「用户中断」标签承接收口；异常/兜底原因句照旧平铺。
       commitRoundId(msg.roundId);
-      finalizeRound(msg.evidence);
+      finalizeRound(msg.evidence, msg.changedFiles);
       const interruptedHost = activeAssistantEl;
       if (interruptedHost?.isConnected) {
         // 丢弃半截正文（运行中 step 的内容因中断作废，与重放中断轮不显示正文同源同形）

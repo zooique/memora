@@ -442,9 +442,10 @@ export class FileChangeView implements FileChangeSink {
     this.tracker.noteToolStart(chunk);
   }
 
-  noteToolResult(chunk: ToolResultLike): void {
+  noteToolResult(chunk: ToolResultLike): FileChangeRecord | null {
     const record = this.tracker.noteToolResult(chunk);
-    if (!record) return;
+    // 返回值照常上抛（每轮文件改动清单消费）；渲染动作仅在有效改动时执行
+    if (!record) return null;
     // 内容已变 → 缓存的改动块与 CodeLens 全部失效，必须重算（否则装饰停在旧范围）
     this._render.invalidateSnapshot(record.path);
     // 本次写入可能触发上限淘汰 → 渲染层缓存/装饰按存活集对齐
@@ -454,12 +455,13 @@ export class FileChangeView implements FileChangeSink {
     this.notifyChanged();
     // 写入确认已退役（写文件一律直接落盘）：改动一律自动打开对照，无「审批卡已展示」的抑制面
     void this._render.revealChange(record);
+    return record;
   }
 
-  noteExternalMutations(changes: ExternalFileChange[]): void {
-    if (changes.length === 0) return;
+  noteExternalMutations(changes: ExternalFileChange[]): FileChangeRecord[] {
+    if (changes.length === 0) return [];
     const records = this.tracker.noteExternalMutations(changes);
-    if (records.length === 0) return;
+    if (records.length === 0) return [];
     // 内容已变 → 缓存的改动块与 CodeLens 全部失效，必须重算（与 noteToolResult 同源）
     for (const rec of records) this._render.invalidateSnapshot(rec.path);
     this._render.reconcile();
@@ -467,6 +469,7 @@ export class FileChangeView implements FileChangeSink {
     this.lensProvider.refresh();
     this.notifyChanged();
     for (const rec of records) void this._render.revealChange(rec);
+    return records;
   }
 
   /**

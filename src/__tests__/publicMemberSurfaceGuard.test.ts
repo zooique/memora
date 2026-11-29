@@ -1003,6 +1003,9 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
     members: [
       'assistantLog',
       'assistantMessage',
+      // 2026-11-29 新增（每轮文件改动清单）：轮收场时钉住的本轮改动路径快照，
+      // 可选字段、非破坏；定性 = 真数据（宿主采集 → 落盘 → PC / 手机只读展示）。
+      'changedFiles',
       'completedAt',
       'createdAt',
       // 2026-11-15 新增（定性见下方 ⑲）：派发归属，可选字段、非破坏
