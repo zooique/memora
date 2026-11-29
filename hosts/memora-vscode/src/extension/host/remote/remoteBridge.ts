@@ -44,6 +44,8 @@ import {
   type RemoteInputCommand,
   type RemoteInputMessage,
 } from './remoteCommandRouter.js';
+// 手机上行图片提案的形状解析（外置守 max-lines；桥层只做接线）
+import { isImagesKeyPresent, readImageProposals } from './remoteImageProposal.js';
 import {
   REMOTE_COMMAND_CODES,
   REMOTE_CTL_CODES,
@@ -681,7 +683,17 @@ export class RemoteBridge {
         });
         return;
       case 'cmd':
-        this.handleCommand(conn, frame);
+        // 图片落盘是异步的：失败必须收回错误帧，不能漏成未处理拒绝（与 session_create 同口径）
+        void this.handleCommand(conn, frame).catch((err: unknown) => {
+          this.options.log?.(`[REMOTE-BRIDGE] cmd failed: ${String(err)}`);
+          this.send(conn, {
+            t: 'err',
+            ch: 'cmd',
+            rid: frame.rid,
+            sid: frame.sid,
+            code: REMOTE_COMMAND_CODES.FORBIDDEN,
+          });
+        });
         return;
     }
   }
@@ -1100,9 +1112,15 @@ export class RemoteBridge {
     // 落盘失败时 proposals 丢弃、正文照发（不谎报图已到，也不因一张图拖垮整条消息）。
     let command: RemoteInputCommand | ConfirmAnswerCommand = parsed;
     if (parsed.kind === 'send' && parsed.proposals?.length) {
-      const attachments = this.ports.ingestRemoteImages
-        ? await this.ports.ingestRemoteImages(parsed.proposals)
-        : [];
+      // 落盘链路异常不拖垮整条消息：图丢弃、正文照发，日志如实记（不谎报图已到）
+      let attachments: RemoteCommandAttachments = [];
+      try {
+        attachments = this.ports.ingestRemoteImages
+          ? await this.ports.ingestRemoteImages(parsed.proposals)
+          : [];
+      } catch (err) {
+        this.options.log?.(`[REMOTE-BRIDGE] image ingest failed: ${String(err)}`);
+      }
       command = {
         kind: 'send',
         text: parsed.text,
@@ -1424,55 +1442,6 @@ function readText(payload: unknown): string | undefined {
   const text = (payload as { text?: unknown }).text;
   if (typeof text !== 'string') return undefined;
   return text.trim().length > 0 ? text : undefined;
-}
-
-/**
- * 从 `send` 载荷取图片提案（可选扩张字段）
- *
- * 返回 `undefined` = 无图（旧帧兼容）；返回 `[]` 写在 `p` 里但形状坏 ⇒ `malformed`。
- * **只校验形状，不复算真值**——sha / mime / 尺寸的真相在宿主 `ingestImage`，
- * 这里信 proposal 只用于「拼帧是否合法」，绝不把它当 `ImageRef` 用。
- */
-function readImageProposals(payload: unknown): readonly RemoteImageProposal[] | undefined {
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const raw = (payload as { images?: unknown }).images;
-  if (raw === undefined) return undefined;
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const out: RemoteImageProposal[] = [];
-  for (const item of raw) {
-    if (typeof item !== 'object' || item === null) return undefined;
-    const p = item as Record<string, unknown>;
-    if (
-      typeof p.base64 !== 'string' ||
-      p.base64.length === 0 ||
-      typeof p.mime !== 'string' ||
-      p.mime.length === 0 ||
-      typeof p.name !== 'string' ||
-      typeof p.width !== 'number' ||
-      !Number.isFinite(p.width) ||
-      p.width <= 0 ||
-      typeof p.height !== 'number' ||
-      !Number.isFinite(p.height) ||
-      p.height <= 0 ||
-      typeof p.sha256 !== 'string'
-    ) {
-      return undefined;
-    }
-    out.push({
-      base64: p.base64,
-      mime: p.mime,
-      name: p.name,
-      width: p.width,
-      height: p.height,
-      sha256: p.sha256,
-    });
-  }
-  return out;
-}
-
-/** 载荷里是否显式带了 `images` 键（区分「无此键」与「写了但写坏」） */
-function isImagesKeyPresent(payload: unknown): boolean {
-  return typeof payload === 'object' && payload !== null && 'images' in payload;
 }
 
 /**

@@ -963,6 +963,85 @@ describe('RemoteBridge — LAN 档命令（设备权限档）', () => {
     ]);
   });
 
+  it('send 档 + 落盘端口抛错 → 图丢弃、正文照发（不拖垮整条消息）', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    const { ports, delivered } = makePorts({
+      phaseOf: () => 'idle',
+      snapshot: () => ({ state: IDLE, rounds: [], pendingQueue: [] }),
+      ingestRemoteImages: async () => {
+        throw new Error('disk full');
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-img-fail',
+      sid: 's1',
+      kind: 'send',
+      p: {
+        text: '图挂了但话要发',
+        images: [
+          { base64: 'AAAA', mime: 'image/jpeg', name: 'a.jpg', width: 20, height: 10, sha256: '' },
+        ],
+      },
+    });
+    const evt = await client.next<{ t: string; kind: string }>();
+    expect(evt.t).toBe('evt');
+    // 不谎报图已到：attachments 缺省，正文照常投递
+    expect(delivered).toEqual([
+      { sid: 's1', input: { type: 'input', kind: 'send', text: '图挂了但话要发' } },
+    ]);
+  });
+
+  it('send 档 + 图片张数超上限 → 按写坏断开（不落盘、不投递）', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    const ingested: unknown[] = [];
+    const { ports, delivered } = makePorts({
+      phaseOf: () => 'idle',
+      snapshot: () => ({ state: IDLE, rounds: [], pendingQueue: [] }),
+      ingestRemoteImages: async (proposals) => {
+        ingested.push(proposals);
+        return [];
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-img-over',
+      sid: 's1',
+      kind: 'send',
+      p: {
+        text: '超限',
+        // 上限真源 = shared/imageTurnLimits（当前 5），这里刻意多一张
+        images: Array.from({ length: 6 }, (_, i) => ({
+          base64: 'AAAA',
+          mime: 'image/jpeg',
+          name: `${i}.jpg`,
+          width: 20,
+          height: 10,
+          sha256: '',
+        })),
+      },
+    });
+    await client.waitClosed();
+    expect(ingested).toHaveLength(0);
+    expect(delivered).toEqual([]);
+  });
+
   it('send 档 + running 发 send → err busy（相位层面拒绝，不投递）', async () => {
     const { security } = makeSecurity({ tier: 'send' });
     const { ports, delivered } = makePorts({
