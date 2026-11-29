@@ -6,7 +6,8 @@
  *  - 长字段不摘要（content 整段上屏）→ 「content 隐藏、只报字符数」转红；
  *  - run_command 不抽命令原文 → 「命令块存在且不重复进参数表」转红；
  *  - 非 JSON 不回退 → 「坏 args 仍显示原文 pre」转红；
- *  - 原始参数不截断 → 「超长 args 出现截断提示」转红。
+ *  - 原始参数不截断 → 「超长 args 出现截断提示」转红；
+ *  - 长命令不截断 → 「命令块超长出现截断提示」转红（TOOL-CARD-BODY-2）。
  */
 import { describe, expect, it } from 'vitest';
 import type { ProcessEvent } from '@zooique/memora';
@@ -52,6 +53,16 @@ describe('buildToolBody', () => {
     );
     expect(keys).toContain('timeoutMs');
     expect(keys).not.toContain('command');
+  });
+
+  it('run_command 长命令：命令块截断并明示，不撑爆 DOM（TOOL-CARD-BODY-2）', () => {
+    const command = `npm run build && ${'x'.repeat(9000)}`;
+    const body = buildToolBody(document, startEvent('run_command', { command, timeoutMs: 60000 }));
+    const code = body.querySelector('.round-block__tool-command');
+    expect(code?.textContent?.length).toBeLessThan(command.length);
+    expect(code?.textContent).toContain('Command truncated');
+    // 截断的是主内容预览，原始参数折叠体仍在（细节不丢，只是不默认上屏）
+    expect(body.querySelector('.round-block__tool-raw')).not.toBeNull();
   });
 
   it('普通工具：长值截断到 160 字符并带省略号', () => {

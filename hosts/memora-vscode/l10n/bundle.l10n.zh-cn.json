@@ -1618,5 +1618,6 @@
   "No public address configured — set one below to enable pairing.": "未配置对外地址——请在下方填写后才能配对。",
   "Raw arguments": "原始参数",
   "{0} characters": "{0} 个字符",
-  "Arguments truncated": "参数过长，已截断"
+  "Arguments truncated": "参数过长，已截断",
+  "Command truncated": "命令过长，已截断"
 }

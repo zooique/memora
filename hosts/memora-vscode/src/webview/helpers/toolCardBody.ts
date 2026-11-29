@@ -35,6 +35,15 @@ const LONG_ARG_KEYS = new Set([
 /** 普通参数值的单行截断长度（超出省略，细节仍在「原始参数」里） */
 const VALUE_LIMIT = 160;
 
+/**
+ * 命令原文预览上限（TOOL-CARD-BODY-2）
+ *
+ * `run_command` 的 command 不在 LONG_ARG_KEYS（它是这条调用的主内容，摘要成字符数就没用了），
+ * 但 heredoc / base64 长命令同样能撑爆 DOM。这里截**可见预览**并明示；完整内容仍在
+ * 「原始参数」折叠体（受 RAW_LIMIT 约束），两条不一样、互不冒充。
+ */
+const COMMAND_PREVIEW_LIMIT = 2000;
+
 /** 「原始参数」折叠体的最大字符数：防整份文件内容进 DOM（超出截断并明示） */
 const RAW_LIMIT = 4000;
 
@@ -107,9 +116,13 @@ export function buildToolBody(
   // 命令原文用等宽块（命令是这条调用的主内容，表格里再重复一遍没意义）
   const isCommand = start.payload.name === 'run_command' && typeof args.command === 'string';
   if (isCommand) {
+    const command = args.command as string;
     const code = doc.createElement('code');
     code.className = 'round-block__tool-command';
-    code.textContent = args.command as string;
+    code.textContent =
+      command.length > COMMAND_PREVIEW_LIMIT
+        ? `${command.slice(0, COMMAND_PREVIEW_LIMIT)}\n${l10n.t('Command truncated')}`
+        : command;
     box.appendChild(code);
   }
 

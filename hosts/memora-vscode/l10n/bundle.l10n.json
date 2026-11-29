@@ -1618,5 +1618,6 @@
   "No public address configured — set one below to enable pairing.": "",
   "Raw arguments": "",
   "{0} characters": "",
-  "Arguments truncated": ""
+  "Arguments truncated": "",
+  "Command truncated": ""
 }
