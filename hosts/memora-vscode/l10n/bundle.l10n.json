@@ -1561,6 +1561,8 @@
   "Start the LAN bridge (port {0})": "",
   "Stop the remote bridge": "",
   "Checking bridge status…": "",
+  "Phone app": "",
+  "Install the Memora phone app to control this PC from your phone. The download address always points to the latest release.": "",
   "Bridge": "",
   "New pairing code": "",
   "LAN listening port": "",

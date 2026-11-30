@@ -8,6 +8,8 @@ Memora 是内核驱动的 **VS Code AI 助手**：薄壳装配、复用内核全
 
 **开源仓库**：[github.com/zooique/memora](https://github.com/zooique/memora)
 
+**手机端**：[github.com/zooique/memora-mobile](https://github.com/zooique/memora-mobile)——远程控制配套手机 App（前往 Releases 下载最新版）
+
 **内核**：基于 npm 包 [@zooique/memora](https://www.npmjs.com/package/@zooique/memora) `7.6.0` 开发（本版本内联的内核代次，随宿主版本发布核对）
 
 ---

@@ -1561,6 +1561,8 @@
   "Start the LAN bridge (port {0})": "启动局域网远程桥（端口 {0}）",
   "Stop the remote bridge": "关闭远程桥",
   "Checking bridge status…": "正在检查远程桥状态…",
+  "Phone app": "手机端",
+  "Install the Memora phone app to control this PC from your phone. The download address always points to the latest release.": "在手机上安装 Memora 手机端即可远程控制这台电脑。下载地址始终指向最新版本。",
   "Bridge": "远程桥",
   "New pairing code": "新配对口令",
   "LAN listening port": "局域网监听端口",

@@ -28,6 +28,15 @@ export function buildRemoteBodyHtml(l10n: {
     <div class="remote-section">
       <div class="remote-item">
         <div class="remote-item-header">
+          <span class="remote-label">${l10n.t('Phone app')}</span>
+        </div>
+        <p class="hint">${l10n.t('Install the Memora phone app to control this PC from your phone. The download address always points to the latest release.')}</p>
+        <p class="remote-value"><a class="remote-download-link" href="https://github.com/zooique/memora-mobile/releases/latest">https://github.com/zooique/memora-mobile/releases/latest</a></p>
+      </div>
+    </div>
+    <div class="remote-section">
+      <div class="remote-item">
+        <div class="remote-item-header">
           <span class="remote-label">${l10n.t('Bridge')}</span>
         </div>
         <p id="remoteAddressText" class="remote-value"></p>

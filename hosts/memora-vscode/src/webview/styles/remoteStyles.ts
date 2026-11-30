@@ -61,6 +61,12 @@ export const remoteStyles = `
     color: var(--text-primary, #cccccc);
     background: var(--surface-sidebar, #252526);
   }
+  /* 手机端下载链接：用链接语义令牌，暗色主题下不落浏览器默认蓝 */
+  #remote-root .remote-download-link {
+    color: var(--text-link, #4daafc);
+    word-break: break-all;
+  }
+  #remote-root .remote-download-link:hover { color: var(--text-link-hover, #79c0ff); }
   /* 状态行：空串时脚本会 hidden，margin 只在有值时生效 */
   #remote-root .remote-value {
     margin: 0 0 var(--sp-1, 4px);
