@@ -5,8 +5,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  isRemoteDeviceTier,
   pairingAdmission,
+  registeredTier,
   RemoteDeviceStore,
+  REMOTE_DEFAULT_NEW_DEVICE_TIER,
   REMOTE_DEVICES_KEY,
   type RemoteDeviceMemento,
   type RemoteDeviceRecord,
@@ -123,6 +126,25 @@ describe('RemoteDeviceStore — 改档与撤销', () => {
 
     // 重复撤销是幂等的「没删到」，返回 false 而不是抛错
     expect(await store.remove('AAAA1111')).toBe(false);
+  });
+});
+
+describe('registeredTier — 新配对默认档（2026-11-30 拍板）', () => {
+  it('新设备（无既有记录）默认 approve（完整控制）', () => {
+    expect(registeredTier(undefined)).toBe('approve');
+    expect(REMOTE_DEFAULT_NEW_DEVICE_TIER).toBe('approve');
+  });
+
+  it('已有设备一律保留原档位，不被新默认改写（三档逐一）', () => {
+    const tiers = ['observe', 'send', 'approve'] as const;
+    for (const tier of tiers) {
+      expect(registeredTier({ ...record('AAAA1111', '手机一'), tier })).toBe(tier);
+    }
+  });
+
+  it('默认档只在合法三档之内（三档语义未变：observe / send / approve）', () => {
+    expect(isRemoteDeviceTier(REMOTE_DEFAULT_NEW_DEVICE_TIER)).toBe(true);
+    expect(['observe', 'send', 'approve'].every((tier) => isRemoteDeviceTier(tier))).toBe(true);
   });
 });
 

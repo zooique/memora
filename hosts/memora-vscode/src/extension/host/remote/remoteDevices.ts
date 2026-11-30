@@ -2,7 +2,7 @@
  * 已配对设备表（L3 授权层的本地真源）—— 设备指纹 → 权限档的持久化索引
  *
  * 设计源：docs/方案-手机远程控制-20261110.md
- *   - §5.9：权限三档（`observe` 默认 / `send` / `approve` 默认关闭）
+ *   - §5.9：权限三档（新配对默认 `approve` 完整控制，可下调为 `observe` / `send`）
  *   - §5.7：设备表放 `globalState`（可跨窗口共享；**不含密钥材料**）
  *   - §16.2 G2：配对白名单（设备证书指纹 + 权限档），首次信任必须 PC 侧人工批准
  *
@@ -32,7 +32,7 @@ export interface RemoteDeviceRecord {
   shortFp: string;
   /** 设备展示名（手机在 hello 里声明的 deviceId） */
   name: string;
-  /** 权限档（配对默认 `observe`） */
+  /** 权限档（新配对默认 `approve`；重新配对保留原档位） */
   tier: RemoteDeviceTier;
   /** 首次配对时间（epoch ms） */
   pairedAt: number;
@@ -60,6 +60,29 @@ const DEVICE_TIERS: readonly RemoteDeviceTier[] = ['observe', 'send', 'approve']
  */
 export function isRemoteDeviceTier(value: unknown): value is RemoteDeviceTier {
   return typeof value === 'string' && (DEVICE_TIERS as readonly string[]).includes(value);
+}
+
+/**
+ * 新配对设备的默认档位（完整控制）
+ *
+ * 2026-11-30 拍板：设备是用户自己生成配对码亲手添加上来的，默认应给完整控制；
+ * 只读（`observe`）/ 可发（`send`）两档仍由用户在设备管理里手动下调。
+ * 只影响**新建**，已存在设备的档位一律不迁移、不批量改写（见 {@link registeredTier}）。
+ */
+export const REMOTE_DEFAULT_NEW_DEVICE_TIER: RemoteDeviceTier = 'approve';
+
+/**
+ * 登记设备时该写入哪个档位
+ *
+ * 唯一判据：已有设备保留原档位（重新配对不降级），新设备取默认档。
+ * 抽成纯函数是为了让「新配对默认档」与「已有设备不被改写」都能被单测钉死，
+ * 而不是埋在 `remoteBridgeHost` 的 `registerDevice` 回调里（那里 import vscode、不可单测）。
+ *
+ * @param existing 该指纹已登记的设备记录（新设备 = undefined）
+ * @returns 应写入设备表的档位
+ */
+export function registeredTier(existing: RemoteDeviceRecord | undefined): RemoteDeviceTier {
+  return existing?.tier ?? REMOTE_DEFAULT_NEW_DEVICE_TIER;
 }
 
 /**

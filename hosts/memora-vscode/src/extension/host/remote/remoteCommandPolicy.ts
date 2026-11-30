@@ -246,7 +246,7 @@ export function evaluateRemoteCommand(
  *     （只给 `pause` 不给 `resume` 会让设备卡在暂停态，故二者同档）与插话队列编辑
  *     （`remove_pending_item` / `clear_pending_queue` 改的是自己刚发的内容）；
  *   - `approve`：在 `send` 全集之上，额外允许 `answer`（答 ask）与 `confirm_answer`
- *     （答执行类审批）——§5.9 明写审批「默认关闭，单独开关」。
+ *     （答执行类审批）——§5.9：新配对默认 `approve`（用户亲手添加的设备给完整控制），可下调。
  *
  * ⚠️ 本表只回答「这台设备的档位能不能发这条命令」，**不回答**「现在这个相位能不能发」——
  * 后者是 `TABLE`（相位表）的职责；两层在调用点串联，不合并。

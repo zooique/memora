@@ -4,7 +4,7 @@
  * 设计源：docs/方案-手机远程控制-20261110.md
  *   - §19.2（真源 = 按 sid 的命令执行面）
  *   - §19.3 profile 2（`loopback`：只绑 127.0.0.1、只读 + 可答、仅开发验证不交付）
- *     / profile 3（`lan`：显式开启 + 设备指纹批准，默认只读）
+ *     / profile 3（`lan`：显式开启 + 设备指纹批准，新配对默认完整控制 `approve`，可下调）
  *   - §16.2 六项安全底线（绑定地址 / 配对 / TLS / 限流 / 审计 / 监听失败显式报错）
  *   - §5.7 密钥与设备表的存放位置（`secrets` / `globalState` / `globalStorage`）
  *
@@ -61,6 +61,7 @@ import { readSessionRolePackName } from '../sessionRolePack.js';
 import type { RemoteIdentity } from './remoteIdentity.js';
 import {
   pairingAdmission,
+  registeredTier,
   REMOTE_MAX_PAIRED_DEVICES,
   RemoteDeviceStore,
   type RemoteDeviceRecord,
@@ -792,15 +793,16 @@ async function startLanBridge(
         requestApproval: (info) => requestDeviceApproval(info, devices.list()),
         registerDevice: (info) => {
           // 写入面与批准弹窗共用同一份准入判据（`pairingAdmission`）；走到这里已通过批准，
-          // 因此这里只做「新设备默认 send / 重新配对保留原档位」的落地，不重复弹窗。
+          // 因此这里只做「新设备默认档 / 重新配对保留原档位」的落地，不重复弹窗。
           const existing = devices.get(info.fingerprint);
           void devices
             .upsert({
               fingerprint: info.fingerprint,
               shortFp: info.shortFp,
               name: info.name,
-              // 2026-11-28 拍板：配对默认「可发送」（手机端要能输入提示词）；提档 approve 仍需 PC 勾选
-              tier: existing?.tier ?? 'send',
+              // 2026-11-30 拍板：设备由用户自己生成配对码添加，新配对默认「完整控制」（approve）；
+              // 只读 / 可发两档仍由用户在设备管理里手动下调。重新配对保留原档位（`registeredTier` 单一判据）。
+              tier: registeredTier(existing),
               // 重新配对保留首次配对时刻（它是「何时登记的」事实，不该被重连改写）
               pairedAt: existing?.pairedAt ?? Date.now(),
             })
@@ -926,7 +928,7 @@ async function requestDeviceApproval(
   // 模态确认必须走唯一入口（系统自带 Cancel 解析为 undefined ⇒ fail-closed）
   return confirmModal({
     message: `手机「${info.name}」请求配对（指纹 ${info.shortFp}${from}）`,
-    detail: `允许后该设备可发送提示词（send 档），之后免口令重连。${quota}取消或关闭窗口视为拒绝。`,
+    detail: `允许后该设备获得完整控制（approve 档：看会话、发消息、答复执行类审批），之后免口令重连；可随时下调为只读或可发。${quota}取消或关闭窗口视为拒绝。`,
     confirmLabel: '允许',
   });
 }

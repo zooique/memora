@@ -212,7 +212,7 @@ export interface RemoteBridgeSecurity {
     name: string;
     ip?: string;
   }) => Promise<boolean>;
-  /** 配对通过后登记设备（默认 `observe` 档由宿主实现决定） */
+  /** 配对通过后登记设备（默认档由宿主实现决定：`registeredTier` 新配对 `approve`、重配保留原档） */
   registerDevice: (info: { fingerprint: string; shortFp: string; name: string }) => void;
   /** 失败限流（按 IP / 指纹维度） */
   rateLimit: {
@@ -711,7 +711,7 @@ export class RemoteBridge {
    *   ② `phoneFp`（客户端声明）必须等于 TLS 证书指纹——声明与证书不符 = 冒充；
    *   ③ 已配对（设备表有该指纹）⇒ 直接 `hello_ok`，不弹窗（首次信任即固定，§5.4）；
    *   ④ 未配对 ⇒ 先查限流（封禁中直接拒绝），再校验一次性口令，最后 PC 人工批准；
-   *   ⑤ 批准 ⇒ 登记为 `observe` 档（默认最小权限，§5.9）并清掉失败计数。
+   *   ⑤ 批准 ⇒ 登记设备（新配对默认 `approve` 完整控制、可下调；重配保留原档，§5.9）并清掉失败计数。
    */
   private async handleHello(
     conn: ClientConnection,
