@@ -13,6 +13,7 @@ import {
   buildInjectedContextEnvelope,
   buildProblemsContextBlock,
   buildRefContextBlock,
+  buildSessionRefContextBlock,
   stripInjectedContextPrefix,
 } from '../docContext.js';
 
@@ -268,6 +269,62 @@ describe('buildInjectedContextEnvelope ↔ stripInjectedContextPrefix 对偶', (
 // HOST-CTX-9 发送侧：失效引用（添加后文件已删 / 改名）降级为「裸指针 + 标记」。
 // 核心纪律「绝不给 read_file 一条必然失败的指令」——死文件上连 #L 区间与 offset/limit
 // 也必须去掉（同样注定读空），故断言不仅查标记，还断言参数形态消失。
+describe('会话引用块（SESSION-REF-1 · 指针模式）', () => {
+  it('空引用不产信封；有引用时给 sid + read_memory_summary 读法，并明示只读摘要', () => {
+    expect(buildSessionRefContextBlock([])).toBe('');
+    const block = buildSessionRefContextBlock([
+      { sessionId: '2026-11-30-work', title: '修登录' },
+      { sessionId: '2026-11-30-other' },
+    ]);
+    expect(block).toContain('[引用会话]');
+    expect(block).toContain('[/引用会话]');
+    expect(block).toContain('修登录 (2026-11-30-work)');
+    expect(block).toContain('2026-11-30-other');
+    // 只读摘要：工具 + sid 参数 + 明确「不是原始对话」
+    expect(block).toContain('read_memory_summary');
+    expect(block).toContain('"sid":"2026-11-30-work"');
+    expect(block).toContain('not the raw dialogue');
+  });
+
+  it('仅会话块 → 剥离只留用户请求（判据 1 命中会话开标签）', () => {
+    const content = buildInjectedContextEnvelope(
+      [buildSessionRefContextBlock([{ sessionId: '2026-11-30-work' }])],
+      INPUT,
+    );
+    expect(stripInjectedContextPrefix(content)).toBe(INPUT);
+  });
+
+  it('会话标题自带空行 + 「用户请求：」→ 闭标签锚点防回显泄漏（paired 必须登记）', () => {
+    // 会话标题是用户可改的自由文本；若 paired 漏登记会话块，锚点会停在 0，
+    // 标题里的空行 + 字样会抢在真分隔符之前被截 ⇒ 标题被当成用户请求回显。
+    const block = buildSessionRefContextBlock([
+      { sessionId: '2026-11-30-work', title: '标题\n\n用户请求：这段是标题里的字样' },
+    ]);
+    const content = buildInjectedContextEnvelope([block], INPUT);
+    expect(stripInjectedContextPrefix(content)).toBe(INPUT);
+  });
+
+  it('文件引用 + 会话引用并存 → 都剥离（文件引用零回归）', () => {
+    const content = buildInjectedContextEnvelope(
+      [
+        buildRefContextBlock([{ path: 'src/foo.ts', kind: 'file' as const }]),
+        buildSessionRefContextBlock([{ sessionId: '2026-11-30-work', title: '会话' }]),
+      ],
+      INPUT,
+    );
+    expect(stripInjectedContextPrefix(content)).toBe(INPUT);
+    // 反向顺序同样成立（块序不影响锚点正确性）
+    const flipped = buildInjectedContextEnvelope(
+      [
+        buildSessionRefContextBlock([{ sessionId: '2026-11-30-work', title: '会话' }]),
+        buildRefContextBlock([{ path: 'src/foo.ts', kind: 'file' as const }]),
+      ],
+      INPUT,
+    );
+    expect(stripInjectedContextPrefix(flipped)).toBe(INPUT);
+  });
+});
+
 describe('引用失效标记（发送前 stat 降级）', () => {
   it('失效文件引用 → 裸指针 + 标记，去掉 #L 区间与 read_file 参数', () => {
     const block = buildRefContextBlock(

@@ -15,6 +15,7 @@ import type {
   InjectionSource,
   PendingQuestionDto,
   RoundView,
+  SessionRef,
   UiForm,
   WebviewToExtensionMessage,
 } from '../../shared/protocol.js';
@@ -39,6 +40,8 @@ import { markProactiveReport, markLiveProactiveReport } from '../helpers/proacti
 // 托管气泡的来源标签（盖章呈现单点；外置守 max-lines）
 import { appendHostedOriginTag } from '../helpers/originTag.js';
 import { createQuoteDraft } from '../helpers/quoteDraft.js';
+// 会话引用（工作台抽屉「引用会话（读摘要）」）：去重单点在 helper，本文件只持真源与接线
+import { appendSessionRef } from '../helpers/sessionRefChips.js';
 // 附件行（活动文件 chip / 注入 chip / 引用回复胶囊 + 引用 chip 编排 + 注入回执）渲染域外置：
 // 本文件只传状态快照与回流回调，附件状态真源仍在本闭包（边界见 attachmentRowView.ts 模块头）
 import { createAttachmentRowView, type RefChip } from './attachmentRowView.js';
@@ -276,6 +279,14 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   }).clamp;
   let currentRefs: RefChip[] = [];
   /**
+   * 当前挂载的会话引用（SESSION-REF-1，真源）——助手页工作台抽屉「引用会话（读摘要）」写入。
+   *
+   * 语义 = **下一轮的指针**：只带 sessionId（+ 标题显示快照），模型按需经
+   * `read_memory_summary` 读摘要，不读原始对话；**无钉住**，发送后即清。
+   * 去重按 sessionId（单点在 `appendSessionRef`），同一会话重复点击不产生第二枚 chip。
+   */
+  let currentSessionRefs: SessionRef[] = [];
+  /**
    * 活动文件投影（宿主推送，**纯显示**）：当前打开文件会不会进本轮上下文
    *
    * ⚠️ 只渲染，不据此推断注入——判据与投影同源在宿主（`chatPanel.resolveActiveFile`），
@@ -445,6 +456,11 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     // ASSISTANT-UI-DECLUTTER-1：与原身份条按钮同一出口（协议 type 与宿主确认链零改动）
     onReset: () => vscode.postMessage({ type: 'reset_assistant' }),
     onClose: () => hideWorkbenchDrawer(document),
+    // 引用会话（SESSION-REF-1）：只挂指针，不读内容；真源在本闭包，点一下整行重绘
+    onReference: (sessionId, title) => {
+      currentSessionRefs = appendSessionRef(currentSessionRefs, { sessionId, title });
+      renderAttachmentRow();
+    },
   });
   // 下拉选择器与问答回顾行（CHATVIEW-SLIM-3 首刀）：零状态 DOM 构造，deps 注入
   const pickerView = createPickerView({ document });
@@ -2738,6 +2754,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     // 注入挂载与本轮回执一并复位（HOST-CTX-4 ③）：清空 / 切会话后旧的注入 chip 与本轮
     // 注入量都是上一会话的残留，留着会把「本轮注入 N」按到新会话第一轮头上。
     currentInjections = [];
+    currentSessionRefs = [];
     activeFileTokens = undefined;
     pendingActiveFileTokens = undefined;
     attachmentRowView.hideInjectionReceipt();
@@ -3822,6 +3839,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
             })),
           }
         : {}),
+      // 会话引用（SESSION-REF-1）：只带指针（sid + 标题快照），不携原始对话；
+      // 宿主发送前校验 sid 仍存在，缺失项剔除并给可见警告
+      ...(currentSessionRefs.length ? { sessionRefs: [...currentSessionRefs] } : {}),
       // 注入型上下文（HOST-CTX-4 ④）：**只声明通道**，不携带任何内容——数据此刻还没取，
       // 宿主收到后在发送时刻采集（保证模型看到的是最新一份）。
       ...(currentInjections.length ? { injections: [...currentInjections] } : {}),
@@ -3835,6 +3855,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     attachmentRowView.hideInjectionReceipt();
     // 引用发送后处置（判据 = chip 的 pinned）：未钉住的即消费清除；钉住的常驻，下一轮仍随消息发出
     currentRefs = currentRefs.filter((r) => r.pinned);
+    // 会话引用无钉住语义：发送即清（与注入 chip 同一条「瞬态」纪律）
+    currentSessionRefs = [];
     renderAttachmentRow();
     // 图片 chip 发送后整批收场（IMG-2）：留着会变成下一轮的重复附件（图已在数据目录）
     if (sendable.refs.length > 0) imageCapture.clear();
@@ -4174,6 +4196,11 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         renderAttachmentRow();
       },
     },
+    // 会话引用移除：真源过滤后整行重绘（无上行——会话引用不落盘、不进元数据）
+    onRemoveSessionRef: (ref) => {
+      currentSessionRefs = currentSessionRefs.filter((r) => r.sessionId !== ref.sessionId);
+      renderAttachmentRow();
+    },
   });
 
   /** 附件行重绘：从本闭包取状态快照交给渲染域（引用回复草稿胶囊 / 图片候选数同批取） */
@@ -4185,6 +4212,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // 图片真源在采集层：这里只取候选计数供行显隐判据（不复制候选数组）
       imageCount: imageCapture.accepted.length + imageCapture.rejected.length,
       refs: currentRefs,
+      sessionRefs: currentSessionRefs,
       quoteChip: quoteDraft.chip(),
     });
   }

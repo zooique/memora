@@ -183,6 +183,8 @@ interface InputCast {
     }[];
     injections?: 'problems'[];
     attachments?: readonly ImageRef[];
+    /** 会话引用（SESSION-REF-1）：只传身份指针，宿主发送前校验 sid 存在 */
+    sessionRefs?: { sessionId: string; title?: string }[];
   }): Promise<void>;
 }
 
@@ -1002,5 +1004,70 @@ describe('0.9.0 会话级钉住 · 落盘语义', () => {
     // 清空钉住传 `[]`（已定义）⇒ 正常覆盖（保护不得把「主动清空」也吞掉）
     h.store.updateSessionMeta(id, { pinnedItems: [] });
     expect(h.store.getSessionMeta(id)?.pinnedItems).toEqual([]);
+  });
+});
+
+describe('会话引用（SESSION-REF-1）：发送前校验 sid 存在', () => {
+  it('存在会话 → 信封含会话指针块（只给摘要读法），用户请求仍居末', async () => {
+    const h = setupInput();
+    const { chat } = mount(h);
+    const warning = (await import('vscode')).window.showWarningMessage as ReturnType<typeof vi.fn>;
+    warning.mockClear();
+
+    await h.cast.handleInput({
+      kind: 'send',
+      text: '看看那边进展',
+      sessionRefs: [{ sessionId: '2026-09-23-test', title: '旧会话' }],
+    });
+
+    const sent = chat.mock.calls[0][0] as string;
+    expect(sent).toContain('[引用会话]');
+    expect(sent).toContain('2026-09-23-test');
+    expect(sent).toContain('read_memory_summary');
+    expect(sent).toContain('看看那边进展');
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it('失效 sid → 剔除 + 可见警告，不喂死指针（消息照发）', async () => {
+    const h = setupInput();
+    const { chat } = mount(h);
+    const warning = (await import('vscode')).window.showWarningMessage as ReturnType<typeof vi.fn>;
+    warning.mockClear();
+
+    await h.cast.handleInput({
+      kind: 'send',
+      text: '看看那边进展',
+      sessionRefs: [{ sessionId: '2025-01-01-gone', title: '已删会话' }],
+    });
+
+    expect(chat).toHaveBeenCalledTimes(1);
+    const sent = chat.mock.calls[0][0] as string;
+    // 死指针整块不出现（连 sid 都不给模型），用户请求照常发出
+    expect(sent).not.toContain('[引用会话]');
+    expect(sent).not.toContain('2025-01-01-gone');
+    expect(sent).toContain('看看那边进展');
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('已删会话'));
+  });
+
+  it('混合（一个有效一个失效）→ 只保留有效项，警告点名失效项', async () => {
+    const h = setupInput();
+    const { chat } = mount(h);
+    const warning = (await import('vscode')).window.showWarningMessage as ReturnType<typeof vi.fn>;
+    warning.mockClear();
+
+    await h.cast.handleInput({
+      kind: 'send',
+      text: '对比一下',
+      sessionRefs: [
+        { sessionId: '2026-09-23-test', title: '旧会话' },
+        { sessionId: '2025-01-01-gone', title: '已删会话' },
+      ],
+    });
+
+    const sent = chat.mock.calls[0][0] as string;
+    expect(sent).toContain('2026-09-23-test');
+    expect(sent).not.toContain('2025-01-01-gone');
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('已删会话'));
+    expect(warning).toHaveBeenCalledWith(expect.not.stringContaining('旧会话'));
   });
 });

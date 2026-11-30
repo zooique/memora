@@ -216,6 +216,25 @@ export type ChatRef = {
 };
 
 /**
+ * 会话引用（助手页工作台抽屉「引用会话（读摘要）」挂到下一轮上下文）
+ *
+ * **契约 = 指针模式**（与 ChatRef 同一立场）：只挂**会话标识**，不携原始对话。
+ * 模型按需调用 `read_memory_summary`（参数 `{ sid }`）读取该会话的**轮次摘要**；
+ * 原始对话不进上下文，也不在点击引用时读取（挂载零 IO）。
+ *
+ * 与 ChatRef 分开定义而不复用一个判别联合：文件引用有 path / kind / range 等形态，
+ * 会话引用只有身份 + 可选标题，字段交集为空；塞进同一类型会长出大量可选字段。
+ * `title` 只是**挂载时刻的显示快照**（会话标题首轮后不再更新，已知限制），
+ * 模型侧一律以 `sessionId` 为准。
+ */
+export type SessionRef = {
+  /** 会话标识（与 store / read_memory_summary 的 sid 同一真源） */
+  sessionId: string;
+  /** 挂载时刻的展示标题（缺省 = 未知，UI 只显示 sid 尾段） */
+  title?: string;
+};
+
+/**
  * 活动文件投影（E→W，**显示用**）：把「当前打开文件会不会进这一轮上下文」摊在用户眼前
  *
  * 三种状态互斥、无非法组合（判别联合，不用可选字段拼）：
@@ -555,6 +574,14 @@ export type WebviewToExtensionMessage =
        */
       skillPinned?: boolean;
       refs?: ChatRef[];
+      /**
+       * 本轮挂载的**会话引用**（指针，不携原始对话；见 {@link SessionRef}）
+       *
+       * 与 `refs` 并列而非合并：文件引用与会话引用的载体、读取工具、失效判据均不同源。
+       * 宿主在发送前校验 sid 仍存在，缺失项**不喂死指针**（剔除并给可见警告）。
+       * 无钉住语义：发送后 webview 即清空，宿主不落盘。
+       */
+      sessionRefs?: SessionRef[];
       /**
        * 本轮挂载的**注入型**上下文来源（HOST-CTX-4 ④：挂载只记通道标记）
        *

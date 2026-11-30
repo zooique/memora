@@ -593,6 +593,7 @@ const WEBVIEW_PANELS = {
   //
   // B9-E-1b（上下文信封域）已收口并登记：
   //   · docContext —— **协议标记不译**：`DOC_CONTEXT_OPEN/CLOSE`、`REF_CONTEXT_OPEN/CLOSE`、
+  //     `SESSION_REF_CONTEXT_OPEN/CLOSE`（会话引用指针块头，2026-11-30 追加）、
   //     `SKILL_CONTEXT_OPEN`（内核技能块前缀的镜像）、`USER_REQUEST_SEPARATOR` 是信封标记，
   //     属持久化数据 + 剥离契约锚点 ⇒ 值一字不改，改用 Unicode 转义消 CJK（转义前后运行期
   //     字符串完全相同，旧消息的剥离不受影响）；
@@ -1320,6 +1321,8 @@ const PANEL_CJK_ALLOWLIST = {
     '[/当前打磨文档内容]',
     '[参考文件/目录]',
     '[/参考文件/目录]',
+    '[引用会话]',
+    '[/引用会话]',
     '【当前技能】',
     '\n\n用户请求：',
   ],

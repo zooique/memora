@@ -40,6 +40,8 @@ import { ingestImageFiles, pickAndIngestImages } from '../../extension/host/imag
 import { scanWorkspaceTextFiles } from '../../extension/host/workspaceTextScan.js';
 // 图片字节缓存（IMG-2 §5.4.1）：仅类型引用——实例由 extension 创建并注入，本类不构造
 import type { ImageCache } from '../../extension/host/imageCache.js';
+// 会话引用发送面（SESSION-REF-1）：存在性校验 + 失效警告 + 指针块拼装，整体外置守行数闸
+import { buildSessionRefBlockForSend } from '../../extension/host/sessionRefSend.js';
 import * as pinned from '../../extension/host/pinnedContext.js';
 
 // 文件改动条确认/回退分流已外置到 helpers/fileChangeDispatch（腾 max-lines 行）；
@@ -86,6 +88,7 @@ import type {
   TurnState,
   PendingQuestionDto,
   LlmProviderConfig,
+  SessionRef,
   SkillDto,
 } from '../../shared/protocol.js';
 // 错误文案映射单一真理源（与 webview 重放渲染共用，防文案双源漂移）
@@ -2850,8 +2853,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         postCurrent: (m) => this.post(m),
         providerStale: () => this._providerStale,
         applyProviderRefresh: () => this.applyActiveProviderRefresh(),
-        sendInput: (sid, text, skillName, refs, injections, attachments) =>
-          this.sendInput(text, skillName, refs, injections, attachments, sid),
+        sendInput: (sid, text, skillName, refs, injections, attachments, sessionRefs) =>
+          this.sendInput(text, skillName, refs, injections, attachments, sid, sessionRefs),
         isWaiting: (sid, reason) => this.isWaitingFor(sid, reason),
         turnState: (sid) => this.turnStateFor(sid),
         askFor: (sid) => this.askFor(sid),
@@ -2994,6 +2997,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     injections?: Exclude<InjectionSource, 'active-file'>[],
     attachments?: ImageRef[],
     sessionId: string = this._currentSessionId,
+    sessionRefs?: SessionRef[],
   ): Promise<void> {
     // 防御守卫（单一路由下 handleInput 已前置检查 Agent 就绪；此处局部收窄供 TS 控制流使用）
     const agent = this.agentFor(sessionId);
@@ -3156,6 +3160,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       injectDoc || !activeForThisTurn ? undefined : activeFile.snap?.relativePath,
       missingFileRefPaths,
     );
+    // 会话引用（SESSION-REF-1）：发送前核实 sid 仍存在（判据 = store 的 listSessions，
+    // 与远端桥 `hasSession` 同源）。失效项**剔除并给可见警告**——绝不把死指针喂给模型
+    //（与文件引用「降级标记」不同：会话没有「裸指针仍可读」的形态，sid 失效即读不到）。
+    // 整段外置 `buildSessionRefBlockForSend`（判据链不拆，只为守 chatPanel 行数闸）。
     // 注入型上下文（HOST-CTX-4 ④）：**发送时刻**采集。挂载只记通道标记（webview 组合态），
     // 宿主此刻才 getDiagnostics() / 跑只读 git ⇒ 模型拿到的是最新一份；零诊断 / 零改动时
     // 采集器返回「事实行」而非空串（用户挂了标签就有权知道「确实没有」——静默空块 =
@@ -3170,10 +3178,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
           await collectGitChangesBody(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath),
         )
       : '';
-    // 块序：技能 / 文档 / 诊断 / git 改动（注入内容在前）→ 引用（指针在后）。剥离侧以
+    // 块序：技能 / 文档 / 诊断 / git 改动（注入内容在前）→ 引用 / 会话引用（指针在后）。剥离侧以
     // 「最后一个成对块闭标签」为锚点，顺序不影响正确性，但注入块与指针块分组便于人读。
     const chatInput = buildInjectedContextEnvelope(
-      [skillBlock, docBlock, problemsBlock, gitBlock, refsBlock],
+      [skillBlock, docBlock, problemsBlock, gitBlock, refsBlock, buildSessionRefBlockForSend(sessionRefs, this.sessionStore.listSessions())],
       input,
     );
     // 本轮注入汇总（HOST-CTX-4 ②）：**唯一真源** = 按源分项 + 合计。活动文件的 token 数

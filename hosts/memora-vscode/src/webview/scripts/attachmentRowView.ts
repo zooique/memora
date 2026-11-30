@@ -10,11 +10,11 @@
  * 但**行显隐、清空与成员顺序只归本模块**（一个行只能有一个写入者）。
  *
  * 边界（守 SSOT）：本模块**只产 DOM、不持状态**——`activeFile` / `activeFileTokens` /
- * `currentInjections` / `currentRefs` / 图片候选的真源仍在调用方；每次渲染由调用方传入状态
+ * `currentInjections` / `currentRefs` / `currentSessionRefs` / 图片候选的真源仍在调用方；每次渲染由调用方传入状态
  * 快照，交互一律经回调回流（与 refChips / skillPickerView 同构，不造第二份附件状态）。
  *
- * 行内顺序 = 视觉顺序：活动文件（常态背景）→ 注入（带内容）→ 图片（内容）→ 引用回复胶囊
- * → 引用 chip。引用组（胶囊 + refs + 清空按钮）必须连续，别把图片插进中间。
+ * 行内顺序 = 视觉顺序：活动文件（常态背景）→ 注入（带内容）→ 图片（内容）→ 会话引用
+ * → 引用回复胶囊 → 引用 chip。引用组（胶囊 + refs + 清空按钮）必须连续，别把图片插进中间。
  *
  * @module attachmentRowView
  */
@@ -24,6 +24,7 @@ import type {
   ChatRef,
   InjectionSegment,
   InjectionSummary,
+  SessionRef,
   WebviewToExtensionMessage,
 } from '../../shared/protocol.js';
 import {
@@ -32,6 +33,7 @@ import {
   type MountableInjectionSource,
 } from '../../shared/injectionSourceMeta.js';
 import { appendRefChips, refDisplayName, type RefChipHandlers } from '../helpers/refChips.js';
+import { appendSessionRefChips } from '../helpers/sessionRefChips.js';
 import { syncRowEdges } from '../helpers/chipRow.js';
 import { fmtTokens } from '../helpers/fmtTokens.js';
 import { getIconSvg } from './icons.js';
@@ -51,6 +53,8 @@ export interface AttachmentRowState {
   imageCount: number;
   /** 当前引用全量（含钉住态 / 宿主下发的失效投影） */
   refs: readonly RefChip[];
+  /** 当前会话引用（工作台抽屉「引用会话（读摘要）」挂载；无钉住，发送即清） */
+  sessionRefs: readonly SessionRef[];
   /** 引用回复快照胶囊（无草稿 = null） */
   quoteChip: HTMLElement | null;
 }
@@ -71,6 +75,8 @@ export interface AttachmentRowViewDeps {
   appendImageChips(parent: HTMLElement): void;
   /** 引用 chip 交互出口（打开 / 钉住 / 移除 / 清空，全部归调用方改真源） */
   refHandlers: RefChipHandlers;
+  /** 移除一枚会话引用（真源过滤 + 重绘由调用方完成） */
+  onRemoveSessionRef(ref: SessionRef): void;
 }
 
 /** 附件行渲染域窄接口：chatView 只经这三面驱动，内部函数零暴露 */
@@ -89,7 +95,16 @@ export interface AttachmentRowView {
  * @param deps 容器 / 回执行两个 DOM 出口 + 三类交互回流（上行 / 移除注入 / 引用 chip 出口）
  */
 export function createAttachmentRowView(deps: AttachmentRowViewDeps): AttachmentRowView {
-  const { document, row, receipt, post, onRemoveInjection, appendImageChips, refHandlers } = deps;
+  const {
+    document,
+    row,
+    receipt,
+    post,
+    onRemoveInjection,
+    appendImageChips,
+    refHandlers,
+    onRemoveSessionRef,
+  } = deps;
 
   /**
    * 注入原因 → 展示短语（唯一产地：chip 徽记与 title 共用，别在调用点各写一套）
@@ -340,6 +355,7 @@ export function createAttachmentRowView(deps: AttachmentRowViewDeps): Attachment
     if (
       state.activeFile.kind === 'none' &&
       state.refs.length === 0 &&
+      state.sessionRefs.length === 0 &&
       state.injections.length === 0 &&
       state.imageCount === 0 &&
       !state.quoteChip
@@ -355,6 +371,9 @@ export function createAttachmentRowView(deps: AttachmentRowViewDeps): Attachment
     // 图片 chip 由采集层产 DOM，但插在哪只由本模块定；放在引用组之前——引用组
     //（胶囊 + refs + 清空按钮）必须连续，否则「清空引用」会被图片夹在中间读成清空全部
     appendImageChips(row);
+    // 会话引用（工作台抽屉挂载）：独立一组、只有 ✕ 没有 🔒；放在引用组之前，
+    // 保证「引用回复胶囊 + 文件引用 + 清空按钮」这一组仍然连续（清空只清文件引用）。
+    appendSessionRefChips(row, state.sessionRefs, { onRemove: onRemoveSessionRef });
     // 引用回复快照胶囊（COPY-2 形态优化）：快照语义 ≠ 文件指针，但同属「本轮挂载的引用」混排
     if (state.quoteChip) row.appendChild(state.quoteChip);
     // 引用 chip 渲染外置 helpers/refChips.ts（只产 DOM、不持状态）：排序（钉住置顶）、

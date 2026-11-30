@@ -16,6 +16,7 @@ import type {
   ChatRef,
   ExtensionToWebviewMessage,
   InjectionSource,
+  SessionRef,
   TurnState,
   WebviewToExtensionMessage,
 } from '../../shared/protocol.js';
@@ -49,6 +50,7 @@ export interface InputRoutingDeps {
     refs?: ChatRef[],
     injections?: Exclude<InjectionSource, 'active-file'>[],
     attachments?: ImageRef[],
+    sessionRefs?: SessionRef[],
   ) => Promise<void>;
   /** 指定会话是否停在某等待相位 */
   isWaiting: (sessionId: string, reason: 'ask' | 'pause') => boolean;
@@ -131,6 +133,7 @@ export async function routeInput(
         msg.refs,
         msg.injections,
         msg.attachments,
+        msg.sessionRefs,
       );
       // 草稿期已锁清单补落（sendInput 已把草稿 flush 成会话，此刻才有元数据载体）
       if (msg.skillPinned === true || msg.refs?.some((r) => r.pinned === true))

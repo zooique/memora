@@ -5,7 +5,8 @@
  * 但**插在哪、行隐不隐**由本模块单点决定。这层判据此前只被 `chatView.test.ts` 的集成面
  * 间接覆盖（`imageCount` / `appendImageChips` 在 `__tests__` 下零命中）⇒ 一旦顺序或显隐
  * 判据被改动，集成面未必红。本文件直接对渲染域断言两件事：
- *   ① 行内顺序 = 活动文件 → 注入 → 图片 → 引用组（引用组必须连续，图片不许插进去）；
+ *   ① 行内顺序 = 活动文件 → 注入 → 图片 → 会话引用 → 引用组（引用组必须连续，图片与会话
+ *      chip 都不许插进去）；
  *   ② **只有图片时这行可见**（图片计数参与空判据，不能被当成「零成员」连坐隐藏）。
  *
  * 测试形态：jsdom 环境（被测对象天然是 DOM 构造层）；不 mock `@vscode/l10n`
@@ -58,6 +59,7 @@ function createView(row: HTMLElement) {
       onRemove: () => {},
       onClearAll: () => {},
     },
+    onRemoveSessionRef: () => {},
   });
 }
 
@@ -73,13 +75,14 @@ function stateOf(over: Partial<AttachmentRowState> = {}): AttachmentRowState {
     injections: [],
     imageCount: 0,
     refs: [],
+    sessionRefs: [],
     quoteChip: null,
     ...over,
   };
 }
 
 describe('attachmentRowView · 行内顺序', () => {
-  it('活动文件 → 注入 → 图片 → 引用回复胶囊 → 引用组（图片不得插进引用组）', () => {
+  it('活动文件 → 注入 → 图片 → 会话引用 → 引用回复胶囊 → 引用组（图片/会话都不许插进引用组）', () => {
     const row = mountRow();
     const view = createView(row);
     const quote = document.createElement('span');
@@ -90,6 +93,7 @@ describe('attachmentRowView · 行内顺序', () => {
         activeFile: { kind: 'attached', label: 'src/a.ts', injected: false },
         injections: ['problems'] as const,
         imageCount: 1,
+        sessionRefs: [{ sessionId: '2026-11-30-work', title: '会话' }],
         refs: [{ path: 'src/b.ts', kind: 'file', pinned: false }],
         quoteChip: quote,
       }),
@@ -101,20 +105,23 @@ describe('attachmentRowView · 行内顺序', () => {
     const activeIdx = indexOf('.active-file-chip');
     const injectionIdx = indexOf('.injection-chip');
     const imageIdx = indexOf(`[${IMAGE_MARK}]`);
+    const sessionIdx = indexOf('.session-chip');
     const quoteIdx = indexOf(`[${QUOTE_MARK}]`);
     const refIdx = indexOf(
-      '.skill-chip:not(.active-file-chip):not(.injection-chip):not(.image-chip)',
+      '.skill-chip:not(.active-file-chip):not(.injection-chip):not(.image-chip):not(.session-chip)',
     );
     const clearIdx = indexOf('.ref-chips__clear');
 
     expect(activeIdx).toBeGreaterThanOrEqual(0);
     expect(activeIdx).toBeLessThan(injectionIdx);
     expect(injectionIdx).toBeLessThan(imageIdx);
-    expect(imageIdx).toBeLessThan(quoteIdx);
+    expect(imageIdx).toBeLessThan(sessionIdx);
+    expect(sessionIdx).toBeLessThan(quoteIdx);
     expect(quoteIdx).toBeLessThan(refIdx);
-    // 引用组连续：清空按钮紧跟引用 chip，图片没有被夹在两者之间
+    // 引用组连续：清空按钮紧跟引用 chip，图片 / 会话 chip 没有被夹在两者之间
     expect(refIdx).toBeLessThan(clearIdx);
     expect(imageIdx).toBeLessThan(clearIdx);
+    expect(sessionIdx).toBeLessThan(clearIdx);
   });
 });
 
@@ -127,6 +134,36 @@ describe('attachmentRowView · 显隐判据', () => {
 
     expect(row.hidden).toBe(false);
     expect(row.querySelector(`[${IMAGE_MARK}]`)).not.toBeNull();
+  });
+
+  it('只有会话引用时行可见，且 ✕ 走 onRemoveSessionRef（不静默吞成员）', () => {
+    const row = mountRow();
+    const removed: string[] = [];
+    const view = createAttachmentRowView({
+      document,
+      row,
+      receipt: null,
+      post: () => {},
+      onRemoveInjection: () => {},
+      appendImageChips: () => {},
+      refHandlers: {
+        onOpen: () => {},
+        onTogglePin: () => {},
+        onRemove: () => {},
+        onClearAll: () => {},
+      },
+      onRemoveSessionRef: (ref) => removed.push(ref.sessionId),
+    });
+
+    view.render(stateOf({ sessionRefs: [{ sessionId: '2026-11-30-work' }] }));
+
+    expect(row.hidden).toBe(false);
+    const chip = row.querySelector('.session-chip');
+    expect(chip).not.toBeNull();
+    // 无标题时标签回退到 sid 尾段（不显示完整长 id）
+    expect(chip?.querySelector('.skill-chip__name')?.textContent).toBe('work');
+    chip?.querySelector<HTMLButtonElement>('.skill-chip__remove')?.click();
+    expect(removed).toEqual(['2026-11-30-work']);
   });
 
   it('可见态迁回空态时行隐藏且清空（图片计数为 0 不得让空行露头）', () => {

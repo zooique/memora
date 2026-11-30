@@ -1,73 +1,78 @@
-# 托管形态（助手 / 自助）落地计划
+# 助手形态输入区（现状说明）
 
-## Context
+> **2026-11-30 订正**：按代码现状重写。原文描述的是「运行时切换形态」方案，引用的
+> `src/extension/commands/assistantForm.ts` / `UI_FORM_CONTEXT_KEY` / `registerAssistantFormCommands`
+> 与 `ui_form` 消息**均已不存在**（`HOSTED-UI-SEAT-DECOUPLE-1`，2026-11-16 退役）：形态从
+> 「侧栏运行时翻面」降为「视图挂载常量」。本文只记录现状，不承载未落地计划。
+>
+> 路径一律相对仓库根：`hosts/memora-vscode/`。
 
-侧栏目前只有一种形态：会话列表 + 对话。用户要的是**两个并列形态**，用一个原生开关切过去：
+## 1. 形态是挂载常量
 
-- **自助**（默认）：现有全部行为，逐字不变。
-- **助手**：输入区一眼可辨「你在跟助手说话」，工作台有明确入口。
+| 事实 | 真源 |
+| --- | --- |
+| HTML 骨架按形态生成 | `src/webview/panels/chatPanelHtml.ts` 的 `buildHtml(scriptUri, cspSource, form = 'self', textScale)`，写 `<body data-form="…">` |
+| 两个挂载点各传一个常量 | 侧栏 `chatPanel.ts` 传 `'self'`；编辑器区助手页 `hostedPanel.ts` 经 `chatHtmlFrame.buildChatHtml(..., 'assistant')` 传 `'assistant'` |
+| 打开助手页 | 命令 `memora.openHosted`（`src/extension/commands/openHosted.ts`）→ `MemoraHostedPanel.open()` |
+| 运行时切换 | **没有**。无 `ui_form` 消息、无 `memora.form.self/assistant` 命令、无 context key；换形态 = 换一个视图挂载 |
 
-用户已拍板的两处：
+脚本侧 `chatView.createChatView` 启动时**只读一次** `document.body.dataset.form` 调 `applyForm(form)`；
+不记形态、不猜、不写本地存储（`chatView.ts` 的 `applyForm` 注释同源）。
 
-1. **切进助手要自动换会话**：进程内已有助手会话就切过去；没有就进托管草稿（等第一句再落会话）。切回自助回到原来正在看的那条会话，位置不丢。
-2. **形态不记住**：每次启动回自助。
+## 2. 输入区差异（助手形态）
 
-外加一条硬约束：助手形态的输入区**只有输入框 + 发送键**，不出现第二个控件（发送键自身的「生成中→停止」三态保留）。工作台仍留编辑器区独立面板（搬进 chatPanel 会伤自助），入口放在输入区上方小字旁边。
+共用自助输入框的全部能力（技能 / 模型 / 润色 / 图片 / 附件行），只做减法：
 
-## 落地方式（四条输入框差异 + 第五条）
+| 项 | 落点 | 现状 |
+| --- | --- | --- |
+| 占位文字 | `chatView.ts` `applyForm` | 自助占位原值只认 HTML；助手换 `Tell the assistant what you want done`（l10n） |
+| 左侧助手图标 | `chatPanelHtml` 的 `#inputBox` + `#assistantModeIcon` | `#inputBox` 默认 `display:contents`（自助零影响），助手形态 `display:flex`；图标 `hidden` 由 `applyForm` 收放 |
+| 顶部身份条 | `#assistantModeBar`（`#inputWrap` 之外、面板顶部） | 「助手模式」状态签 + 状态位 `#assistantState` + 「工作台」按钮；显隐**走 CSS**（`body[data-form='assistant']`），首帧不闪 |
+| 运行控制排 | `chatStyles.ts` 助手段 | `#pauseBtn` 与 `.composer-row--status`（角色徽章 / 占用环 / 分隔线）整体 `display:none!important`；DOM 不删，仅隐藏 |
+| 「＋」新建会话 | `chatView.ts` `applyForm` | 助手形态 `hidden`（会话由助手安排）；宿主 `new_session` 分支有同一判据的拒收 |
 
-| 需求 | 落点 | 实现 |
-|---|---|---|
-| ① 占位文字 | `chatView.ts` 新增 `applyForm()` | init 时存下 `input.placeholder` 原值（HTML 里那份，唯一文案源）；切助手时换 `Tell the assistant what you want done`，切回**逐字还原原值** |
-| ② 底色/边框 | `chatStyles.ts` | `body[data-form='assistant'] #inputWrap { border-color: var(--accent); background: var(--accent-soft); }` |
-| ③ 左侧助手图标 | `chatPanelHtml.ts` 新增 `#inputBox` 包裹层 + `#assistantModeIcon` | 图标 = 会话列表里「助手会话」同款 `data-icon="assistant"`（`icons.ts` 既有机器人头）；`#inputBox` 默认 `display:contents`（自助零影响），助手形态改 `display:flex` 让图标落到输入框左缘 |
-| ④ 上方小字 | `chatPanelHtml.ts` `#assistantModeBar`（`#inputWrap` 首个子节点） | 文案「助手模式 · 它会替你安排会话」+ 右侧「工作台」按钮（post `assistant_open_workbench` → 宿主执行既有 `memora.openWorkbench`）；默认 `hidden` |
-| ⑤ 去掉运行控制排 | `chatStyles.ts` | `body[data-form='assistant']` 作用域内 `display:none!important` 掉 `.composer-left`（技能/模型/润色/图片）、`#pauseBtn`、`.composer-row--status`（角色徽章+占用环）；`#send` 保留三态；空出的左侧改 `justify-content:flex-end` 让发送键回右 |
+自助形态没有任何一条选择器被改写：所有助手规则一律 `body[data-form='assistant']` 前缀，
+`#inputBox` 在自助下 `display:contents`，`applyForm` 只按常量补齐脚本侧表现。
 
-**为什么漏不到自助形态**：形态只落在 `<body data-form="…">` 一个属性上，所有助手规则一律 `body[data-form='assistant']` 前缀；`#inputBox` 在自助下 `display:contents`、`#assistantModeBar`/`#assistantModeIcon` 默认 `hidden`；placeholder 由脚本存原值还原。自助面没有任何一条选择器被改写。
+## 3. 工作台入口与抽屉
 
-## 文件与改动
+- 顶部「工作台」按钮 `#assistantWorkbenchBtn`：`shouldOpenWorkbench` 判开合，上行
+  `assistant_open_workbench`；`hostedPanel` 拦截该消息 → 用宿主 `buildSnapshot` 喂
+  `createAssistantWorkbenchDrawer`（就地抽屉 `#assistantWorkbenchDrawer`），**不开 editor tab**。
+- 抽屉「在 tab 打开」上行 `open_workbench_tab`（hostedPanel 不拦截 ⇒ 直达 `memora.openWorkbench`）。
+- 抽屉动作集：去该会话（`switch_session`）/ **引用会话（读摘要）**（见下）/ 重置助手（`reset_assistant`）/ 在 tab 打开。
+- 措辞与状态徽记复用 `workbenchView` 的 `describeStatus` / `seatStateText`，与独立面板逐字同源。
 
-### 提交 ①：形态状态 + 切换命令 + 自动换会话
-- `src/shared/protocol.ts`：导出 `type UiForm = 'self' | 'assistant'`；W→E 增 `{ type:'ui_form'; form }`；E→W 增 `{ type:'assistant_open_workbench' }`。
-- `src/shared/__tests__/protocolGuard.test.ts`：阈值 141 → 143，沿革补一条（两条通道：一条下行形态、一条上行开工作台意图；语义不可合并）。
-- `src/extension/commands/assistantForm.ts`（新）：`UI_FORM_CONTEXT_KEY='memora.form'`；`registerAssistantFormCommands(context, chatProvider)` 注册 `memora.form.self` / `memora.form.assistant`，并按当前形态播种 context key。
-- `src/webview/panels/chatPanel.ts`：
-  - `_uiForm`（默认 `'self'`，不落盘）+ `_selfFormReturn`（自助面位置：会话 id，空串 = 草稿）；
-  - `getUiForm()` / `setUiForm(form)`（唯一写点：写 state → `setContext` → post `ui_form` → 再换会话）；
-  - 进助手：当前会话已是托管则不动；否则 `listManagedSessionIds()` 取最后登记的一条 `switchToSession`；一条都没有 → `newSessionFromCommand('managed')`；
-  - 回自助：按记录位置 `switchToSession` / `newSessionFromCommand('self')`；无记录则原地不动；
-  - `new_session` 分支按当前形态带 mode（助手形态的「＋」建的是助手会话）；
-  - `handleWebviewReady()` 开头补推 `ui_form`（覆盖草稿早退路径）。
-- `src/extension/extension.ts`：一行接线 `registerAssistantFormCommands`。
-- `package.json`：两条命令（`robot` / `comment-discussion` 图标）+ `view/title` 两条互斥 menu 项（`memora.form != 'assistant'` / `== 'assistant'`）；`package.nls.json` + `package.nls.zh-cn.json` 补标题。
+## 4. 会话引用（SESSION-REF-1，2026-11-30 落地）
 
-### 提交 ②：输入区骨架
-- `src/webview/panels/chatPanelHtml.ts`：`buildHtml(scriptUri, cspSource, form: UiForm = 'self')` → `<body data-form="…">`；`#inputWrap` 首插 `#assistantModeBar`；textarea 外包 `#inputBox` + `#assistantModeIcon`。
-- `src/webview/panels/chatPanel.ts`：`render()` 传 `this._uiForm`。
+**用途**：让助手把某条工作会话挂进**下一轮**上下文，按需读取其人话摘要，而不是把整段对话塞进来。
 
-### 提交 ③：样式与形态应用
-- `src/webview/styles/chatStyles.ts`：上表 ②⑤ 全部规则，统一 `body[data-form='assistant']` 前缀（注释禁用反引号）。
-- `src/webview/scripts/chatView.ts`：元素引用 + `applyForm(form)`；消息链加 `ui_form` 分支；工作台按钮 post `assistant_open_workbench`。
+| 环节 | 落点 | 行为 |
+| --- | --- | --- |
+| 协议 | `src/shared/protocol.ts` | `SessionRef = { sessionId; title? }`；`input` 加可选 `sessionRefs`。**零新消息类型**（守卫计数不变） |
+| 挂载 | `assistantWorkbenchDrawer.ts` | 每张会话卡出「引用会话（读摘要）」按钮，回调 `onReference(sid, title)`；不读会话内容 |
+| chip | `src/webview/helpers/sessionRefChips.ts` | 标签 = 标题 · sid 尾段（标题首轮后不更新，尾段消歧）+ ✕；按 `sessionId` 去重 |
+| 状态 | `chatView.ts` | `currentSessionRefs` 真源；挂载后整行重绘；发送时并入 `input.sessionRefs`；**发送后清空、无钉住** |
+| 发送前校验 | `chatPanel.ts` `sendInput` | 以 `sessionStore.listSessions()` 核实 sid 仍存在；失效项剔除并给可见 warning，**不喂死指针** |
+| 信封 | `src/webview/helpers/docContext.ts` | `[引用会话]` 成对块，每行指向 `read_memory_summary`（`{ sid }`）并明示「只返回摘要，不含原始对话」；已在 `stripInjectedContextPrefix` 的 paired 登记，回放剥离 |
+| 文案诚实 | `l10n/bundle.l10n*.json` | 按钮 =「引用会话（读摘要）」；chip hover 明示只读摘要 |
 
-### 提交 ④：测试 + 文案
-- `src/webview/__tests__/helpers/chatViewTestEnv.ts`：夹具补 `#assistantModeBar` / `#assistantModeIcon` / `#inputBox` / `#assistantWorkbenchBtn`（三方 id 一致性守卫要求）。
-- 新增 `src/webview/__tests__/assistantFormView.test.ts`：
-  1. 默认（不发 `ui_form`）= 自助：`body[data-form='self']`、placeholder 逐字不变、小字条与图标 hidden；
-  2. 切助手：placeholder 换成助手文案、小字条与图标显形、`data-form=assistant`；
-  3. 切回自助：placeholder **逐字**还原（与初值严格相等）、小字条/图标重新 hidden；
-  4. 源码级守卫：`chatStyles.ts` 里 `#inputBox` / `.assistant-mode` / `#assistantMode*` 相关规则必须以 `body[data-form='assistant']` 开头（防后人写出漏作用域规则）。
-- `l10n/bundle.l10n.json` + `bundle.l10n.zh-cn.json`：助手占位文字、小字条文案、工作台按钮文案（已有键则复用）。
+已知限制（未闭合，见台账 `SESSION-REF-1`）：独立工作台 tab 无法投递引用（跨面板无通道）；
+chip 标题是挂载时刻快照（会话改名后 chip 标签不刷新）；失效 sid 的提示文案为整批一条。
 
-## 验证
+## 5. 测试
 
-1. 每笔提交：`git add <具体文件>` → commit（pre-commit 跑 gate-fast），提交信息说明改了什么、为什么。
-2. 提交前手动 `tsc --noEmit -p ./` + `eslint . --max-warnings 0` + `vitest run`（相关测试文件）。
-3. 形态可跑的最小验证：本地 F5 打开侧栏 → 标题栏点「助手」→ 输入区变色/换占位/出小字与图标/只剩发送键；点「工作台」打开面板；点「自助」回原会话且原对话位置未丢。
-4. 不推送；不碰 `.trae/rules/**`、`lefthook.yml`、`.github/workflows/**`、`deliverables/`。
+- `src/webview/__tests__/assistantFormView.test.ts`：形态常量、占位、图标、工作台按钮语义。
+- `src/webview/__tests__/chatTextScaleFrame.test.ts` / `panelL10nInjection.test.ts`：骨架与 l10n。
+- `src/webview/helpers/__tests__/assistantWorkbenchDrawer.test.ts`：抽屉动作（含引用会话）。
+- `src/webview/helpers/__tests__/sessionRefChips.test.ts`：去重 / 标签 / chip 渲染与 ✕。
+- `src/webview/helpers/__tests__/docContext.test.ts`：会话块拼接与剥离（含文件引用并存零回归）。
+- `src/webview/__tests__/chatPanelInput.test.ts`：发送前 sid 校验（有效 / 失效 / 混合）。
+- `src/webview/__tests__/attachmentRowView.test.ts`：成员顺序（会话 chip 不插进引用组）。
 
-## 已知取舍（如实登记）
+## 6. 验证
 
-- 多条助手会话时「切到哪一条」取**最后登记**的一条（不是 QuickPick）：用户点「助手」要的是「跟助手说话」，弹框选择会把一次点击变成两次；工作台入口已提供「看哪条会话」的选择能力。
-- 形态命令做成标题栏按钮而非输入区加开关控件：输入区除发送键外不许有第二个控件（用户硬约束）。
-- 运行控制按钮用 **CSS 隐藏**而非删 DOM：能力保留（内部停止/暂停照旧可达），自助形态一行未动。
+1. 宿主包：`npm run test`（全量 vitest）、`npm run lint`。
+2. 仓库根：`node scripts/local-ci.mjs --preset=fast`、`npm run docs:links:repo`。
+3. 真机：`memora.openHosted` 开助手页 → 顶部「工作台」展开抽屉 → 点某会话「引用会话（读摘要）」
+   → 输入区出 chip → 发送后 chip 消失、回答按摘要作答（未读原始对话）。

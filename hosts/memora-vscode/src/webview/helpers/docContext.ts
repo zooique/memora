@@ -1,4 +1,4 @@
-import type { ChatRef } from '../../shared/protocol.js';
+import type { ChatRef, SessionRef } from '../../shared/protocol.js';
 import { formatRefRange, normalizeRefRange } from '../../shared/refKey.js';
 // 信封块头的值真源 = shared/injectionSourceMeta（HOST-CTX-4 第 1 笔 SSOT 化）：曾与
 // @ 下拉 label / chip 短名四处并列写字面量；此处保留导出名（剥离契约与测试的消费点），
@@ -15,6 +15,7 @@ import { MOUNTABLE_INJECTION_META } from '../../shared/injectionSourceMeta.js';
  *
  * 信封结构（写入 buildInjectedContextEnvelope ↔ 剥离 stripInjectedContextPrefix）：
  *   `{块1}\n\n{块2}\n\n用户请求：{input}`；无任何块时**不加信封**，原样为 `{input}`。
+ * 块种类：技能块（无闭标签）、文档块 / 诊断块 / git 块 / 会话块（成对）、引用块（成对）。
  */
 
 /**
@@ -43,6 +44,20 @@ export const REF_CONTEXT_OPEN = '[\u53c2\u8003\u6587\u4ef6/\u76ee\u5f55]';
 
 /** 闭标签 */
 export const REF_CONTEXT_CLOSE = '[/\u53c2\u8003\u6587\u4ef6/\u76ee\u5f55]';
+
+/**
+ * 会话引用上下文块开标签（助手页工作台抽屉「引用会话（读摘要）」）
+ *
+ * 与引用块同为**指针块**：只给会话标识与读取方式，不含原始对话。成对块（有开有闭），
+ * 剥离侧必须登记闭标签锚点（会话标题可能含「用户请求：」字样）。
+ *
+ * 🔴 值用 Unicode 转义承载、运行期字符串一字不改：协议标记（持久化数据 + 剥离锚点），
+ * 非 UI 文案，不得翻译。
+ */
+export const SESSION_REF_CONTEXT_OPEN = '[\u5f15\u7528\u4f1a\u8bdd]';
+
+/** 闭标签（剥离侧锚点；同上：协议标记，非 UI 文案） */
+export const SESSION_REF_CONTEXT_CLOSE = '[/\u5f15\u7528\u4f1a\u8bdd]';
 
 /**
  * 诊断上下文块开标签（HOST-CTX-4 · `@problems` 有界注入）
@@ -167,6 +182,41 @@ export function buildRefContextBlock(
 }
 
 /**
+ * 单条会话引用的信封行（**指针模式**：只给会话标识 + 摘要读法，不注入对话正文）
+ *
+ * 「只读摘要」写进协议正文而不是留给 UI：模型据此选工具与预期返回（
+ * `read_memory_summary` 返回轮次摘要，不是原始对话），避免它试图索要完整聊天记录。
+ * 提示正文喂给模型看、不占屏，故写英文源字面量、不过 l10n（与引用行同口径）。
+ *
+ * @param ref 会话引用（会话标识 + 可选标题快照）
+ * @returns 一行指针
+ */
+function sessionItemLine(ref: SessionRef): string {
+  const title = (ref.title ?? '').trim();
+  const label = title ? `${title} (${ref.sessionId})` : ref.sessionId;
+  return (
+    `- Referenced session: ${label} ` +
+    `(call read_memory_summary with {"sid":"${ref.sessionId}"}; ` +
+    `only round summaries are returned, not the raw dialogue)`
+  );
+}
+
+/**
+ * 构造会话引用上下文块（开标签 + 每行一条指针 + 闭标签）
+ *
+ * 空数组返回空串（**不产出空信封**）——调用方据此判断「无任何上下文块」。
+ * sid 存在性由调用方在发送前核实：失效会话**不进本块**（不喂死指针），故这里不做失效标记。
+ *
+ * @param refs 通过存在性校验的会话引用
+ * @returns 信封块；无引用时为空串
+ */
+export function buildSessionRefContextBlock(refs: readonly SessionRef[]): string {
+  if (refs.length === 0) return '';
+  const items = refs.map((r) => sessionItemLine(r));
+  return `${SESSION_REF_CONTEXT_OPEN}\n${items.join('\n')}\n${SESSION_REF_CONTEXT_CLOSE}`;
+}
+
+/**
  * 技能上下文块开标签
  *
  * ⚠️ 跨侧镜像（非本文件可单方修改）：内核 SSOT = `src/skill/skillManager.ts`
@@ -217,7 +267,7 @@ export function buildInjectedContextEnvelope(
  * 剥离 user 消息中宿主注入的上下文前缀，还原用户请求原文（仅用于 UI 回显）
  *
  * 判据（缺一不剥）：
- *   1. 消息中确有宿主注入块 —— 含文档块 / 诊断块 / git 块开标签，或含引用块开标签，或
+ *   1. 消息中确有宿主注入块 —— 含文档块 / 诊断块 / git 块开标签，或含引用块 / 会话块开标签，或
  *      **以技能块开标签开头**（技能块恒为信封首块；普通消息即便含「用户请求：」
  *      字样也不满足此条）；
  *   2. 锚点之后存在信封分隔符。
@@ -241,6 +291,7 @@ export function stripInjectedContextPrefix(content: string): string {
     openIdx < 0 &&
     !content.startsWith(SKILL_CONTEXT_OPEN) &&
     !content.includes(REF_CONTEXT_OPEN) &&
+    !content.includes(SESSION_REF_CONTEXT_OPEN) &&
     !content.includes(PROBLEMS_CONTEXT_OPEN) &&
     !content.includes(GIT_CHANGES_CONTEXT_OPEN)
   )
@@ -257,6 +308,7 @@ export function stripInjectedContextPrefix(content: string): string {
     [DOC_CONTEXT_OPEN, DOC_CONTEXT_CLOSE],
     [PROBLEMS_CONTEXT_OPEN, PROBLEMS_CONTEXT_CLOSE],
     [GIT_CHANGES_CONTEXT_OPEN, GIT_CHANGES_CONTEXT_CLOSE],
+    [SESSION_REF_CONTEXT_OPEN, SESSION_REF_CONTEXT_CLOSE],
   ];
   for (const [open, close] of paired) {
     const o = content.indexOf(open);

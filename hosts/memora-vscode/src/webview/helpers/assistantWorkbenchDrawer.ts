@@ -27,6 +27,13 @@ export interface AssistantWorkbenchDrawerDeps {
   document: Document;
   /** 「去这个会话」回调（chatView 注入既有 switch_session 出口） */
   openSession: (sessionId: string) => void;
+  /**
+   * 「引用会话（读摘要）」回调（SESSION-REF-1）：chatView 侧把该会话挂进输入区附件行。
+   *
+   * 只传身份与标题快照，**不读会话内容**——真实读取发生在模型侧（`read_memory_summary`）。
+   * 抽屉不持引用状态（真源 = chatView 的 `currentSessionRefs`），点击只是上报意图。
+   */
+  onReference: (sessionId: string, title: string) => void;
   /** 在独立 editor tab 打开工作台看板（chatView 注入：上行 open_workbench_tab；UI-SEAT-AUDIT） */
   openInTab: () => void;
   /**
@@ -116,6 +123,19 @@ export function createAssistantWorkbenchDrawer(
     open.setAttribute('aria-label', `${l10n.t('Go to this session')}: ${job.title}`);
     open.addEventListener('click', () => deps.openSession(job.sessionId));
     item.appendChild(open);
+    // 引用会话（SESSION-REF-1）：把该会话挂到助手下一轮上下文——模型按需读**摘要**，
+    // 不读原始对话。复用 `.awb-job__open` 的实体胶囊视觉（同一卡片内的并列动作），
+    // `.awb-job__reference` 只作测试与语义锚点，不另写一套样式。
+    const reference = document.createElement('button');
+    reference.type = 'button';
+    reference.className = 'awb-job__open awb-job__reference';
+    reference.textContent = l10n.t('Reference session (read summary)');
+    reference.setAttribute(
+      'aria-label',
+      `${l10n.t('Reference session (read summary)')}: ${job.title}`,
+    );
+    reference.addEventListener('click', () => deps.onReference(job.sessionId, job.title));
+    item.appendChild(reference);
     return item;
   };
 

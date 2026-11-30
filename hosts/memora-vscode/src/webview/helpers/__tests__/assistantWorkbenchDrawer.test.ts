@@ -11,7 +11,9 @@
  *   ⑥ 「在 tab 打开」按钮点击走 openInTab + onClose（UI-SEAT-AUDIT：原关闭按钮改语义）；
  *   ⑦ 副行明细复刻 describeStatus.detail：无徽记的 queued/unreadable 仍出状态语义，措辞同源；
  *   ⑧ ASSISTANT-UI-DECLUTTER-1：重置收进本抽屉、位于「在 tab 打开」左侧、共用 awb-action
- *      形态，点击走 onReset；身份条不再持有重置节点（源码级守卫）。
+ *      形态，点击走 onReset；身份条不再持有重置节点（源码级守卫）；
+ *   ⑨ SESSION-REF-1：卡片带「引用会话（读摘要）」按钮，点击只上报 onReference(sid, title)，
+ *      不触发 openSession、不读会话内容（文案明示只读摘要）。
  */
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
@@ -51,17 +53,19 @@ function job(sessionId: string, status: WorkbenchJobStatus): WorkbenchJob {
 function mount() {
   document.body.innerHTML = '<section id="assistantWorkbenchDrawer"></section>';
   const openSession = vi.fn();
+  const onReference = vi.fn();
   const openInTab = vi.fn();
   const onReset = vi.fn();
   const onClose = vi.fn();
   const drawer = createAssistantWorkbenchDrawer({
     document,
     openSession,
+    onReference,
     openInTab,
     onReset,
     onClose,
   });
-  return { drawer, openSession, openInTab, onReset, onClose };
+  return { drawer, openSession, onReference, openInTab, onReset, onClose };
 }
 
 describe('INLINE-WORKBENCH-1 · 助手页内嵌工作台抽屉', () => {
@@ -181,12 +185,29 @@ describe('INLINE-WORKBENCH-1 · 助手页内嵌工作台抽屉', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('SESSION-REF-1：引用会话按钮只上报 onReference，不触发 openSession', () => {
+    const { drawer, openSession, onReference } = mount();
+    drawer.render(snapshot({ jobs: [job('s-running', { kind: 'running' })] }));
+    const reference = document.querySelector<HTMLButtonElement>('.awb-job__reference');
+    expect(reference).not.toBeNull();
+    expect(reference?.type).toBe('button');
+    // 诚实措辞：明示只读摘要，不是「打开整段对话」
+    expect(reference?.textContent).toBe('Reference session (read summary)');
+    expect(reference?.getAttribute('aria-label')).toBe(
+      'Reference session (read summary): 标题-s-running',
+    );
+    reference?.click();
+    expect(onReference).toHaveBeenCalledWith('s-running', '标题-s-running');
+    expect(openSession).not.toHaveBeenCalled();
+  });
+
   it('容器不存在时静默跳过（self 形态无该节点），不抛错', () => {
     document.body.innerHTML = '';
     const openSession = vi.fn();
     const drawer = createAssistantWorkbenchDrawer({
       document,
       openSession,
+      onReference: vi.fn(),
       openInTab: vi.fn(),
       onReset: vi.fn(),
       onClose: vi.fn(),
