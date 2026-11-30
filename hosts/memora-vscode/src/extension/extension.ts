@@ -842,12 +842,15 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!bridge || bridge.listeningPort === undefined) {
       chatProvider.onTurnProjected = undefined;
       chatProvider.onConfirmAttention = undefined;
+      chatProvider.onDispatchSetChanged = undefined;
       return;
     }
     chatProvider.onTurnProjected = (sid, settled) => bridge.notifyTurnUpdate(sid, settled);
     // M3 审批提醒：sid + requestId 经桥按会话推 attention 帧（手机据此构造 confirm_answer）
     chatProvider.onConfirmAttention = (sessionId, requestId, label) =>
       bridge.notifyAttention(sessionId, requestId, label);
+    // 派活清单 / 在跑集合变化 → 桥主动重推列表（去重 + 节流在桥内，手机据此实时更新运行态）
+    chatProvider.onDispatchSetChanged = () => bridge.notifySessionListChanged();
   };
   void startRemoteBridge(remoteBridgeDeps, { context }).then(attachRemoteBridgeCallbacks);
   registerRemoteBridgeLifecycle({
@@ -864,6 +867,7 @@ export function activate(context: vscode.ExtensionContext): void {
     stop: async () => {
       chatProvider.onTurnProjected = undefined;
       chatProvider.onConfirmAttention = undefined;
+      chatProvider.onDispatchSetChanged = undefined;
       await stopActiveRemoteBridge();
       return { ok: true };
     },

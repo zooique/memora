@@ -266,6 +266,149 @@ describe('RemoteBridge — 握手与会话列表', () => {
   });
 });
 
+describe('RemoteBridge — 派活清单变化主动重推列表', () => {
+  /** 本组用例自建的客户端（关闭先于外层 afterEach 的桥 stop） */
+  const clients: TestClient[] = [];
+  afterEach(() => {
+    for (const client of clients.splice(0)) client.close();
+  });
+
+  /** 已握手客户端（回环档：hello 后 deviceId 即「已配对」态，重推只发给它） */
+  async function connectHello(port: number): Promise<TestClient> {
+    const client = await TestClient.connect(port);
+    clients.push(client);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: 'AB12' });
+    expect((await client.next<{ t: string }>()).t).toBe('hello_ok');
+    return client;
+  }
+
+  /** 可变派活投影：`updatedAt` 固定，只有 runningIds 等派活字段按用例改 */
+  function portsWith(state: {
+    running: string[];
+    dispatched: Array<{ sid: string; title: string; via: 'delegate' | 'create' }>;
+  }): RemoteBridgePorts {
+    return makePorts({
+      listSessions: () => ({
+        sessions: [
+          { sessionId: 's1', title: '会话一', updatedAt: '2026-11-26T00:00:00Z' },
+          { sessionId: 's2', title: '会话二', updatedAt: '2026-11-26T01:00:00Z' },
+        ],
+        archivedIds: [],
+        assistantSid: 'assist-1',
+        dispatchedSessions: state.dispatched,
+        runningIds: state.running,
+      }),
+    }).ports;
+  }
+
+  it('快照无变化不推：同一签名第二次通知不再成串推送', async () => {
+    const state = {
+      running: [] as string[],
+      dispatched: [{ sid: 's2', title: '会话二', via: 'delegate' as const }],
+    };
+    const { bridge, port } = await startBridge(portsWith(state));
+    const client = await connectHello(port);
+
+    bridge.notifySessionListChanged();
+    expect((await client.next<{ t: string }>()).t).toBe('session_list_ok');
+    // 内容未变：再通知一次不得再出一帧（ping 探底：下一条必须是 pong）
+    bridge.notifySessionListChanged();
+    client.send({ t: 'ping' });
+    expect((await client.next<{ t: string }>()).t).toBe('pong');
+  });
+
+  it('有变化推一次：runningIds 变化后主动推一帧最新集合', async () => {
+    const state = {
+      running: [] as string[],
+      dispatched: [{ sid: 's2', title: '会话二', via: 'delegate' as const }],
+    };
+    const { bridge, port } = await startBridge(portsWith(state));
+    const client = await connectHello(port);
+
+    bridge.notifySessionListChanged();
+    await client.next<{ t: string }>(); // 建立签名基线
+    state.running = ['s2'];
+    bridge.notifySessionListChanged();
+    const changed = await client.next<{ t: string; runningIds?: string[] }>();
+    expect(changed.t).toBe('session_list_ok');
+    expect(changed.runningIds).toEqual(['s2']);
+    // 只推这一帧：ping 探底
+    client.send({ t: 'ping' });
+    expect((await client.next<{ t: string }>()).t).toBe('pong');
+  });
+
+  it('200ms 内多次变化合并为一次，且以窗口结束时的最新态成帧', async () => {
+    const state = {
+      running: [] as string[],
+      dispatched: [{ sid: 's2', title: '会话二', via: 'delegate' as const }],
+    };
+    const { bridge, port } = await startBridge(portsWith(state));
+    const client = await connectHello(port);
+
+    bridge.notifySessionListChanged();
+    await client.next<{ t: string }>(); // 基线
+    // 同一窗口内连续变化三次：只应出一帧，且取最后一次的 runningIds
+    state.running = ['s2'];
+    bridge.notifySessionListChanged();
+    state.running = ['s1'];
+    bridge.notifySessionListChanged();
+    state.running = ['s1', 's2'];
+    bridge.notifySessionListChanged();
+    const merged = await client.next<{ t: string; runningIds?: string[] }>();
+    expect(merged.t).toBe('session_list_ok');
+    expect(merged.runningIds).toEqual(['s1', 's2']);
+    // 合并成一帧：ping 探底
+    client.send({ t: 'ping' });
+    expect((await client.next<{ t: string }>()).t).toBe('pong');
+  });
+
+  it('多连接各收一份（发给当前所有已握手连接）', async () => {
+    const state = {
+      running: [] as string[],
+      dispatched: [] as Array<{ sid: string; title: string; via: 'delegate' | 'create' }>,
+    };
+    const { bridge, port } = await startBridge(portsWith(state));
+    const a = await connectHello(port);
+    const b = await connectHello(port);
+
+    bridge.notifySessionListChanged();
+    expect((await a.next<{ t: string }>()).t).toBe('session_list_ok');
+    expect((await b.next<{ t: string }>()).t).toBe('session_list_ok');
+  });
+
+  it('节流窗口外恢复推送：窗口结束后再次变化能再推一帧', async () => {
+    const state = {
+      running: [] as string[],
+      dispatched: [{ sid: 's2', title: '会话二', via: 'delegate' as const }],
+    };
+    const { bridge, port } = await startBridge(portsWith(state));
+    const client = await connectHello(port);
+
+    bridge.notifySessionListChanged();
+    expect((await client.next<{ t: string; runningIds?: string[] }>()).runningIds).toEqual([]);
+    // 第一帧已落地（窗口已过）：再改再推
+    state.running = ['s2'];
+    bridge.notifySessionListChanged();
+    expect((await client.next<{ t: string; runningIds?: string[] }>()).runningIds).toEqual(['s2']);
+  });
+
+  it('主动重推帧与按需 session_list 应答同构（同一构造点、同一投影）', async () => {
+    const state = {
+      running: ['s2'] as string[],
+      dispatched: [{ sid: 's2', title: '会话二', via: 'delegate' as const }],
+    };
+    const { bridge, port } = await startBridge(portsWith(state));
+    const client = await connectHello(port);
+
+    client.send({ t: 'session_list' });
+    const requested = await client.next<Record<string, unknown>>();
+    expect(requested.t).toBe('session_list_ok');
+    bridge.notifySessionListChanged();
+    const pushed = await client.next<Record<string, unknown>>();
+    expect(pushed).toEqual(requested);
+  });
+});
+
 describe('RemoteBridge — 订阅与快照', () => {
   it('sub 命中 → evt snapshot（seq=0 且 rounds 已剥掉 attachmentUris）', async () => {
     const { ports } = makePorts();

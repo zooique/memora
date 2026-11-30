@@ -94,6 +94,7 @@ import { FS_FAILURE_TEXT, type RemoteFsListResult, type RemoteFsReadResult } fro
 import type { RemoteAttachmentReadResult } from './remoteAttachment.js';
 import { serveBlobGet, type BlobServeDeps } from './remoteBlob.js';
 import { diffRichDelta, initRichCursor, type RichCursor } from './remoteDeltaDiff.js';
+import { createSessionListRepush } from './remoteSessionListRepush.js';
 
 /**
  * 桥需要的宿主能力（**只读 + 投递**，全部由调用方注入）
@@ -345,6 +346,15 @@ export class RemoteBridge {
   private readonly streams = new Map<string, DeviceStreamState>();
   /** 实际监听端口（未监听时 undefined） */
   private port?: number;
+  /** 派活清单 / 在跑集合变化时的列表重推（去重 + 尾随节流，见 remoteSessionListRepush） */
+  private readonly sessionListRepush = createSessionListRepush({
+    listening: () => this.server !== undefined,
+    hasPaired: () => [...this.connections].some((conn) => conn.deviceId !== undefined),
+    listSessions: () => this.ports.listSessions(),
+    broadcast: (frame) => {
+      for (const conn of this.connections) if (conn.deviceId) this.send(conn, frame);
+    },
+  });
 
   constructor(
     private readonly ports: RemoteBridgePorts,
@@ -425,6 +435,8 @@ export class RemoteBridge {
     this.server = undefined;
     this.externalServer = undefined;
     this.port = undefined;
+    // 停桥即清列表重推定时器（否则窗口到期会对已关闭连接空转，并留下旧签名基准）
+    this.sessionListRepush.cancel();
     for (const conn of this.connections) {
       // 停桥即停流中 tick：定时器不清会继续对已关闭连接触发（虽 send 会静默丢弃，但句柄泄漏）
       this.clearAllStreamTicks(conn);
@@ -573,6 +585,20 @@ export class RemoteBridge {
     for (const conn of this.connections) {
       if (conn.subs.has(sessionId)) this.send(conn, frame);
     }
+  }
+
+  /**
+   * 主动重推会话列表（**宿主 → 桥的列表变化触发口**）
+   *
+   * 由宿主在「派活清单 / 在跑集合变化」时调用（接线点见 chatPanel 的 onDispatchSetChanged）；
+   * 桥不新造帧类型：窗口结束时复用 `buildSessionListOkFrame(ports.listSessions())` 成帧，
+   * 发给**当前所有已握手连接**，帧内容与按需 `session_list` 应答同构。去重签名只取派活卡
+   * 依赖字段（不含每次都变的 `sessions[].updatedAt`），并在 250ms 窗口内合并多次变化。
+   *
+   * 未监听 / 无已握手连接 / 窗口内重复通知都是零开销（判据见 remoteSessionListRepush）。
+   */
+  notifySessionListChanged(): void {
+    this.sessionListRepush.notify();
   }
 
   // ─── 连接与帧分派 ───────────────────────────────────────────────────

@@ -146,9 +146,7 @@ import {
 // 启动会话对齐（判据与切换外置，错误投递由面板注入）
 import { alignKernelSessionTo } from '../helpers/sessionStartupAlign.js';
 import { toNoticeText } from '../../extension/host/noticeText.js';
-import {
-  flowError,
-} from '../../extension/host/windowNotices.js';
+import { flowError } from '../../extension/host/windowNotices.js';
 import {
   readSessionRolePackName,
   sessionRolePackFallbackNotice,
@@ -735,7 +733,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    */
   private _fileChangeSink: FileChangeSink | undefined;
   /** 外部通知口（远程桥订阅；未接线 = 零开销）：会话投影变化 / 审批提醒（sid + requestId → attention） */
-  public onTurnProjected?: (sessionId: string, settled?: boolean) => void; public onConfirmAttention?: (sessionId: string, requestId: string, label: string) => void;
+  public onTurnProjected?: (sessionId: string, settled?: boolean) => void;
+  public onConfirmAttention?: (sessionId: string, requestId: string, label: string) => void;
+  /** 外部通知口（远程桥订阅）：派活清单 / 在跑集合变化时触发列表重推；未接线 = 零开销 */
+  public onDispatchSetChanged?: () => void;
   /** 脚本类工具（opaque 写）执行前 workspace 文本快照：键 = toolCallId → 路径→内容 */
   private readonly scriptSnapshots = new Map<string, Map<string, string> | null>();
   /** 未确认改动路径清单的取值函数（由 extension 注入；真源 = 宿主 FileChangeView） */
@@ -791,7 +792,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     getAgent: () => this._agent,
     // 带会话 id ⇒ 按该会话路由（助手窗绑定的会话也能上屏审批卡）
     post: (msg, sessionId) => (sessionId ? this.postToSession(sessionId, msg) : this.post(msg)),
-    onConfirmShown: (info) => { this.onConfirmAttention?.(info.sessionId, info.requestId, info.label); this._attention.onConfirmShown({ requestId: info.requestId }); },
+    onConfirmShown: (info) => {
+      this.onConfirmAttention?.(info.sessionId, info.requestId, info.label);
+      this._attention.onConfirmShown({ requestId: info.requestId });
+    },
     // 待处理确认数变化（含后台会话入队）⇒ 重算列表标识与入口角标
     onPendingChanged: () => this.refreshSessionActivity(),
     // 确认代批判据按轮读 `Round.origin`（HOSTED-CONFIRM-SOFT-1）：只从轮存储提供按 id 读口，
@@ -812,6 +816,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * undefined = 从未推过：视图重建后必须**强制**补推（新 webview 内存里没有旧快照）。
    */
   private _lastSessionActivity: string | undefined;
+
+  /** 上一次通知远程桥的派活集合签名（只含派活卡依赖字段；undefined = 未通知过） */
+  private _lastDispatchSignature: string | undefined;
 
   /**
    * @param extensionUri 插件扩展根 URI（用于 webview 本地资源加载 localResourceRoots）
@@ -1029,10 +1036,15 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    *
    * 只回答「指针指向谁」；是否仍存在由消费方用 sessionStore 现读校验（模块头边界）。
    */
-  public getAssistantSessionId = (): string | undefined => this.sessionModes.listManagedSessionIds()[0];
+  public getAssistantSessionId = (): string | undefined =>
+    this.sessionModes.listManagedSessionIds()[0];
   // 两个远程桥薄委托同行（守 2200 有效行闸门）：裁决真源都在 ConfirmCoordinator，panel 只暴露事实/投递，不自己裁决。
-  public answerConfirm = (sessionId: string, requestId: string, approved: boolean): boolean => this._confirm.answerFor(sessionId, requestId, approved);
-  public pendingConfirm = (sessionId: string): { count: number; requestId?: string; label?: string } => this._confirm.pendingSnapshot(sessionId); // 在途审批快照：主页角标(count) + 订阅补发(requestId/label) 同源
+  public answerConfirm = (sessionId: string, requestId: string, approved: boolean): boolean =>
+    this._confirm.answerFor(sessionId, requestId, approved);
+  public pendingConfirm = (
+    sessionId: string,
+  ): { count: number; requestId?: string; label?: string } =>
+    this._confirm.pendingSnapshot(sessionId); // 在途审批快照：主页角标(count) + 订阅补发(requestId/label) 同源
 
   /**
    * 托管页上行消息入口：与侧栏同一条判据链，但**输入 / 会话操作的目标是助手会话**。
@@ -2704,7 +2716,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         })
       : [];
     // 遍历面拼装 + 排除项 + 判据 + 去重全部外置（sessionActivity 单点）
-    this._lastSessionActivity = pushPanelSessionActivity({
+    const pushed = pushPanelSessionActivity({
       currentSessionId: this._currentSessionId,
       agentSessionIds: this._sessionAgents.keys(),
       askSessionIds: this._asks.keys(),
@@ -2715,10 +2727,17 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       dispatchedSessions,
       lastSerialized: this._lastSessionActivity,
       force,
+      // 派活集合签名变化才回调远程桥重推列表（pending / 无关标题变化不触发）
+      assistantSid: assistantId,
+      lastDispatchSignature: this._lastDispatchSignature,
+      onDispatchSetChanged: this.onDispatchSetChanged,
       // 跨会话全局信号：刻意绕过 `post()`（不进任何单流的界面投影）；多视图走 postRaw 扇出
       post: (snapshot) =>
         this._views.postRaw({ type: 'session_activity', ...snapshot }, this._view?.webview),
     });
+    // 两个去重基准各自回存：整帧给 webview 投递、派活签名给远程桥重推
+    this._lastSessionActivity = pushed.serialized;
+    this._lastDispatchSignature = pushed.dispatchSignature;
   }
 
   /**
@@ -3144,7 +3163,14 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 块序：技能 / 文档 / 诊断 / git 改动（注入内容在前）→ 引用 / 会话引用（指针在后）。剥离侧以
     // 「最后一个成对块闭标签」为锚点，顺序不影响正确性，但注入块与指针块分组便于人读。
     const chatInput = buildInjectedContextEnvelope(
-      [skillBlock, docBlock, problemsBlock, gitBlock, refsBlock, buildSessionRefBlockForSend(sessionRefs, this.sessionStore.listSessions())],
+      [
+        skillBlock,
+        docBlock,
+        problemsBlock,
+        gitBlock,
+        refsBlock,
+        buildSessionRefBlockForSend(sessionRefs, this.sessionStore.listSessions()),
+      ],
       input,
     );
     // 本轮注入汇总（HOST-CTX-4 ②）：**唯一真源** = 按源分项 + 合计。活动文件的 token 数

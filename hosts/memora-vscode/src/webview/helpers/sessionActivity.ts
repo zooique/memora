@@ -81,6 +81,49 @@ export interface SessionActivityPushInput extends SessionActivityInputs {
   force: boolean;
   /** 实际投递口（由调用方绑定到当前 webview） */
   post: (snapshot: SessionActivitySnapshot) => void;
+  /** 助手会话 id（派活集合签名的一维；缺省 = 尚未建助手会话） */
+  assistantSid?: string;
+  /** 上一次已通知的派活集合签名（去重基准；缺省 = 首推） */
+  lastDispatchSignature?: string;
+  /** 派活集合签名变化时回调（缺省 = 不关心；供远程桥主动重推列表） */
+  onDispatchSetChanged?: () => void;
+}
+
+/** `runSessionActivityPush` 的产物（两个去重基准各自独立） */
+export interface SessionActivityPushResult {
+  /** 整帧序列化（webview 投递去重基准，与 `lastSerialized` 同源） */
+  serialized: string;
+  /** 派活集合签名（远程桥列表重推去重基准；只含派活卡依赖字段） */
+  dispatchSignature: string;
+}
+
+/** 派活集合签名的输入面（派活卡真正依赖的字段） */
+export interface DispatchSetSignatureInput {
+  /** 助手会话 id（派活卡的归属锚点） */
+  assistantSid?: string;
+  /** 派发的会话清单（sid + 标题） */
+  dispatchedSessions: SessionActivitySnapshot['dispatchedSessions'];
+  /** 正在跑的会话集合 */
+  runningIds: readonly string[];
+}
+
+/**
+ * 派活集合的序列化签名（**只取派活卡依赖字段**）
+ *
+ * 不能拿整帧快照当签名：`pendingIds` / `badgeCount` / 非派发会话的 `titleById` 与派活卡无关，
+ * 且会话列表帧里的 `updatedAt` 每次都变——拿整帧比较会让「无实质变化」也被判成变化，
+ * 导致桥成串重推。这里只收敛 `assistantSid` + 派发 sid/标题 + `runningIds`。
+ *
+ * @param input 派活卡依赖字段
+ * @returns 稳定序列化签名（字段顺序固定）
+ */
+export function dispatchSetSignature(input: DispatchSetSignatureInput): string {
+  return JSON.stringify({
+    assistantSid: input.assistantSid ?? '',
+    // 只取 sid 与标题：via 在同一会话的派发里稳定，不参与变化检测
+    dispatched: input.dispatchedSessions.map((item) => [item.sid, item.title]),
+    runningIds: input.runningIds,
+  });
 }
 
 /**
@@ -89,14 +132,23 @@ export interface SessionActivityPushInput extends SessionActivityInputs {
  * 把「判据 + 去重 + 投递」收成一个纯逻辑函数：聊天面板不再持有一段只服务自己的
  * 拼接代码，工作台读口与角标共用同一份计算口径。
  *
- * @param input 快照输入 + 去重基准 + 投递口
- * @returns 本次的序列化快照（无论是否真的投递；调用方存回去下次比较）
+ * 两个去重基准互不干扰：整帧序列化决定「要不要投 webview」，派活集合签名决定
+ * 「要不要通知远程桥重推列表」——后者只认派活卡字段，pending / 无关标题变化不触发。
+ *
+ * @param input 快照输入 + 两个去重基准 + 投递口
+ * @returns 整帧序列化 + 派活集合签名（无论是否真的投递；调用方存回去下次比较）
  */
-export function runSessionActivityPush(input: SessionActivityPushInput): string {
+export function runSessionActivityPush(input: SessionActivityPushInput): SessionActivityPushResult {
   const snapshot = collectSessionActivity(input);
   const serialized = JSON.stringify(snapshot);
   if (input.force || serialized !== input.lastSerialized) input.post(snapshot);
-  return serialized;
+  const dispatchSignature = dispatchSetSignature({
+    assistantSid: input.assistantSid,
+    dispatchedSessions: snapshot.dispatchedSessions,
+    runningIds: snapshot.runningIds,
+  });
+  if (dispatchSignature !== input.lastDispatchSignature) input.onDispatchSetChanged?.();
+  return { serialized, dispatchSignature };
 }
 
 /** 面板侧活跃度推送的注入面（遍历面来源 + 排除项；判据与去重仍归 runSessionActivityPush） */
@@ -116,9 +168,11 @@ export interface PanelSessionActivityDeps extends Omit<SessionActivityPushInput,
  * 遍历面的拼装口径与判据同处一模块，避免「加了来源忘了排除」的漂移。
  *
  * @param deps 遍历面来源 + 排除项 + 判据闭包 + 投递口
- * @returns 本次的序列化快照（调用方存回去下次比较）
+ * @returns 整帧序列化 + 派活集合签名（调用方各自存回去下次比较）
  */
-export function pushPanelSessionActivity(deps: PanelSessionActivityDeps): string {
+export function pushPanelSessionActivity(
+  deps: PanelSessionActivityDeps,
+): SessionActivityPushResult {
   const excludes = new Set(Array.from(deps.excludeSessionIds ?? []).filter(Boolean));
   return runSessionActivityPush({
     sessionIds: [deps.currentSessionId, ...deps.agentSessionIds, ...deps.askSessionIds].filter(
@@ -132,5 +186,8 @@ export function pushPanelSessionActivity(deps: PanelSessionActivityDeps): string
     lastSerialized: deps.lastSerialized,
     force: deps.force,
     post: deps.post,
+    assistantSid: deps.assistantSid,
+    lastDispatchSignature: deps.lastDispatchSignature,
+    onDispatchSetChanged: deps.onDispatchSetChanged,
   });
 }
