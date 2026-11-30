@@ -11,6 +11,7 @@
 
 import type {
   ConfirmAnswerCommand,
+  InterjectCommand,
   RemoteInputCommand,
   StopCommand,
 } from './remoteCommandRouter.js';
@@ -24,7 +25,12 @@ import { isImagesKeyPresent, readImageProposals } from './remoteImageProposal.js
  * 所以不用 `undefined` 同时表达两种失败——那会把「协议错误」与「未实现」混成一句话。
  */
 export type ParsedCommand =
-  RemoteInputCommand | ConfirmAnswerCommand | StopCommand | 'malformed' | undefined;
+  | RemoteInputCommand
+  | ConfirmAnswerCommand
+  | InterjectCommand
+  | StopCommand
+  | 'malformed'
+  | undefined;
 
 /** 从命令载荷里取答复数组（**不做 trim / 过滤**：答案位次不变量归内核与 handleInput） */
 function readAnswers(payload: unknown): readonly string[] | undefined {
@@ -89,8 +95,13 @@ export function parseCommand(kind: RemoteCommand, payload: unknown): ParsedComma
     case 'stop':
       // 停止无业务载荷：控制路由只按 sid 定址，p 一律忽略（不让手机用载荷表达第二套语义）
       return { kind: 'stop' };
+    case 'interject': {
+      // 插话只需一段正文：与 send 同取 `p.text`，空串 / 纯空白按写坏处理（空插话没有意义）
+      const text = readText(payload);
+      return text === undefined ? 'malformed' : { kind: 'interject', text };
+    }
     default:
-      // 其余四条本切片没有按 sid 的宿主落点（interject 还需新的回执载荷），故未接入
+      // 其余三条本切片没有按 sid 的宿主落点（pause / remove_pending_item / clear_pending_queue），故未接入
       return undefined;
   }
 }

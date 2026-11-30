@@ -93,7 +93,7 @@ const EXPECTED: Record<RemoteCommand, Record<RemotePhase, ExpectedCell>> = {
   },
 };
 
-/** 固定错误码集合（方案 §6.1 的 cmd 侧六码）——写死期望值，防悄悄增删 */
+/** 固定错误码集合（方案 §6.1 的 cmd 侧七码）——写死期望值，防悄悄增删 */
 const EXPECTED_CODES: readonly string[] = [
   'no_session',
   'stale_phase',
@@ -102,10 +102,12 @@ const EXPECTED_CODES: readonly string[] = [
   'in_flight',
   // 2026-11-26：权限档不足（§5.9 三档档位拒绝），方案 §6.1 已登记为 ch:'cmd' 的错误码
   'forbidden',
+  // 2026-11-30：执行期竞态（相位判 running 后本轮已收场），interject 复用，§6.1 已登记
+  'not_running',
 ];
 
 describe('remoteCommandPolicy — 错误码固定集合', () => {
-  it('常量对象的值与方案文档 §6.1 的 cmd 侧六码逐字一致（不多不少）', () => {
+  it('常量对象的值与方案文档 §6.1 的 cmd 侧七码逐字一致（不多不少）', () => {
     expect(Object.values(REMOTE_COMMAND_CODES).sort()).toEqual([...EXPECTED_CODES].sort());
   });
 });

@@ -141,6 +141,8 @@ function makePorts(overrides: Partial<RemoteBridgePorts> = {}): {
     pendingConfirm: () => ({ count: 0 }),
     // 停止默认按「已收场」回（幂等成功）；stop 用例在 overrides 里给三态
     stopSession: async () => 'settled',
+    // 插话默认 fail-closed；interject 用例在 overrides 里给真值
+    interjectSession: async () => 'not-here' as const,
     // 默认新建失败（本文件用例不建会话；建会话用例在 overrides 里给成功桩）
     createSession: async () => ({ ok: false as const }),
     // 文件面默认空工作区（文件用例在 overrides 里给真值）
@@ -1291,6 +1293,180 @@ describe('RemoteBridge — LAN 档命令（设备权限档）', () => {
     expect((await client.next<{ t: string }>()).t).toBe('evt');
     expect(stopCalls).toEqual(['s1', 's1']);
     expect(delivered).toHaveLength(0);
+  });
+
+  it('observe 档发 interject → forbidden，且不触达插话端口（档位门先于载荷解析）', async () => {
+    const { security } = makeSecurity({ tier: 'observe' });
+    const interjectCalls: Array<{ sid: string; text: string }> = [];
+    const { ports } = makePorts({
+      phaseOf: () => 'running',
+      interjectSession: async (sid, text) => {
+        interjectCalls.push({ sid, text });
+        return 'queued';
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-ij-deny',
+      sid: 's1',
+      kind: 'interject',
+      p: { text: '补充' },
+    });
+    const err = await client.next<{ t: string; ch: string; code: string }>();
+    expect(err.t).toBe('err');
+    expect(err.ch).toBe('cmd');
+    expect(err.code).toBe('forbidden');
+    expect(interjectCalls).toHaveLength(0);
+  });
+
+  it('send 档 + running 发 interject → 投递一次，零 input 投递，只回推该会话', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    const interjectCalls: Array<{ sid: string; text: string }> = [];
+    const { ports, delivered } = makePorts({
+      phaseOf: () => 'running',
+      snapshot: () => ({ state: { phase: 'running' }, rounds: [], pendingQueue: ['补充'] }),
+      interjectSession: async (sid, text) => {
+        interjectCalls.push({ sid, text });
+        return 'queued';
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    // 订阅后先吃掉快照，再用受理后的回推帧作「命令已处理」的确定性信号
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-ij-1',
+      sid: 's1',
+      kind: 'interject',
+      p: { text: '  补充  ' },
+    });
+    const evt = await client.next<{ t: string }>();
+    expect(evt.t).toBe('evt');
+    // 正文原样搬运（不 trim）；插话不冒充 input 消息
+    expect(interjectCalls).toEqual([{ sid: 's1', text: '  补充  ' }]);
+    expect(delivered).toHaveLength(0);
+  });
+
+  it('send 档 + idle 发 interject → err stale_phase（相位表拒绝，不触达插话端口）', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    let calls = 0;
+    const { ports } = makePorts({
+      phaseOf: () => 'idle',
+      interjectSession: async () => {
+        calls++;
+        return 'queued';
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-ij-idle',
+      sid: 's1',
+      kind: 'interject',
+      p: { text: '补充' },
+    });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.code).toBe('stale_phase');
+    expect(calls).toBe(0);
+  });
+
+  it('执行期本轮已收场（not-running）→ err not_running，不静默当成功', async () => {
+    const { security } = makeSecurity({ tier: 'approve' });
+    const { ports } = makePorts({
+      phaseOf: () => 'running',
+      interjectSession: async () => 'not-running',
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-ij-race',
+      sid: 's1',
+      kind: 'interject',
+      p: { text: '补充' },
+    });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.t).toBe('err');
+    expect(err.code).toBe('not_running');
+  });
+
+  it('approve 档 + confirm-pending 发 interject → 放行（审批挂起时 loop 仍持本轮）', async () => {
+    const { security } = makeSecurity({ tier: 'approve' });
+    const interjectCalls: Array<{ sid: string; text: string }> = [];
+    const { ports, delivered } = makePorts({
+      phaseOf: () => 'confirm-pending',
+      snapshot: () => ({ state: { phase: 'running' }, rounds: [], pendingQueue: [] }),
+      interjectSession: async (sid, text) => {
+        interjectCalls.push({ sid, text });
+        return 'queued';
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-ij-confirm',
+      sid: 's1',
+      kind: 'interject',
+      p: { text: '补充' },
+    });
+    expect((await client.next<{ t: string }>()).t).toBe('evt');
+    expect(interjectCalls).toEqual([{ sid: 's1', text: '补充' }]);
+    expect(delivered).toHaveLength(0);
+  });
+
+  it('interject 空正文 → 写坏：断开连接且不触达插话端口', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    let calls = 0;
+    const { ports } = makePorts({
+      phaseOf: () => 'running',
+      interjectSession: async () => {
+        calls++;
+        return 'queued';
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'u-ij-bad',
+      sid: 's1',
+      kind: 'interject',
+      p: { text: '   ' },
+    });
+    await client.waitClosed();
+    expect(calls).toBe(0);
   });
 
   it('改档后同一连接的下一条 answer 生效（桥每次命令实时查 tierOf）', async () => {

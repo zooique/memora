@@ -11,8 +11,10 @@
  * （它们是队列投影的一对，与运行控制共享的只是「停止会丢弃排队插话」这一个调用点）。
  */
 import * as vscode from 'vscode';
-import type { Agent, AgentChunk, ProcessEvent } from '@zooique/memora';
+import { LOOP_CONSTANTS, type Agent, type AgentChunk, type ProcessEvent } from '@zooique/memora';
 import { toNoticeText } from '../../extension/host/noticeText.js';
+import { interjectUnsavedNotice, limitNotice } from '../../extension/host/windowNotices.js';
+import { interjectEcho } from '../helpers/interjectEcho.js';
 import type { ExtensionToWebviewMessage } from '../../shared/protocol.js';
 import {
   ANSWER_SESSION_QUESTION_TOOL_NAME,
@@ -55,6 +57,15 @@ export interface RunControlAsk {
   abandonOnStop(): Promise<boolean>;
 }
 
+/**
+ * 一次插话尝试的结果（内核三态 + 本域补充的「没有可插话的活轮」）
+ *
+ * `not-running` 是**本域**判出的事实：没有在跑的流就没有 step 边界能消费插话；
+ * 此时绝不静默当成功、也绝不转成 `send` 新开一轮（远程桥据此回 `not_running`）。
+ */
+export type InterjectRunOutcome =
+  'queued' | 'queued-unpersisted' | 'rejected-limit' | 'not-running';
+
 /** 运行控制域的注入面（唯一构造点 = 面板字段初始化处） */
 export interface ChatRunControlOpsDeps {
   /** 向 webview 投递协议消息（面板 `post` 单点；带 `sessionId` 时按该会话路由到绑定它的视图） */
@@ -82,8 +93,8 @@ export interface ChatRunControlOpsDeps {
     sessionId?: string,
     seed?: FlowSeed,
   ) => Promise<void>;
-  /** 重投影待发送队列（`force` = 绕长度守卫，停止路径必须无条件推相位） */
-  syncPendingQueue: (force?: boolean) => void;
+  /** 重投影待发送队列（`force` = 绕长度守卫，停止路径必须无条件推相位；带 `sessionId` 时投该会话） */
+  syncPendingQueue: (force?: boolean, sessionId?: string) => void;
   /** 丢弃排队插话的可见信号（先读后丢，由面板提供；带 `sessionId` 时投给该会话的视图） */
   postPendingDiscarded: (items: readonly string[], sessionId?: string) => void;
   /**
@@ -103,6 +114,13 @@ export interface ChatRunControlOps {
   handleStop(sessionId?: string): Promise<boolean>;
   handlePause(sessionId?: string): void;
   resumeInput(sessionId?: string): Promise<void>;
+  /**
+   * 向该会话的在途轮插话（PC 输入框流式补充与远程桥 `interject` 的**同一实现**）
+   *
+   * 落内核 `agent.interject()`：入队 + 交互补充落盘 + 回执 / 待发送队列投影；
+   * 不 abort 旧流、不新开轮。非运行态返回 `not-running`，由调用方如实处理。
+   */
+  interjectInput(sessionId: string, input: string): Promise<InterjectRunOutcome>;
   /** 主控停止入口（工具 `stop_work_session`）：与用户点停止同一条路径，只多一层调用方门禁 */
   stopHostedSession: (
     callingSessionId: string,
@@ -180,7 +198,11 @@ export interface ChatRunControlOps {
  */
 export type HostedRunControlOps = Pick<
   ChatRunControlOps,
-  'stopHostedSession' | 'pauseHostedSession' | 'resumeHostedSession' | 'handleStop'
+  | 'stopHostedSession'
+  | 'pauseHostedSession'
+  | 'resumeHostedSession'
+  | 'handleStop'
+  | 'interjectInput'
 >;
 
 /**
@@ -362,6 +384,54 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
           targetId,
         );
       }
+    },
+
+    /**
+     * 运行中插话：把补充输入交给内核队列，下一 step 边界注入（不新开轮、不触发确认）
+     *
+     * 判据与 PC 输入框的流式补充同源：`runtime.streaming` 为真才有 step 边界消费插话。
+     * 三态受理结果原样透传内核（`queued` / `queued-unpersisted` / `rejected-limit`），
+     * 另补 `not-running`——远程桥据此回显式错误，绝不静默当成功、绝不转成 `send`。
+     */
+    async interjectInput(sessionId: string, input: string): Promise<InterjectRunOutcome> {
+      const runtime = deps.runtimeFor(sessionId);
+      if (!runtime.streaming || !runtime.abortController) return 'not-running';
+      const agent = deps.getAgent(sessionId);
+      if (!agent) return 'not-running';
+      // 三态真源在内核：'rejected-limit' 零入队零落盘；'queued-unpersisted'=已生效但历史未写
+      const acceptedAt = new Date().toISOString();
+      const outcome = await agent.interject(input);
+      if (outcome === 'rejected-limit') {
+        void vscode.window.showWarningMessage(
+          limitNotice(LOOP_CONSTANTS.MAX_PENDING_INTERJECTIONS),
+        );
+        return 'rejected-limit';
+      }
+      if (outcome === 'queued-unpersisted') {
+        deps.post(
+          { type: 'error', message: interjectUnsavedNotice(), category: 'unknown' },
+          sessionId,
+        );
+      }
+      // 入队受理即投回执（同一次落盘事实的投影）
+      deps.post(interjectEcho(input, acceptedAt, agent.currentRoundId()), sessionId);
+      if (agent.isPausePending()) {
+        agent.cancelPauseRequest();
+        // 暂停覆盖取消由 turn_update 补推（骨架回 running）
+        deps.postTurnUpdate(sessionId);
+      }
+      // 竞态兜底：pause 已被 step 边界消费、而运行态未复位的毫秒窗口内入队的插话
+      // 无 step 边界可消费 ⇒ 立即 resume 驱动它被注入
+      if (agent.sessionManager?.status === 'paused') {
+        await deps.runFlow(
+          (signal) => agent.resumeExecution(undefined, signal, 'supplement'),
+          sessionId,
+        );
+        return outcome;
+      }
+      // 待发送区按本流会话投影（后台会话同样要投，否则入队快照到不了绑定视图）
+      deps.syncPendingQueue(false, sessionId);
+      return outcome;
     },
 
     /**

@@ -80,6 +80,7 @@ function interjectAgentStub(items: string[]): Agent {
 
 interface HostCast {
   _agent: Agent;
+  _currentSessionId: string;
   _view: unknown;
   _sessionAgents: Map<string, Agent>;
   /** 视图路由替身：只认 sid 绑定，捕获按会话投影的帧 */
@@ -98,6 +99,13 @@ interface HostCast {
     attachments?: unknown,
     sessionId?: string,
   ): Promise<void>;
+  /** 远程桥插话入口（运行控制域窄面，与 sendInput 的流式分支同一实现） */
+  hostedRunControl: {
+    interjectInput(
+      sessionId: string,
+      input: string,
+    ): Promise<'queued' | 'queued-unpersisted' | 'rejected-limit' | 'not-running'>;
+  };
   syncPendingQueue(force?: boolean, sessionId?: string): void;
 }
 
@@ -262,5 +270,49 @@ describe('插话吸收时上屏 · 宿主出口（chatPanel）', () => {
       .filter((m) => m.type === 'turn_update' && m.pendingQueue !== undefined)
       .map((m) => m.pendingQueue);
     expect(snapshots).toEqual([['跨会话补充'], []]);
+  });
+});
+
+describe('远程桥插话入口 · interjectInput', () => {
+  it('非运行态 → not-running：零入队、零回执（不静默当已发送）', async () => {
+    const items: string[] = [];
+    const h = setup(items);
+    // runtime 默认 streaming=false：没有可在下一 step 边界消费插话的活轮
+    await expect(
+      h.cast.hostedRunControl.interjectInput(h.cast._currentSessionId, '补充'),
+    ).resolves.toBe('not-running');
+    expect(items).toEqual([]);
+    expect(h.posted.find((m) => m.type === 'user' && m.echo === 'enqueued')).toBeUndefined();
+  });
+
+  it('运行中 → queued：入队一次 + 回执，且不调用 chat（不新开轮）', async () => {
+    const items: string[] = [];
+    const h = setup(items);
+    const chatSpy = vi.fn();
+    (h.cast._agent as unknown as { chat: unknown }).chat = chatSpy;
+    h.cast.runtimeFor().streaming = true;
+    h.cast.runtimeFor().abortController = new AbortController();
+    await expect(
+      h.cast.hostedRunControl.interjectInput(h.cast._currentSessionId, '排队中的补充'),
+    ).resolves.toBe('queued');
+    // 插话落的是内核队列（下一 step 边界消费），不是新开一轮 chat()
+    expect(items).toEqual(['排队中的补充']);
+    expect(chatSpy).not.toHaveBeenCalled();
+    const echo = h.posted.find((m) => m.type === 'user' && m.echo === 'enqueued');
+    expect(echo).toBeDefined();
+    expect(echo!.text).toBe('排队中的补充');
+  });
+
+  it('内核满员 → rejected-limit：原样透传，零回执零上屏', async () => {
+    const items: string[] = [];
+    const h = setup(items);
+    (h.cast._agent as unknown as { interject: unknown }).interject = async () =>
+      'rejected-limit' as const;
+    h.cast.runtimeFor().streaming = true;
+    h.cast.runtimeFor().abortController = new AbortController();
+    await expect(
+      h.cast.hostedRunControl.interjectInput(h.cast._currentSessionId, '补充'),
+    ).resolves.toBe('rejected-limit');
+    expect(h.posted.find((m) => m.type === 'user' && m.echo === 'enqueued')).toBeUndefined();
   });
 });

@@ -42,7 +42,7 @@ import type { WebviewToExtensionMessage } from '../../../shared/protocol.js';
 import type { SessionViewProjection } from '../../../shared/sessionProjection.js';
 import type { PendingLiveRound } from '../../../shared/turnProjection.js';
 import { remotePhaseOf, type RemotePhase } from './remoteCommandPolicy.js';
-import type { RemoteStopOutcome } from './remoteCommandRouter.js';
+import type { RemoteInterjectOutcome, RemoteStopOutcome } from './remoteCommandRouter.js';
 import {
   DEFAULT_REMOTE_CAPS,
   REMOTE_CAP_FS,
@@ -160,6 +160,19 @@ export interface RemoteBridgeHostDeps {
    * 否则手机会在未装配 / 跨窗口时收到一个假成功。
    */
   stopSession?: (sessionId: string) => Promise<RemoteStopOutcome>;
+
+  /**
+   * 按 sid 向该会话的在途轮插话（`cmd.kind:'interject'` 的宿主落点）
+   *
+   * 实现方 = 装配点（extension.ts）的组合：先问本窗口是否装配了该会话实例
+   * （`AgentRegistry.get`，只读探视、不触发装配），再交给运行控制域的插话执行面。
+   * 结果语义见 `RemoteInterjectOutcome`：运行中入队 → queued / queued-unpersisted，
+   * 满员 → rejected-limit，本轮已收场 → not-running，未装配 → not-here。
+   *
+   * 缺省 = 未接线：端口回 `not-here`（fail-closed）——绝不把「不知道」当「已入队」，
+   * 否则手机会看到一条从未进入任何队列的「已发送」。
+   */
+  interjectSession?: (sessionId: string, text: string) => Promise<RemoteInterjectOutcome>;
 
   /**
    * 角色包列表投影（跨会话只读；手机「＋」建会话前取）
@@ -489,6 +502,8 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
       panel.answerConfirm(sessionId, requestId, approved),
     // 停止：装配点已把「本窗口是否装配 + handleStop 布尔」折成三态；未接线时 fail-closed
     stopSession: deps.stopSession ?? (async () => 'not-here' as const),
+    // 插话：落运行控制域的在途轮；未接线时 fail-closed（不静默当已入队）
+    interjectSession: deps.interjectSession ?? (async () => 'not-here' as const),
     // 在途审批快照：订阅时补发审批卡（审批真源仍在 ConfirmCoordinator）
     pendingConfirm: (sessionId) => panel.pendingConfirm(sessionId),
     // 手机「＋」建会话：id 由宿主生成（身份归上游，手机不得自造 / 差分反推），

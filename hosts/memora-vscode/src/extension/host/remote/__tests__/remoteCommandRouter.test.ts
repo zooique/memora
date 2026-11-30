@@ -7,11 +7,14 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  routeInterjectCommand,
   routeRemoteCommand,
   routeStopCommand,
   type RemoteCommandPorts,
   type RemoteInputCommand,
   type RemoteInputMessage,
+  type RemoteInterjectOutcome,
+  type RemoteInterjectPorts,
   type RemoteStopOutcome,
   type RemoteStopPorts,
 } from '../remoteCommandRouter.js';
@@ -220,5 +223,102 @@ describe('routeStopCommand — 停止控制路由', () => {
     await expect(routeStopCommand('s-a', h.value)).resolves.toEqual({ ok: true });
     await expect(routeStopCommand('s-a', h.value)).resolves.toEqual({ ok: true });
     expect(h.calls).toEqual(['s-a', 's-a']);
+  });
+});
+
+/**
+ * 插话端口的可变桩：记录 (sid, text)，返回预设受理事实
+ *
+ * @param outcome 本次插话的宿主事实
+ * @param overrides 只改需要的端口成员（相位 / 定址）
+ */
+function interjectPorts(
+  outcome: RemoteInterjectOutcome,
+  overrides: Partial<RemoteInterjectPorts> = {},
+) {
+  const calls: Array<{ sid: string; text: string }> = [];
+  const value: RemoteInterjectPorts = {
+    hasSession: (sid: string) => sid === 's-a',
+    phaseOf: () => 'running',
+    interjectSession: async (sid: string, text: string) => {
+      calls.push({ sid, text });
+      return outcome;
+    },
+    ...overrides,
+  };
+  return { value, calls };
+}
+
+describe('routeInterjectCommand — 插话控制路由', () => {
+  it('会话不存在 → no_session，且不触达 interjectSession', async () => {
+    const h = interjectPorts('queued');
+    await expect(
+      routeInterjectCommand({ kind: 'interject', text: '补充' }, 's-missing', h.value),
+    ).resolves.toEqual({ ok: false, code: 'no_session' });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  // idle / 各 waiting 相位：没有可插话的活轮次 ⇒ 相位表回 stale_phase，且不触达宿主
+  it.each<RemotePhase>(['idle', 'waiting-ask', 'waiting-pause'])(
+    'interject @ 相位 %s → stale_phase，且不触达 interjectSession',
+    async (phase) => {
+      const h = interjectPorts('queued', { phaseOf: () => phase });
+      await expect(
+        routeInterjectCommand({ kind: 'interject', text: '补充' }, 's-a', h.value),
+      ).resolves.toEqual({ ok: false, code: 'stale_phase' });
+      expect(h.calls).toHaveLength(0);
+    },
+  );
+
+  it.each<RemotePhase>(['running', 'confirm-pending'])(
+    'interject @ 相位 %s → 放行，正文原样交给宿主一次',
+    async (phase) => {
+      const h = interjectPorts('queued', { phaseOf: () => phase });
+      await expect(
+        routeInterjectCommand({ kind: 'interject', text: '  补充  ' }, 's-a', h.value),
+      ).resolves.toEqual({ ok: true });
+      // 桥层零加工：空格不 trim（正文判据归载荷层与内核）
+      expect(h.calls).toEqual([{ sid: 's-a', text: '  补充  ' }]);
+    },
+  );
+
+  it('queued-unpersisted 仍算受理（已生效、仅历史未写）→ ok', async () => {
+    const h = interjectPorts('queued-unpersisted');
+    await expect(
+      routeInterjectCommand({ kind: 'interject', text: '补充' }, 's-a', h.value),
+    ).resolves.toEqual({ ok: true });
+  });
+
+  it('rejected-limit → busy（队列满，重试无用，不新造错误码）', async () => {
+    const h = interjectPorts('rejected-limit');
+    await expect(
+      routeInterjectCommand({ kind: 'interject', text: '补充' }, 's-a', h.value),
+    ).resolves.toEqual({ ok: false, code: 'busy' });
+  });
+
+  it('not-running → not_running（执行期相位已变，不静默成功、不转 send）', async () => {
+    const h = interjectPorts('not-running');
+    await expect(
+      routeInterjectCommand({ kind: 'interject', text: '补充' }, 's-a', h.value),
+    ).resolves.toEqual({ ok: false, code: 'not_running' });
+  });
+
+  it('not-here → no_session（本窗口未装配）', async () => {
+    const h = interjectPorts('not-here');
+    await expect(
+      routeInterjectCommand({ kind: 'interject', text: '补充' }, 's-a', h.value),
+    ).resolves.toEqual({ ok: false, code: 'no_session' });
+  });
+
+  it('一条命令只触达一次（桥不重复投递；同文本两条是两次独立用户动作，去重/限额归内核）', async () => {
+    const h = interjectPorts('queued');
+    await routeInterjectCommand({ kind: 'interject', text: '同一句' }, 's-a', h.value);
+    expect(h.calls).toHaveLength(1);
+    await routeInterjectCommand({ kind: 'interject', text: '同一句' }, 's-a', h.value);
+    // 两条独立命令 = 两次触达；桥层不造内容去重（内核 `loop.interject` 无去重）
+    expect(h.calls).toEqual([
+      { sid: 's-a', text: '同一句' },
+      { sid: 's-a', text: '同一句' },
+    ]);
   });
 });

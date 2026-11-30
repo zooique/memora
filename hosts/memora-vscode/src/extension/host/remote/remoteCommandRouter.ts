@@ -63,8 +63,8 @@ export type RemoteInputMessage = Extract<WebviewToExtensionMessage, { type: 'inp
  * 用判别联合而不是 `{ command, input }` 两字段：`kind` 只写一次，
  * 相位查表与投递必然指向同一条命令，杜绝「按 send 查表、投递 answer」的错配。
  * 其余命令各有落点：`confirm_answer` 走 `routeConfirmAnswer`（裁决面），
- * `stop` 走 `routeStopCommand`（运行控制面）；只剩 `interject` / `pause` /
- * `remove_pending_item` / `clear_pending_queue` 四条未接入（桥直接回 `forbidden`）。
+ * `stop` 走 `routeStopCommand`、`interject` 走 `routeInterjectCommand`（运行控制面）；
+ * 只剩 `pause` / `remove_pending_item` / `clear_pending_queue` 三条未接入（桥直接回 `forbidden`）。
  */
 export type RemoteInputCommand =
   | {
@@ -164,6 +164,42 @@ export interface RemoteStopPorts {
 }
 
 /**
+ * 插话命令（`cmd.kind:'interject'`，载荷只有一段文本）
+ *
+ * 与三条 input 命令、`confirm_answer`、`stop` 都分开：插话落到宿主**运行控制域**的
+ * `agent.interject()`（内核 `loop.pendingInterjections` 是唯一队列真源），既不是 input 消息
+ * （webview input kind 没有 interject，伪装成 send 会走新轮 chat 或撞 running=busy），
+ * 也不是审批裁决。故单列一个控制命令形状，只带正文。
+ */
+export interface InterjectCommand {
+  readonly kind: 'interject';
+  readonly text: string;
+}
+
+/**
+ * 宿主对一次插话请求的事实（由注入端口给出，桥只映射）
+ *
+ * - `queued`：已入队且已写入当前轮历史（内核 `'queued'`）；
+ * - `queued-unpersisted`：已入队生效、但历史未写入（内核 `'queued-unpersisted'`）——仍是受理；
+ * - `rejected-limit`：待注入插话满员，零入队零落盘（内核 `'rejected-limit'`）；
+ * - `not-running`：执行时该会话已没有活的在途轮（相位判 running 后本轮刚收场的竞态）——
+ *   必须如实报错，**不得**静默当成功，也**不得**转成 `send` 新开一轮；
+ * - `not-here`：本窗口未装配该会话实例（跨窗口 / 未加载）——映射 `no_session`。
+ */
+export type RemoteInterjectOutcome =
+  'queued' | 'queued-unpersisted' | 'rejected-limit' | 'not-running' | 'not-here';
+
+/** 插话路由的宿主端口（实现必须复用运行控制域的插话执行面，不另造队列） */
+export interface RemoteInterjectPorts {
+  /** 会话是否存在且已装配（定址判据的唯一来源，与其他路由同一份） */
+  hasSession: (sessionId: string) => boolean;
+  /** 该会话当前相位（同一份 `remotePhaseOf`；插话列只放行 running / confirm-pending） */
+  phaseOf: (sessionId: string) => RemotePhase;
+  /** 执行插话并给出事实（`not-here` = 本窗口未装配） */
+  interjectSession: (sessionId: string, text: string) => Promise<RemoteInterjectOutcome>;
+}
+
+/**
  * 路由一条停止命令
  *
  * 三段与 `routeConfirmAnswer` 同构（定址 → 查相位表 → 落到专有投递面），差别只在
@@ -190,6 +226,48 @@ export async function routeStopCommand(
     return { ok: false, code: REMOTE_COMMAND_CODES.NO_SESSION };
   }
   return { ok: true };
+}
+
+/**
+ * 路由一条插话命令
+ *
+ * 三段与 `routeStopCommand` 同构（定址 → 查相位表 → 落到专有执行面），差别只在最后一段是
+ * `interjectSession`。相位表仍复用 `evaluateRemoteCommand`（`interject` 列只放行 running /
+ * confirm-pending，idle 与各 waiting 相位回 `stale_phase`），不在本文件另写一份判据。
+ *
+ * 结果映射（逐条有意，不折叠）：
+ *   - `queued` / `queued-unpersisted` → `ok`：内核已入队，下一 step 边界消费（未落盘仍生效）；
+ *   - `rejected-limit` → `busy`：队列满，重试也无用（等下一步消费）；固定码集里没有
+ *     「已满」格，不新增第二码，用 `busy` 表达「本刻不受理、稍后再来」；
+ *   - `not-running` → `not_running`：执行期相位已变（本轮刚收场），如实报错；
+ *   - `not-here` → `no_session`：本窗口未装配该会话实例。
+ *
+ * @param command   已解析的插话命令（正文原样搬运，不 trim —— 空正文已在载荷层判写坏）
+ * @param sessionId 目标会话（桥从 `cmd.sid` 取，不改写）
+ * @param ports     宿主注入的三个窄接口
+ */
+export async function routeInterjectCommand(
+  command: InterjectCommand,
+  sessionId: string,
+  ports: RemoteInterjectPorts,
+): Promise<RemoteCommandDecision> {
+  if (!ports.hasSession(sessionId)) {
+    return { ok: false, code: REMOTE_COMMAND_CODES.NO_SESSION };
+  }
+  const verdict = evaluateRemoteCommand(command.kind, ports.phaseOf(sessionId));
+  if (!verdict.allow) return { ok: false, code: verdict.code };
+  const outcome = await ports.interjectSession(sessionId, command.text);
+  switch (outcome) {
+    case 'queued':
+    case 'queued-unpersisted':
+      return { ok: true };
+    case 'rejected-limit':
+      return { ok: false, code: REMOTE_COMMAND_CODES.BUSY };
+    case 'not-running':
+      return { ok: false, code: REMOTE_COMMAND_CODES.NOT_RUNNING };
+    case 'not-here':
+      return { ok: false, code: REMOTE_COMMAND_CODES.NO_SESSION };
+  }
 }
 
 /**

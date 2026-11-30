@@ -47,10 +47,8 @@ import * as pinned from '../../extension/host/pinnedContext.js';
 // 文件改动条确认/回退分流已外置到 helpers/fileChangeDispatch（腾 max-lines 行）；
 // 命令 id 真源仍在 fileChangeView，由该 helper 统一 import，本文件不再直引。
 import { dispatchFileChangeAction } from '../helpers/fileChangeDispatch.js';
-import { interjectEcho } from '../helpers/interjectEcho.js';
 import {
   resolveContextWindow,
-  LOOP_CONSTANTS,
   type Agent,
   type AgentChunk,
   type AgentEventMap,
@@ -70,10 +68,6 @@ import {
   buildRoundChangedFilesField,
   createRoundChangedFilesCollector,
 } from '../helpers/roundChangedFiles.js';
-
-/** 插话条数上限提示文案用值：直接消费内核真源（webview 侧无法 import 内核包，
- *  其 shared/constants.ts 同名常量是本值的镜像，由 chatPanelInput 守卫测试锁同值） */
-const INTERJECT_LIMIT = LOOP_CONSTANTS.MAX_PENDING_INTERJECTIONS;
 
 /**
  * 目录快照遍历时跳过的目录 → 已随扫描实现整批外置到 `extension/host/workspaceTextScan.ts`
@@ -153,9 +147,7 @@ import {
 import { alignKernelSessionTo } from '../helpers/sessionStartupAlign.js';
 import { toNoticeText } from '../../extension/host/noticeText.js';
 import {
-  limitNotice,
   flowError,
-  interjectUnsavedNotice,
 } from '../../extension/host/windowNotices.js';
 import {
   readSessionRolePackName,
@@ -472,7 +464,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     currentSessionId: () => this.getCurrentSessionId(),
     isManaged: (id) => this.sessionModes.isManaged(id),
     runFlow: (factory, sessionId, seed) => this.runFlow(factory, seed, sessionId),
-    syncPendingQueue: (force) => this.syncPendingQueue(force),
+    syncPendingQueue: (force, sessionId) => this.syncPendingQueue(force, sessionId),
     postPendingDiscarded: (items, sessionId) =>
       this.postPendingDiscardedFor(sessionId ?? this._currentSessionId, items),
     onUserStopped: (_agent, roundId, sessionId) => {
@@ -3025,38 +3017,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     }
     // 无缝插话（SSOT）：生成中 Enter 补充 → agent.interject() 排队，内核下一 step 边界并入为
     // user 消息续跑（不 abort 旧流、不新开 chat）；pausePending 窗口发补充 = interject + 取消暂停。
+    // 实现收口到运行控制域 interjectInput（远程桥命中同一方法，不另写一份插话语义）。
     if (this.runtimeFor(sessionId).streaming && this.runtimeFor(sessionId).abortController) {
-      // 三态裁决真源在内核：'rejected-limit' 零入队零落盘（须提示）；'queued-unpersisted'=已生效但历史未写（勿诱导重发，重发即双执行）
-      const acceptedAt = new Date().toISOString();
-      const outcome = await agent.interject(input);
-      if (outcome === 'rejected-limit')
-        return void vscode.window.showWarningMessage(limitNotice(INTERJECT_LIMIT));
-      if (outcome === 'queued-unpersisted')
-        this.postToSession(sessionId, {
-          type: 'error',
-          message: interjectUnsavedNotice(),
-          category: 'unknown',
-        });
-      // 入队受理即投回执（同一次落盘事实的投影）；拒收 / 落盘失败分支已在上方
-      this.postToSession(sessionId, interjectEcho(input, acceptedAt, agent.currentRoundId()));
-      if (agent.isPausePending()) {
-        agent.cancelPauseRequest();
-        // 暂停覆盖取消由 turn_update 补推（骨架回 running）
-        this.postTurnUpdateFor(sessionId);
-      }
-      // 竞态兜底（配合 consumeFlow paused 分支 break）：pause 已被 step 边界消费、而运行态
-      // 未复位的毫秒窗口内入队的 interject 无 step 边界可消费 ⇒ 立即 resume 驱动它被注入。
-      if (agent.sessionManager?.status === 'paused') {
-        await this.runFlow(
-          (signal) => agent.resumeExecution(undefined, signal, 'supplement'),
-          undefined,
-          sessionId,
-        );
-        return;
-      }
-      // 待发送区按本流会话投影：助手窗会话（sid ≠ current）同样要投——否则入队快照到不了
-      // 绑定视图，消费后 webview diff 无 prev 可比对，补充气泡永不出现（关页重放才补齐）。
-      this.syncPendingQueue(false, sessionId);
+      await this._runOps.interjectInput(sessionId, input);
       return;
     }
     // ask 等待期：composer 的单条文本不是合法答题载荷——内核 answerQuestion 按序一对一，

@@ -34,6 +34,10 @@ import type { RemoteDeviceTier } from './remoteDevices.js';
  *   - `forbidden`：当前设备权限档不允许该命令（**档位层面**拒绝，见方案 §5.9 / §6.1）
  *     ——它不属于「相位表」的任何一格，但同属 `ch:'cmd'` 的固定错误码，故在此登记，
  *     避免桥自造字符串
+ *   - `not_running`：命令要求「该会话有活的在途轮」，而执行时该轮已收场 / 未在跑
+ *     （**执行期竞态**拒绝，如 `interject` 在相位判 running 后、真正入队前本轮已结束）。
+ *     与 `stale_phase` 的区别：后者由相位表在**裁决期**判出；本码是裁决通过后、执行面
+ *     复核「确实没有可插话的轮」时如实回报，绝不静默当成功，也绝不转成 `send` 新开一轮。
  *
  * ⚠️ 另外两个码不属于命令面，故**不在此登记**：`bad_passcode`（ctl 握手）、
  * `reset_required` 属传输/控制面，见方案 §5.3 与 §6.2。
@@ -45,6 +49,7 @@ export const REMOTE_COMMAND_CODES = {
   BUSY: 'busy',
   IN_FLIGHT: 'in_flight',
   FORBIDDEN: 'forbidden',
+  NOT_RUNNING: 'not_running',
 } as const;
 
 /** 远程命令错误码类型（由常量对象派生，禁止调用点自写字面量） */

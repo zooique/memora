@@ -23,8 +23,9 @@
  *   - 握手层：`phoneFp` 必须与 TLS 指纹一致；未配对需一次性口令 + PC 人工批准；
  *   - 命令层：设备权限档由 `security.tierOf` 决定，档位门查 `evaluateTierGate`；
  *     **本轮已接入** `answer` / `send` / `resume`（落 `handleInput`）、`confirm_answer`
- *     （落 `ConfirmCoordinator.answerFor`，M3 审批裁决）与 `stop`（落运行控制域 `handleStop`）；
- *     其余四条（`interject` / `pause` / `remove_pending_item` / `clear_pending_queue`）
+ *     （落 `ConfirmCoordinator.answerFor`，M3 审批裁决）、`stop`（落运行控制域 `handleStop`）
+ *     与 `interject`（落运行控制域插话执行面，下一 step 边界消费）；
+ *     其余三条（`pause` / `remove_pending_item` / `clear_pending_queue`）
  *     虽在档位表内，但宿主尚无按 sid 的落点 ⇒ 一律回 `forbidden`
  *     （**未接入**，不是相位/档位拒绝）；
  *   - 会话生命周期：ctl 帧 `session_create`（跨会话，不属 `cmd.kind`）已接入，与 `send` 同档，
@@ -39,6 +40,7 @@ import type { Server as HttpsServer } from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import {
   routeConfirmAnswer,
+  routeInterjectCommand,
   routeRemoteCommand,
   routeStopCommand,
   type ConfirmAnswerCommand,
@@ -46,6 +48,7 @@ import {
   type RemoteImageProposal,
   type RemoteInputCommand,
   type RemoteInputMessage,
+  type RemoteInterjectOutcome,
   type RemoteStopOutcome,
 } from './remoteCommandRouter.js';
 // 载荷解析外置（守 max-lines；判据只此一份，见文件头）
@@ -181,6 +184,15 @@ export interface RemoteBridgePorts {
    * 三态语义见 `RemoteStopOutcome`：已收场是幂等成功，未装配必须如实报错。
    */
   stopSession: (sessionId: string) => Promise<RemoteStopOutcome>;
+  /**
+   * 按 sid 向**该会话的在途轮**插话（`cmd.kind:'interject'` 的落点）
+   *
+   * 实现必须复用运行控制域的插话执行面（`agent.interject()` 的既有语义：入队 + 交互补充落盘 +
+   * 回执 / 待发送队列投影），**不另造队列、不在桥里判断内容**。
+   * 结果五态见 `RemoteInterjectOutcome`：`not-running` 必须如实报错（相位判 running 后本轮刚
+   * 收场的竞态），绝不静默当成功、也绝不转成 `send` 新开一轮。
+   */
+  interjectSession: (sessionId: string, text: string) => Promise<RemoteInterjectOutcome>;
   /**
    * 该会话在途审批快照（`count` 角标用；`requestId`/`label` 订阅补发用）
    *
@@ -1113,11 +1125,12 @@ export class RemoteBridge {
    *   - 定址 + 相位 + 投递：全在 `routeRemoteCommand`，桥不自己再查一遍相位表，
    *     避免「桥一套、路由一套」的两份判据。
    *
-   * ⚠️ 未接入 ≠ 相位/档位拒绝：`interject / pause /
-   * remove_pending_item / clear_pending_queue` 在档位表内是允许的，但宿主尚无按 sid 的落点，
-   * 这里统一回 `forbidden`（固定错误码集合里没有「未实现」格，不新增码）。
+   * ⚠️ 未接入 ≠ 相位/档位拒绝：`pause / remove_pending_item / clear_pending_queue`
+   * 在档位表内是允许的，但宿主尚无按 sid 的落点，这里统一回 `forbidden`
+   * （固定错误码集合里没有「未实现」格，不新增码）。
    * `confirm_answer` 已接入（M3）：走 `routeConfirmAnswer` → `answerFor`。
    * `stop` 已接入：走 `routeStopCommand` → 运行控制域 `handleStop`（与输入 / 裁决都分开）。
+   * `interject` 已接入：走 `routeInterjectCommand` → 运行控制域插话执行面（见下）。
    */
   private async handleCommand(
     conn: ClientConnection,
@@ -1165,6 +1178,21 @@ export class RemoteBridge {
         this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
         return;
       }
+      if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
+      return;
+    }
+    // 插话同样是独立控制路由：落运行控制域的在途轮，不造 input、不转成 send
+    if (parsed.kind === 'interject') {
+      const decision = await routeInterjectCommand(parsed, sid, {
+        hasSession: (id) => this.ports.hasSession(id),
+        phaseOf: (id) => this.ports.phaseOf(id),
+        interjectSession: (id, text) => this.ports.interjectSession(id, text),
+      });
+      if (!decision.ok) {
+        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
+        return;
+      }
+      // 受理即回推该会话：手机据此看到待发送队列 / 回执，无需再发 sub
       if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
       return;
     }

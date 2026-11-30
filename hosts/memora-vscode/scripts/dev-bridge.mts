@@ -129,6 +129,11 @@ function makePorts(): RemoteBridgePorts {
     pendingConfirm: () => ({ count: 0 }),
     // 联调夹具没有活运行：停止按「已收场」回（幂等成功；真宿主才真正 abort）
     stopSession: async () => 'settled',
+    // 联调夹具没有活运行：插话如实回 not-running（不静默当已入队）；有活运行时只留痕
+    interjectSession: async (sessionId, text) => {
+      log(`interjectSession sid=${sessionId} text=${text}`);
+      return 'not-running' as const;
+    },
     // 联调夹具不落盘：新建会话只留痕并报失败（真宿主才真正建）
     createSession: async ({ title, role }) => {
       log(`createSession title=${title ?? ''} role=${role ?? ''}`);

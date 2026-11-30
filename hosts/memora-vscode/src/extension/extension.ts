@@ -829,6 +829,12 @@ export function activate(context: vscode.ExtensionContext): void {
           ? 'stopped'
           : 'settled'
         : 'not-here',
+    // 手机插话：落点 = 面板运行控制域的插话执行面（`agent.interject()` 既有语义，与 PC 流式补充同一条）。
+    // 本窗口未装配该会话如实回 `not-here`（跨窗口 / 未加载），绝不静默当已入队。
+    interjectSession: async (sessionId: string, text: string) =>
+      agentRegistry.get(sessionId)
+        ? chatProvider.hostedRunControl.interjectInput(sessionId, text)
+        : ('not-here' as const),
   };
   /** 桥实例变化后统一重接推送口；停桥必须清掉旧闭包，不能让已关闭实例留在回调链上 */
   const attachRemoteBridgeCallbacks = (): void => {
