@@ -90,4 +90,112 @@ describe('remoteSnapshotTrim — TrimmedRound', () => {
     const trimmed = trimRound(round);
     expect(trimmed.changedFiles).toEqual(['src/a.ts', 'lib/b.dart']);
   });
+
+  it('派发记录（dispatchedTo）从裁剪前的完整事件解析：事件被裁光仍随帧下发', () => {
+    // 派发事件在最前面，其后 60 条填充事件 ⇒ 派发事件会全部被尾部 50 条裁掉。
+    const filler = Array.from({ length: TRIMMED_RECENT_EVENTS + 10 }, (_, i) => ({
+      type: 'narrate',
+      seq: i + 3,
+      ts: 't',
+      payload: {},
+    }));
+    const round = {
+      ...makeRound(0, 0),
+      processEvents: [
+        {
+          type: 'tool_start',
+          seq: 1,
+          ts: 't',
+          payload: {
+            name: 'send_to_session',
+            toolCallId: 'c1',
+            args: JSON.stringify({ sid: 'w-1', text: '接着写' }),
+          },
+        },
+        {
+          type: 'tool_result',
+          seq: 2,
+          ts: 't',
+          payload: {
+            name: 'send_to_session',
+            toolCallId: 'c1',
+            ok: true,
+            summary: '{"ok":true,"accepted":true}',
+          },
+        },
+        ...filler,
+      ],
+    } as unknown as RoundView;
+    const trimmed = trimRound(round);
+    // 事件里已看不到任何派发工具（被裁），但记录仍在
+    expect(
+      trimmed.processEvents?.some((ev) => (ev as { type?: string }).type === 'tool_start'),
+    ).toBe(false);
+    expect(trimmed.dispatchedTo).toEqual([{ sid: 'w-1', via: 'delegate', text: '接着写' }]);
+    expect(trimmed.truncated).toEqual({ processEvents: 12, assistantLog: 0 });
+  });
+
+  it('无派发 / 业务未受理：不带 dispatchedTo 键', () => {
+    const plain = trimRound(makeRound(2, 0));
+    expect('dispatchedTo' in plain).toBe(false);
+    const rejected = trimRound({
+      ...makeRound(0, 0),
+      processEvents: [
+        {
+          type: 'tool_start',
+          seq: 1,
+          ts: 't',
+          payload: {
+            name: 'send_to_session',
+            toolCallId: 'c1',
+            args: JSON.stringify({ sid: 'w-1', text: '派活' }),
+          },
+        },
+        {
+          type: 'tool_result',
+          seq: 2,
+          ts: 't',
+          payload: {
+            name: 'send_to_session',
+            toolCallId: 'c1',
+            ok: true,
+            summary: '{"ok":false,"code":"E_BUSY"}',
+          },
+        },
+      ],
+    } as unknown as RoundView);
+    expect('dispatchedTo' in rejected).toBe(false);
+  });
+
+  it('§6.8 关闭过程事件明细时，派发记录仍随帧下发（记录不是过程事件明细）', () => {
+    const round = {
+      ...makeRound(0, 0),
+      processEvents: [
+        {
+          type: 'tool_start',
+          seq: 1,
+          ts: 't',
+          payload: {
+            name: 'create_session',
+            toolCallId: 'c1',
+            args: JSON.stringify({ text: '开个会话' }),
+          },
+        },
+        {
+          type: 'tool_result',
+          seq: 2,
+          ts: 't',
+          payload: {
+            name: 'create_session',
+            toolCallId: 'c1',
+            ok: true,
+            summary: '{"ok":true,"sid":"w-2"}',
+          },
+        },
+      ],
+    } as unknown as RoundView;
+    const trimmed = trimRound(round, false);
+    expect('processEvents' in trimmed).toBe(false);
+    expect(trimmed.dispatchedTo).toEqual([{ sid: 'w-2', via: 'create', text: '开个会话' }]);
+  });
 });

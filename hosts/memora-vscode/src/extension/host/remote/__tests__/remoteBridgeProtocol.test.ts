@@ -537,6 +537,50 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
     ) as { p: { rounds: Array<Record<string, unknown>> } };
     expect('processEvents' in degraded.p.rounds[0]!).toBe(false);
   });
+
+  it('快照随帧下发每轮派发记录（dispatchedTo）：过程事件明细被关闭时也保留', () => {
+    // 记录来自本轮完整的 tool_start + tool_result（create_session 受理成功），
+    // 不是手机从被裁的事件流水里现场猜的锚点。
+    const snapshot = {
+      state: { phase: 'settled' },
+      rounds: [
+        {
+          id: 'r1',
+          processEvents: [
+            {
+              type: 'tool_start',
+              seq: 1,
+              ts: 't1',
+              payload: {
+                name: 'create_session',
+                toolCallId: 'c1',
+                args: JSON.stringify({ text: '写第一章' }),
+              },
+            },
+            {
+              type: 'tool_result',
+              seq: 2,
+              ts: 't2',
+              payload: {
+                name: 'create_session',
+                toolCallId: 'c1',
+                ok: true,
+                summary: '{"ok":true,"sid":"w-1"}',
+              },
+            },
+          ],
+        },
+      ],
+      pendingQueue: [],
+    } as unknown as SnapshotPayload;
+    const frame = JSON.parse(
+      serializeBridgeFrame(buildSnapshotFrame('s', snapshot, { includeProcessEvents: false })),
+    ) as { p: { rounds: Array<Record<string, unknown>> } };
+    expect(frame.p.rounds[0]!.dispatchedTo).toEqual([
+      { sid: 'w-1', via: 'create', text: '写第一章' },
+    ]);
+    expect('processEvents' in frame.p.rounds[0]!).toBe(false);
+  });
 });
 
 describe('buildSessionListOkFrame — 会话列表唯一构造点', () => {
