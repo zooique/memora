@@ -45,6 +45,10 @@ Thumbs.db
 .workbuddy/
 .trae-html-share-packages/
 
+# Trae 会话附件（运行时派生文件，如 mcp-schemas/，不入库）
+# 只忽略 attachments 子目录：.trae/ 下 rules/ decisions/ skills/ 等均为入库真源，不可整体忽略
+.trae/attachments/
+
 # 用户特定数据
 .memora-data/
 data/local/
