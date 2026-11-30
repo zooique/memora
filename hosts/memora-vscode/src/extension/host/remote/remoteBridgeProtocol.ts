@@ -393,6 +393,21 @@ export interface SessionListOkFrame {
   sessions: readonly BridgeSessionSummary[];
   archivedIds: readonly string[];
   assistantSid?: string;
+  /**
+   * 宝（助手会话）派发过的工作会话清单（可选；缺省 = 旧宿主无此投影 / 未装配助手会话）
+   *
+   * 形状与 `session_activity.dispatchedSessions` 同构（sid/title/via，SSOT 单点复用）。
+   * 判据唯一 = `Round.dispatchedBy.from === 助手会话`（轮次反查）；名字走宿主 sessionTitleFor 真源。
+   * 可选 = 跨 dist 契约：旧宿主 / 旧手机缺此字段时按「无派发信息」降级，不报错。
+   */
+  dispatchedSessions?: ReadonlyArray<{ sid: string; title: string; via: 'delegate' | 'create' }>;
+  /**
+   * 正在跑流的会话 id 集合（可选；缺省 = 旧宿主无此投影）
+   *
+   * 真源 = 宿主相位折算（`remotePhaseOf`），只列**派发清单内**的在跑会话（最小实现）：
+   * 全局在跑集合 + 实时推送属待复核项（见台账）。可选 = 旧宿主 / 旧手机缺此字段即不显示运行态。
+   */
+  runningIds?: readonly string[];
 }
 
 /**
@@ -1053,6 +1068,35 @@ export function buildBlobDataFrame(
   if (!isSeqNumber(total) || total < 1) throw new Error('blob_data.total must be >= 1');
   if (seq >= total) throw new Error('blob_data.seq must be < total');
   return { t: 'blob_data', ch: 'blob', rid, ref, seq, total, base64 };
+}
+
+/**
+ * 构造会话列表应答（`session_list_ok` 唯一构造点）
+ *
+ * 桥的 `handleSessionList` 与 golden fixture 生成器都调用它：两处若各自内联拼帧，新增字段
+ * 必有一处漏写且无测试会红（与 `buildSnapshotFrame` 同一「唯一构造点」纪律）。
+ *
+ * `dispatchedSessions` / `runningIds` 只在**有值**时展开键：缺省即不下发该键（旧宿主 / 无派发
+ * 情形保持零差异，手机按缺省降级），避免多出 `undefined` 键污染全等形状断言。
+ *
+ * @param params 列表投影（sessions/archivedIds/assistantSid）+ 可选派发清单与在跑集合
+ */
+export function buildSessionListOkFrame(params: {
+  sessions: readonly BridgeSessionSummary[];
+  archivedIds: readonly string[];
+  assistantSid?: string;
+  dispatchedSessions?: ReadonlyArray<{ sid: string; title: string; via: 'delegate' | 'create' }>;
+  runningIds?: readonly string[];
+}): SessionListOkFrame {
+  return {
+    t: 'session_list_ok',
+    ch: 'ctl',
+    sessions: params.sessions,
+    archivedIds: params.archivedIds,
+    ...(params.assistantSid ? { assistantSid: params.assistantSid } : {}),
+    ...(params.dispatchedSessions ? { dispatchedSessions: params.dispatchedSessions } : {}),
+    ...(params.runningIds ? { runningIds: params.runningIds } : {}),
+  };
 }
 
 /**

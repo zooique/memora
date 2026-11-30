@@ -36,10 +36,12 @@ import {
   buildSessionListMessage,
   makeLastRoundStatusReader,
 } from '../../../webview/helpers/sessionList.js';
+// 盖章会话清单的唯一计算点（与 PC `session_activity.dispatchedSessions` 同源判据，禁另写反查）
+import { collectDispatchedSessions } from '../../../webview/helpers/dispatchedSessions.js';
 import type { WebviewToExtensionMessage } from '../../../shared/protocol.js';
 import type { SessionViewProjection } from '../../../shared/sessionProjection.js';
 import type { PendingLiveRound } from '../../../shared/turnProjection.js';
-import { remotePhaseOf } from './remoteCommandPolicy.js';
+import { remotePhaseOf, type RemotePhase } from './remoteCommandPolicy.js';
 import {
   DEFAULT_REMOTE_CAPS,
   REMOTE_CAP_FS,
@@ -375,6 +377,13 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
   const { panel, store, createSession: createSessionOnHost } = deps;
   // 文件访问器：无状态（每次调用现读 `workspaceFolders`），两份桥档位各建一份也不共享缓存
   const remoteFs: RemoteFs = createHostRemoteFs();
+  // 相位折算单点：端口 `phaseOf` 与 `listSessions` 在跑集合共用，避免两处各写一份判据而漂移
+  const phaseOfSession = (sessionId: string): RemotePhase =>
+    remotePhaseOf(
+      // live 并入投影：流中首帧前 state 就该是 running，不能等落盘（§6.4.1）
+      panel.projectSession(sessionId, panel.buildLiveTurnFromBuffer(sessionId)).state,
+      panel.pendingConfirm(sessionId).count > 0,
+    );
   return {
     // 列表：currentSessionId 传空串 = 不排除任何会话（手机端有自己的「当前」概念）；
     // 助手会话仍排除（它不是工作会话，助手身份经 hello_ok.assistantSid 单独下发）
@@ -393,7 +402,32 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
         const pending = panel.pendingConfirm(session.sessionId).count;
         return pending > 0 ? { ...session, pendingConfirmCount: pending } : session;
       });
-      return { sessions, archivedIds: message.archivedIds, assistantSid };
+      // 宝派发的会话清单：复用 `collectDispatchedSessions`（与 PC `session_activity` 同一判据
+      // `Round.dispatchedBy.from === 助手会话`）。桥层不持本进程创建者账本 ⇒ `childrenOf` 传空，
+      // 只做「轮次反查」——落盘 `dispatchedBy` 即归属真源，重启后也准（账本只影响首轮未落盘的实时性）。
+      const dispatchedSessions = assistantSid
+        ? collectDispatchedSessions({
+            orchestratorId: assistantSid,
+            childrenOf: () => [],
+            readRoundIds: (sid) => store.getRoundIds(sid),
+            readRound: (rid) => deps.roundStore?.getById(rid) ?? undefined,
+            listSessionIds: () => store.listSessions(),
+            titleFor: (sid) => sessionTitleFor(store, sid, vscode.l10n),
+            lastTurnAt: (sid) => store.getSessionMeta(sid)?.updatedAt ?? '',
+          })
+        : [];
+      // 在跑集合：只列派发清单内、相位折算为 `running` 的会话（最小实现）。
+      // 全局在跑集合与实时推送属待复核项（见台账）；此处随列表请求现算，不引入轮询。
+      const runningIds = dispatchedSessions
+        .filter((d) => phaseOfSession(d.sid) === 'running')
+        .map((d) => d.sid);
+      return {
+        sessions,
+        archivedIds: message.archivedIds,
+        assistantSid,
+        dispatchedSessions,
+        runningIds,
+      };
     },
     // 角色包列表：投影与默认名都由装配点注入（本文件不判目录、不读配置）
     listRolePacks: () => deps.listRolePacks(),
@@ -425,12 +459,8 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     // 相位：素材来自实时投影（不是 `_turnStates` —— 那份只在有视图时更新）；
     // confirmPending 接真源：待裁决期间即使 TurnState=running 也折算为 confirm-pending，
     // 远程除 confirm_answer 外一律拒绝（confirm_answer 本体仍是 M3 落点，本切片未接入）。
-    phaseOf: (sessionId) =>
-      remotePhaseOf(
-        // live 并入投影：流中首帧前 state 就该是 running，不能等落盘（§6.4.1）
-        panel.projectSession(sessionId, panel.buildLiveTurnFromBuffer(sessionId)).state,
-        panel.pendingConfirm(sessionId).count > 0,
-      ),
+    // 折算逻辑收敛到本地 `phaseOfSession`（与 listSessions 在跑集合同源，防两份判据漂移）。
+    phaseOf: (sessionId) => phaseOfSession(sessionId),
     // 快照带 live：流中正文 / 过程事件在手机上可见（§6.4.1 唯一取数口）
     snapshot: (sessionId) =>
       panel.projectSession(sessionId, panel.buildLiveTurnFromBuffer(sessionId)),

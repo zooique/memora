@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAppendTextDeltaFrame,
   buildProcessEventDeltaFrame,
+  buildSessionListOkFrame,
   buildSnapshotFrame,
   serializeBridgeFrame,
   type SnapshotPayload,
@@ -36,6 +37,7 @@ const CASES = [
   'snapshot.trimmed',
   'delta.append_text',
   'delta.process_event',
+  'session_list.ok',
 ] as const;
 
 /** 富增量样本输入（逐字段独立声明，禁止从实现反推期望） */
@@ -88,6 +90,13 @@ describe('远程契约 golden fixture', () => {
               richInput.roundId,
               richInput.text,
             ),
+          ),
+        );
+      } else if (name === 'session_list.ok') {
+        // 会话列表：input 即构造点入参；重算期望帧 == 已提交 fixture（含新增可选字段）
+        actual = JSON.parse(
+          serializeBridgeFrame(
+            buildSessionListOkFrame(input as Parameters<typeof buildSessionListOkFrame>[0]),
           ),
         );
       } else {

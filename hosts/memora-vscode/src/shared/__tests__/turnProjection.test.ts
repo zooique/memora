@@ -62,6 +62,17 @@ describe('toRoundView', () => {
     expect(view.interactiveInputs).toHaveLength(1);
     expect(view.processEvents).toHaveLength(1);
   });
+
+  it('派发归属 dispatchedBy 随 live 透传（有值才出键，缺省不多出 undefined 键）', () => {
+    // 有值：原样透出，供手机按 (sid, roundId) 复用「这轮是谁派的」
+    const withDispatch = toRoundView({
+      ...live,
+      dispatchedBy: { from: 'creator-session', via: 'delegate' },
+    });
+    expect(withDispatch.dispatchedBy).toEqual({ from: 'creator-session', via: 'delegate' });
+    // 缺省：键不存在（条件展开，形状断言不被 undefined 污染）
+    expect('dispatchedBy' in toRoundView(live)).toBe(false);
+  });
 });
 
 describe('deriveTurnState', () => {
@@ -298,5 +309,32 @@ describe('mergeLiveRound', () => {
     const history = [historyRound('round-1')];
     const merged = mergeLiveRound(history, { roundId: 'round-1', userMessage: userMsg });
     expect('changedFiles' in merged[0]!).toBe(false);
+  });
+
+  it('盘上 dispatchedBy 在 live 合并后仍保留（resume 续跑不抹掉落盘归属）', () => {
+    // live 不产该字段（resume 轮无 seed）⇒ 合并必须沿用盘上值，否则归属被抹。
+    const history = [
+      historyRound('round-1', { dispatchedBy: { from: 'creator-session', via: 'create' } }),
+    ];
+    const merged = mergeLiveRound(history, { roundId: 'round-1', userMessage: userMsg });
+    expect(merged[0]!.dispatchedBy).toEqual({ from: 'creator-session', via: 'create' });
+  });
+
+  it('live 自带 dispatchedBy 时优先用 live 值（不被历史覆盖）', () => {
+    const history = [historyRound('round-1', { dispatchedBy: { from: 'old', via: 'create' } })];
+    const merged = mergeLiveRound(history, {
+      roundId: 'round-1',
+      userMessage: userMsg,
+      dispatchedBy: { from: 'new', via: 'delegate' },
+    });
+    expect(merged[0]!.dispatchedBy).toEqual({ from: 'new', via: 'delegate' });
+  });
+
+  it('两边都无 dispatchedBy 时合并结果不多出该键', () => {
+    const merged = mergeLiveRound([historyRound('round-1')], {
+      roundId: 'round-1',
+      userMessage: userMsg,
+    });
+    expect('dispatchedBy' in merged[0]!).toBe(false);
   });
 });

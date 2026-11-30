@@ -2400,6 +2400,9 @@ export type RoundView = Pick<
   | 'evidence'
   // 输入来源标记（缺省 = 旧数据，读侧按 'user' 解释）；本片只透出数据，渲染属下一片
   | 'origin'
+  // 派发归属（谁派来 / 派发还是新建；缺省 = 非助手派发）——真源=`Round.dispatchedBy`，随轮落盘
+  // 供手机端按 `(sid, roundId)` 复用「这轮是谁派的」；可选 = 旧轮无此字段（读侧按缺省解释）
+  | 'dispatchedBy'
   // 每轮文件改动清单（轮收场快照，主根相对 POSIX 路径；缺省 = 旧数据 / 无改动）
   | 'changedFiles'
 > & {

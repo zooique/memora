@@ -199,6 +199,49 @@ describe('RemoteBridge — 握手与会话列表', () => {
     expect(list.sessions.map((s) => s.sessionId)).toEqual(['s1']);
   });
 
+  it('session_list_ok 透出宝派发清单与在跑集合（端口给则下发）', async () => {
+    const { ports } = makePorts({
+      listSessions: () => ({
+        sessions: [
+          { sessionId: 's1', title: '会话一', updatedAt: '2026-11-26T00:00:00Z' },
+          { sessionId: 's2', title: '会话二', updatedAt: '2026-11-26T01:00:00Z' },
+        ],
+        archivedIds: [],
+        assistantSid: 'assist-1',
+        dispatchedSessions: [{ sid: 's2', title: '会话二', via: 'delegate' }],
+        runningIds: ['s2'],
+      }),
+    });
+    const { port } = await startBridge(ports);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: 'AB12' });
+    await client.next<{ t: string }>();
+
+    client.send({ t: 'session_list' });
+    const list = await client.next<{
+      t: string;
+      dispatchedSessions?: Array<{ sid: string; title: string; via: string }>;
+      runningIds?: string[];
+    }>();
+    expect(list.t).toBe('session_list_ok');
+    expect(list.dispatchedSessions).toEqual([{ sid: 's2', title: '会话二', via: 'delegate' }]);
+    expect(list.runningIds).toEqual(['s2']);
+  });
+
+  it('旧帧兼容：端口不给派发清单 / 在跑集合时，session_list_ok 不含这两个键', async () => {
+    const { ports } = makePorts(); // 默认 listSessions 无新字段
+    const { port } = await startBridge(ports);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: 'AB12' });
+    await client.next<{ t: string }>();
+
+    client.send({ t: 'session_list' });
+    const list = await client.next<Record<string, unknown>>();
+    expect(list.t).toBe('session_list_ok');
+    expect('dispatchedSessions' in list).toBe(false);
+    expect('runningIds' in list).toBe(false);
+  });
+
   it('握手前发业务帧 → err forbidden（ctl）', async () => {
     const { ports } = makePorts();
     const { port } = await startBridge(ports);

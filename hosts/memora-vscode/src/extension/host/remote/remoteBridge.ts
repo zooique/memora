@@ -69,6 +69,7 @@ import {
   buildResumeOkFrame,
   buildSessionCreatedFrame,
   buildRoleListOkFrame,
+  buildSessionListOkFrame,
   buildSnapshotFrame,
   buildStatusDeltaFrame,
   buildUserMessageDeltaFrame,
@@ -100,6 +101,10 @@ export interface RemoteBridgePorts {
     sessions: readonly BridgeSessionSummary[];
     archivedIds: readonly string[];
     assistantSid?: string;
+    // 宝派发过的工作会话清单（可选；缺省 = 旧宿主不认此投影，手机按「无派发信息」降级）
+    dispatchedSessions?: ReadonlyArray<{ sid: string; title: string; via: 'delegate' | 'create' }>;
+    // 正在跑流的会话 id（可选；缺省 = 不显示运行态）
+    runningIds?: readonly string[];
   };
   /**
    * 角色包列表投影（宿主按 PC 输入区下拉同一份 `listMeta` 给出）
@@ -838,8 +843,8 @@ export class RemoteBridge {
 
   /** 会话列表（跨会话帧，不带 sid；助手会话由宿主投影决定是否排除） */
   private handleSessionList(conn: ClientConnection): void {
-    const { sessions, archivedIds, assistantSid } = this.ports.listSessions();
-    this.send(conn, { t: 'session_list_ok', ch: 'ctl', sessions, archivedIds, assistantSid });
+    // 端口投影入参形状 == 构造点入参形状，直接透传；可选字段由构造点按「有值才展开」处理
+    this.send(conn, buildSessionListOkFrame(this.ports.listSessions()));
   }
 
   /**

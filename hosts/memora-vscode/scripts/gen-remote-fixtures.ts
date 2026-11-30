@@ -17,8 +17,10 @@ import path from 'node:path';
 import {
   buildAppendTextDeltaFrame,
   buildProcessEventDeltaFrame,
+  buildSessionListOkFrame,
   buildSnapshotFrame,
   serializeBridgeFrame,
+  type BridgeSessionSummary,
   type SnapshotPayload,
 } from '../src/extension/host/remote/remoteBridgeProtocol.js';
 import type { ProcessEvent } from '@zooique/memora';
@@ -134,6 +136,38 @@ const RICH_PROCESS_EVENT_INPUT = {
 };
 
 /**
+ * 会话列表样本（`session_list_ok`）——锁定「宝派发清单 + 在跑集合」两个新增可选字段
+ *
+ * `SESSION_LIST_INPUT` 即 `buildSessionListOkFrame` 的入参（宿主单测据此重算期望帧，禁手拼）；
+ * 刻意含一条带 `pendingConfirmCount` / `activeRolePackName` 的会话，覆盖手机消费的字段面。
+ */
+const SESSION_LIST_INPUT = {
+  sessions: [
+    {
+      sessionId: 'fixture-session-a',
+      title: '会话 A',
+      updatedAt: '2026-11-30T08:00:00.000Z',
+      messageCount: 3,
+      origin: 'hosted',
+      lastOutcome: 'completed',
+      pendingConfirmCount: 1,
+      activeRolePackName: '共鸣小说家',
+    },
+    {
+      sessionId: 'fixture-session-b',
+      title: '会话 B',
+      updatedAt: '2026-11-30T07:00:00.000Z',
+      messageCount: 1,
+      origin: 'user',
+    },
+  ] as BridgeSessionSummary[],
+  archivedIds: ['fixture-session-old'],
+  assistantSid: 'fixture-assistant',
+  dispatchedSessions: [{ sid: 'fixture-session-a', title: '会话 A', via: 'delegate' as const }],
+  runningIds: ['fixture-session-a'],
+};
+
+/**
  * 输入刻意是最小投影：`RoundView` 其余字段不参与裁剪（与桥单测同一手法）。
  * 这里只补类型，不让 TS 对未参与裁剪的字段提出必填要求。
  */
@@ -223,6 +257,23 @@ function collectTargets(options: GenerateOptions): {
       mobileExists,
       item.name,
       item.input,
+      frameJson,
+    );
+  }
+
+  // 会话列表：覆盖新增可选字段（宝派发清单 / 在跑集合）。唯一构造点 = buildSessionListOkFrame，
+  // 与桥的 handleSessionList 同源，故 fixture 期望帧恒等于桥的真实现输出。
+  {
+    const frameJson: unknown = JSON.parse(
+      serializeBridgeFrame(buildSessionListOkFrame(SESSION_LIST_INPUT)),
+    );
+    writeCaseTargets(
+      targets,
+      fixtureDir,
+      mirrorDir,
+      mobileExists,
+      'session_list.ok',
+      SESSION_LIST_INPUT,
       frameJson,
     );
   }

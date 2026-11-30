@@ -18,6 +18,7 @@ import {
   buildResumeOkFrame,
   buildRoleListOkFrame,
   buildSessionCreatedFrame,
+  buildSessionListOkFrame,
   buildStatusDeltaFrame,
   buildUserMessageDeltaFrame,
   buildSnapshotFrame,
@@ -535,5 +536,37 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
       serializeBridgeFrame(buildSnapshotFrame('s', snapshot, { includeProcessEvents: false })),
     ) as { p: { rounds: Array<Record<string, unknown>> } };
     expect('processEvents' in degraded.p.rounds[0]!).toBe(false);
+  });
+});
+
+describe('buildSessionListOkFrame — 会话列表唯一构造点', () => {
+  const sessions = [{ sessionId: 's-a', title: '会话 A', updatedAt: '2026-11-30T08:00:00.000Z' }];
+
+  it('有派发清单 / 在跑集合时原样透出（宝派了哪些、哪些在跑）', () => {
+    const frame = buildSessionListOkFrame({
+      sessions,
+      archivedIds: ['s-old'],
+      assistantSid: 'assist-1',
+      dispatchedSessions: [{ sid: 's-a', title: '会话 A', via: 'delegate' }],
+      runningIds: ['s-a'],
+    });
+    expect(JSON.parse(serializeBridgeFrame(frame))).toEqual({
+      t: 'session_list_ok',
+      ch: 'ctl',
+      sessions,
+      archivedIds: ['s-old'],
+      assistantSid: 'assist-1',
+      dispatchedSessions: [{ sid: 's-a', title: '会话 A', via: 'delegate' }],
+      runningIds: ['s-a'],
+    });
+  });
+
+  it('旧帧兼容降级：可选字段缺省时不下发对应键（旧宿主 / 无派发情形零差异）', () => {
+    const frame = buildSessionListOkFrame({ sessions, archivedIds: [] });
+    const raw = JSON.parse(serializeBridgeFrame(frame)) as Record<string, unknown>;
+    expect(raw).toEqual({ t: 'session_list_ok', ch: 'ctl', sessions, archivedIds: [] });
+    expect('dispatchedSessions' in raw).toBe(false);
+    expect('runningIds' in raw).toBe(false);
+    expect('assistantSid' in raw).toBe(false);
   });
 });

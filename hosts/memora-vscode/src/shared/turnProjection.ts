@@ -30,6 +30,13 @@ export interface LiveRoundState {
    * 必须随 live 一起透出：否则 resume 合并时 live 缺 origin 会把盘上的 origin 抹掉。
    */
   origin?: RoundView['origin'];
+  /**
+   * 派发归属（谁派来 / 派发还是新建；缺省 = 非助手派发）
+   *
+   * 与 origin 同批透出：宿主派发起流时即已知，随 live 投影带给 `RoundView`；
+   * resume 续跑轮缺省时由 `mergeLiveRound` 从落盘轮补，避免合并抹掉盘上归属。
+   */
+  dispatchedBy?: RoundView['dispatchedBy'];
   /** 本轮用户输入（宿主在发送时即已知，无需等内核回传） */
   userMessage: RoundView['userMessage'];
   /** 问答闭环内交互输入（补充 / 提问回答，按时间序追加） */
@@ -52,6 +59,8 @@ export function toRoundView(live: LiveRoundState, status: RoundStatus = 'pending
     id: live.roundId,
     // 来源标记条件展开：缺省时不多出一个 `origin: undefined` 键（全等断言按形状对拍）
     ...(live.origin ? { origin: live.origin } : {}),
+    // 派发归属条件展开：同 origin 手法，缺省时不多出 undefined 键
+    ...(live.dispatchedBy ? { dispatchedBy: live.dispatchedBy } : {}),
     userMessage: live.userMessage,
     interactiveInputs: live.interactiveInputs,
     assistantLog: undefined,
@@ -174,10 +183,17 @@ export function mergeLiveRound(history: RoundView[], live?: PendingLiveRound): R
   if (!userMessage) return history;
   // 来源标记合并：live 未带时沿用盘上值（resume 续跑轮不带 seed，不能让合并抹掉 origin）
   const origin = live.origin ?? existing?.origin;
+  // 派发归属合并：同 origin 手法——live 未带时沿用盘上值，避免 resume 合并抹掉落盘归属
+  const dispatchedBy = live.dispatchedBy ?? existing?.dispatchedBy;
   // 每轮文件改动清单合并：同一手法——live 不产该字段（它由落盘快照承载），
   // 必须沿用盘上值；否则收场快照会用 live 投影原位覆盖，字段被掩盖到「切会话重放才出现」。
   let view = toRoundView(
-    { ...live, userMessage, ...(origin ? { origin } : {}) },
+    {
+      ...live,
+      userMessage,
+      ...(origin ? { origin } : {}),
+      ...(dispatchedBy ? { dispatchedBy } : {}),
+    },
     existing?.status ?? 'pending',
   );
   if (existing?.changedFiles) {

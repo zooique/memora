@@ -66,6 +66,9 @@ export function loadRoundBasedHistory(
         status: round.status,
         // 输入来源标记：显式逐字段挑出（缺省 = 旧轮，按用户输入解释）
         origin: round.origin,
+        // 派发归属（重放投影）：条件展开——缺省时不多出一个 undefined 键（与 changedFiles 同款，
+        // 全等快照对拍按形状断言）；有值才透出。真源=`Round.dispatchedBy`，随轮落盘、永久可反查。
+        ...(round.dispatchedBy ? { dispatchedBy: round.dispatchedBy } : {}),
         createdAt: round.createdAt,
         completedAt: round.completedAt,
         // 过程事件与证据同源同轮：view.rounds 即 roundStore.getByIds 返回的完整 Round
