@@ -139,6 +139,8 @@ function makePorts(overrides: Partial<RemoteBridgePorts> = {}): {
     answerConfirm: () => true,
     // 默认无在途审批；需要「订阅补发」的用例在 overrides 里给
     pendingConfirm: () => ({ count: 0 }),
+    // 停止默认按「已收场」回（幂等成功）；stop 用例在 overrides 里给三态
+    stopSession: async () => 'settled',
     // 默认新建失败（本文件用例不建会话；建会话用例在 overrides 里给成功桩）
     createSession: async () => ({ ok: false as const }),
     // 文件面默认空工作区（文件用例在 overrides 里给真值）
@@ -1165,6 +1167,129 @@ describe('RemoteBridge — LAN 档命令（设备权限档）', () => {
     client.send({ t: 'cmd', ch: 'cmd', rid: 'u-11', sid: 's1', kind: 'pause', p: {} });
     const err = await client.next<{ t: string; code: string }>();
     expect(err.code).toBe('forbidden');
+    expect(delivered).toHaveLength(0);
+  });
+
+  it('observe 档发 stop → forbidden，且不触达停止端口（档位门先于载荷解析）', async () => {
+    const { security } = makeSecurity({ tier: 'observe' });
+    const stopCalls: string[] = [];
+    const { ports } = makePorts({
+      phaseOf: () => 'running',
+      stopSession: async (sid) => {
+        stopCalls.push(sid);
+        return 'stopped';
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'u-stop-deny', sid: 's1', kind: 'stop' });
+    const err = await client.next<{ t: string; ch: string; code: string }>();
+    expect(err.t).toBe('err');
+    expect(err.ch).toBe('cmd');
+    expect(err.code).toBe('forbidden');
+    expect(stopCalls).toHaveLength(0);
+  });
+
+  it('send 档 stop（停到活）→ 不产生 input 投递/裁决副作用，只回推该会话', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    const stopCalls: string[] = [];
+    const answerCalls: string[] = [];
+    const { ports, delivered } = makePorts({
+      phaseOf: () => 'running',
+      snapshot: () => ({
+        state: { phase: 'running', roundId: 'r1' },
+        rounds: [],
+        pendingQueue: [],
+      }),
+      stopSession: async (sid) => {
+        stopCalls.push(sid);
+        return 'stopped';
+      },
+      answerConfirm: (sid) => {
+        answerCalls.push(sid);
+        return true;
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    // 订阅后先吃掉快照，再用受理后的回推帧作「命令已处理」的确定性信号
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'u-stop', sid: 's1', kind: 'stop' });
+    const evt = await client.next<{ t: string; kind: string }>();
+    expect(evt.t).toBe('evt');
+    expect(stopCalls).toEqual(['s1']);
+    // 停止不冒充输入、不冒充审批裁决
+    expect(delivered).toHaveLength(0);
+    expect(answerCalls).toHaveLength(0);
+  });
+
+  it('已收场（stopSession=settled）→ ok，不报「停止失败」', async () => {
+    const { security } = makeSecurity({ tier: 'approve' });
+    const { ports } = makePorts({
+      phaseOf: () => 'idle',
+      snapshot: () => ({ state: { phase: 'idle' }, rounds: [], pendingQueue: [] }),
+      stopSession: async () => 'settled',
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'u-stop-settled', sid: 's1', kind: 'stop' });
+    const evt = await client.next<{ t: string }>();
+    expect(evt.t).toBe('evt');
+  });
+
+  it('本窗口未装配（stopSession=not-here）→ err no_session，不静默当成功', async () => {
+    const { security } = makeSecurity({ tier: 'approve' });
+    const { ports } = makePorts({
+      phaseOf: () => 'running',
+      stopSession: async () => 'not-here',
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'u-stop-miss', sid: 's1', kind: 'stop' });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.t).toBe('err');
+    expect(err.code).toBe('no_session');
+  });
+
+  it('重复 stop 幂等：两次都 ok（第二次 settled），零输入投递', async () => {
+    const { security } = makeSecurity({ tier: 'send' });
+    const outcomes: Array<'stopped' | 'settled'> = ['stopped', 'settled'];
+    const stopCalls: string[] = [];
+    const { ports, delivered } = makePorts({
+      phaseOf: () => 'running',
+      snapshot: () => ({ state: { phase: 'running' }, rounds: [], pendingQueue: [] }),
+      stopSession: async (sid) => {
+        stopCalls.push(sid);
+        return outcomes.shift() ?? 'settled';
+      },
+    });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'u-stop-1', sid: 's1', kind: 'stop' });
+    expect((await client.next<{ t: string }>()).t).toBe('evt');
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'u-stop-2', sid: 's1', kind: 'stop' });
+    expect((await client.next<{ t: string }>()).t).toBe('evt');
+    expect(stopCalls).toEqual(['s1', 's1']);
     expect(delivered).toHaveLength(0);
   });
 

@@ -65,6 +65,8 @@ import {
   startRemoteBridge,
   stopActiveRemoteBridge,
 } from './host/remote/remoteBridgeHost.js';
+// 手机停止的三态结果（装配点把「是否装配 + handleStop」折成它，桥只映射不猜）
+import type { RemoteStopOutcome } from './host/remote/remoteCommandRouter.js';
 // 设置面板「远程控制」页的执行面（读状态 / 执行动作；与命令面板共用同一桥句柄）
 import {
   applyRemoteSettingsAction,
@@ -818,6 +820,15 @@ export function activate(context: vscode.ExtensionContext): void {
     // 手机「＋」建会话前的角色包列表：投影收在 remoteRolePacks（装配链守卫禁止
     // 本文件直接引用全局默认角色包）；没装配实例时给空列表
     listRolePacks: () => buildRemoteRolePackList(peekAgent()?.rolePackManager),
+    // 手机停止：落点 = 运行控制域 handleStop（与用户点停止 / 主控停止同一条实现）。
+    // 三态的前置事实 = 本窗口登记表是否装配了该会话（`AgentRegistry.get` 只读、不触发装配）：
+    // 跨窗口 / 未加载如实回 `not-here`，绝不把「没停到」说成「已收场」。
+    stopSession: async (sessionId: string): Promise<RemoteStopOutcome> =>
+      agentRegistry.get(sessionId)
+        ? (await chatProvider.hostedRunControl.handleStop(sessionId))
+          ? 'stopped'
+          : 'settled'
+        : 'not-here',
   };
   /** 桥实例变化后统一重接推送口；停桥必须清掉旧闭包，不能让已关闭实例留在回调链上 */
   const attachRemoteBridgeCallbacks = (): void => {

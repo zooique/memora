@@ -42,6 +42,7 @@ import type { WebviewToExtensionMessage } from '../../../shared/protocol.js';
 import type { SessionViewProjection } from '../../../shared/sessionProjection.js';
 import type { PendingLiveRound } from '../../../shared/turnProjection.js';
 import { remotePhaseOf, type RemotePhase } from './remoteCommandPolicy.js';
+import type { RemoteStopOutcome } from './remoteCommandRouter.js';
 import {
   DEFAULT_REMOTE_CAPS,
   REMOTE_CAP_FS,
@@ -147,6 +148,18 @@ export interface RemoteBridgeHostDeps {
     sessionId: string,
     options?: { title?: string; role?: string },
   ) => Promise<boolean>;
+
+  /**
+   * 按 sid 停止本窗口该会话的运行（`cmd.kind:'stop'` 的宿主落点）
+   *
+   * 实现方 = 装配点（extension.ts）的组合：先问「本窗口是否装配了该会话实例」
+   * （`AgentRegistry.get`，只读探视、**不触发装配**），再把运行控制域 `handleStop` 的
+   * 布尔结果折成三态。三态语义见 `RemoteStopOutcome`。
+   *
+   * 缺省 = 未接线：端口回 `not-here`（fail-closed）——**绝不**把「不知道」当「已停」，
+   * 否则手机会在未装配 / 跨窗口时收到一个假成功。
+   */
+  stopSession?: (sessionId: string) => Promise<RemoteStopOutcome>;
 
   /**
    * 角色包列表投影（跨会话只读；手机「＋」建会话前取）
@@ -459,7 +472,7 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     hasSession: (sessionId) => store.listSessions().includes(sessionId),
     // 相位：素材来自实时投影（不是 `_turnStates` —— 那份只在有视图时更新）；
     // confirmPending 接真源：待裁决期间即使 TurnState=running 也折算为 confirm-pending，
-    // 远程除 confirm_answer 外一律拒绝（confirm_answer 本体仍是 M3 落点，本切片未接入）。
+    // 该相位下准入由相位表裁决（`confirm_answer` 可答、`stop` 恒放行、其余按列拒绝）。
     // 折算逻辑收敛到本地 `phaseOfSession`（与 listSessions 在跑集合同源，防两份判据漂移）。
     phaseOf: (sessionId) => phaseOfSession(sessionId),
     // 快照带 live：流中正文 / 过程事件在手机上可见（§6.4.1 唯一取数口）
@@ -474,6 +487,8 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     // 审批裁决：转交确认协调器的既有 answerFor（不自己 resolve、不另建裁决链）
     answerConfirm: (sessionId, requestId, approved) =>
       panel.answerConfirm(sessionId, requestId, approved),
+    // 停止：装配点已把「本窗口是否装配 + handleStop 布尔」折成三态；未接线时 fail-closed
+    stopSession: deps.stopSession ?? (async () => 'not-here' as const),
     // 在途审批快照：订阅时补发审批卡（审批真源仍在 ConfirmCoordinator）
     pendingConfirm: (sessionId) => panel.pendingConfirm(sessionId),
     // 手机「＋」建会话：id 由宿主生成（身份归上游，手机不得自造 / 差分反推），

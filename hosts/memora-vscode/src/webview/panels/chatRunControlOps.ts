@@ -169,14 +169,18 @@ export interface ChatRunControlOps {
 }
 
 /**
- * 面板对外暴露的「主控运行控制」窄面（三个工具入口）
+ * 面板对外暴露的「运行控制」窄面
  *
  * 面板只持有这一份投影，不逐个复制字段：面板行数已贴 `max-lines` 基线，
- * 且三入口本就同源（都是 `_runOps`），拆开声明只会多出重复行。
+ * 且入口本就同源（都是 `_runOps`），拆开声明只会多出重复行。
+ *
+ * 消费面两族（同一条实现，不是两条停止链）：
+ *   - 三个主控工具入口：`stopHostedSession` / `pauseHostedSession` / `resumeHostedSession`；
+ *   - 远程桥停止：`handleStop`（按 sid 停止，与用户点停止同一条路径；已收场返回 false）。
  */
 export type HostedRunControlOps = Pick<
   ChatRunControlOps,
-  'stopHostedSession' | 'pauseHostedSession' | 'resumeHostedSession'
+  'stopHostedSession' | 'pauseHostedSession' | 'resumeHostedSession' | 'handleStop'
 >;
 
 /**

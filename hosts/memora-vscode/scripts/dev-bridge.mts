@@ -127,6 +127,8 @@ function makePorts(): RemoteBridgePorts {
     answerConfirm: () => true,
     // 联调夹具没有审批队列：订阅时无卡可补发（与真宿主同语义的「无在途」）
     pendingConfirm: () => ({ count: 0 }),
+    // 联调夹具没有活运行：停止按「已收场」回（幂等成功；真宿主才真正 abort）
+    stopSession: async () => 'settled',
     // 联调夹具不落盘：新建会话只留痕并报失败（真宿主才真正建）
     createSession: async ({ title, role }) => {
       log(`createSession title=${title ?? ''} role=${role ?? ''}`);

@@ -58,11 +58,13 @@ import {
 export type RemoteInputMessage = Extract<WebviewToExtensionMessage, { type: 'input' }>;
 
 /**
- * 本执行面承载的命令（有宿主落点的那三条）
+ * 本执行面承载的命令（有 input 落点的那三条）
  *
  * 用判别联合而不是 `{ command, input }` 两字段：`kind` 只写一次，
  * 相位查表与投递必然指向同一条命令，杜绝「按 send 查表、投递 answer」的错配。
- * 其余六条命令没有 input 落点 ⇒ 不进本执行面（桥直接回 `forbidden`，见 `remoteBridge`）。
+ * 其余命令各有落点：`confirm_answer` 走 `routeConfirmAnswer`（裁决面），
+ * `stop` 走 `routeStopCommand`（运行控制面）；只剩 `interject` / `pause` /
+ * `remove_pending_item` / `clear_pending_queue` 四条未接入（桥直接回 `forbidden`）。
  */
 export type RemoteInputCommand =
   | {
@@ -128,6 +130,66 @@ export interface RemoteConfirmPorts {
    * `false` = 无在途 / id 不匹配 / 迟到回执 ⇒ 桥映射为 `stale_phase`（相位已变，本次输入失效）。
    */
   answerConfirm: (sessionId: string, requestId: string, approved: boolean) => boolean;
+}
+
+/**
+ * 停止命令（`cmd.kind:'stop'`，无业务载荷）
+ *
+ * 与三条 input 命令、`confirm_answer` 都分开：停止落到宿主的**运行控制域**
+ * （`_runOps.handleStop`），既不是输入消息，也不是审批裁决。放进 `RemoteInputCommand`
+ * 就得为它造一条假 input，绕过相位路由；故单列一个控制命令形状。
+ */
+export interface StopCommand {
+  readonly kind: 'stop';
+}
+
+/**
+ * 宿主对一次停止请求的三态事实（由注入端口给出，桥只映射）
+ *
+ * - `stopped`：本窗口该会话确有活运行，已被停止（含 abort 流 / 收场暂停轮）；
+ * - `settled`：本窗口该会话已收场 / 无活可停——**幂等成功**，不是失败；
+ * - `not-here`：本窗口未装配该会话的实例（会话可能在别的窗口 / 未加载）——
+ *   桥映射为 `no_session`，绝不静默当成功（否则手机以为停了，实际什么都没发生）。
+ */
+export type RemoteStopOutcome = 'stopped' | 'settled' | 'not-here';
+
+/** 停止路由的宿主端口（实现必须复用运行控制域的 `handleStop`，不另造停止链） */
+export interface RemoteStopPorts {
+  /** 会话是否存在且已装配（定址判据的唯一来源，与其他路由同一份） */
+  hasSession: (sessionId: string) => boolean;
+  /** 该会话当前相位（同一份 `remotePhaseOf`；`stop` 列恒放行，查表只为不绕过真值表） */
+  phaseOf: (sessionId: string) => RemotePhase;
+  /** 执行停止并给出三态事实（`not-here` = 本窗口未装配） */
+  stopSession: (sessionId: string) => Promise<RemoteStopOutcome>;
+}
+
+/**
+ * 路由一条停止命令
+ *
+ * 三段与 `routeConfirmAnswer` 同构（定址 → 查相位表 → 落到专有投递面），差别只在
+ * 最后一段是 `stopSession`。相位表仍复用 `evaluateRemoteCommand`（`stop` 列五相位恒放行），
+ * 不在本文件另写「停止永远允许」的第二份判据。
+ *
+ * 两个非错误态都映射为 `ok`：`settled`（已收场）是幂等成功；`stopped` 是实际停到活。
+ * `not-here` 映射 `no_session`——语义与既有错误码注释一致（「会话不存在或未装配 Agent」）。
+ *
+ * @param sessionId 目标会话（桥从 `cmd.sid` 取，不改写）
+ * @param ports     宿主注入的三个窄接口
+ */
+export async function routeStopCommand(
+  sessionId: string,
+  ports: RemoteStopPorts,
+): Promise<RemoteCommandDecision> {
+  if (!ports.hasSession(sessionId)) {
+    return { ok: false, code: REMOTE_COMMAND_CODES.NO_SESSION };
+  }
+  const verdict = evaluateRemoteCommand('stop', ports.phaseOf(sessionId));
+  if (!verdict.allow) return { ok: false, code: verdict.code };
+  const outcome = await ports.stopSession(sessionId);
+  if (outcome === 'not-here') {
+    return { ok: false, code: REMOTE_COMMAND_CODES.NO_SESSION };
+  }
+  return { ok: true };
 }
 
 /**

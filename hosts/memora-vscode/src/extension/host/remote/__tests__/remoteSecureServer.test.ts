@@ -284,6 +284,7 @@ describe('RemoteSecureServer + RemoteBridge — LAN 组合（真 TLS）', () => 
       deliverInput: () => undefined,
       answerConfirm: () => true,
       pendingConfirm: () => ({ count: 0 }),
+      stopSession: async () => 'settled' as const,
       createSession: async () => ({ ok: false as const }),
       // 本用例只验 TLS 握手贯通，不碰文件面：给空桩（类型要求，零调用）
       listWorkspaceRoots: () => [],

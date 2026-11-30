@@ -8,9 +8,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   routeRemoteCommand,
+  routeStopCommand,
   type RemoteCommandPorts,
   type RemoteInputCommand,
   type RemoteInputMessage,
+  type RemoteStopOutcome,
+  type RemoteStopPorts,
 } from '../remoteCommandRouter.js';
 import type { RemotePhase } from '../remoteCommandPolicy.js';
 
@@ -154,5 +157,68 @@ describe('routeRemoteCommand — send / resume 落到同一条 input 路', () =>
       code: 'already_resumed',
     });
     expect(again.delivered).toHaveLength(0);
+  });
+});
+
+/**
+ * 停止端口的可变桩：记录被停的 sid，返回预设三态
+ *
+ * @param outcome 本次停止的宿主事实
+ * @param overrides 只改需要的端口成员（相位 / 定址）
+ */
+function stopPorts(outcome: RemoteStopOutcome, overrides: Partial<RemoteStopPorts> = {}) {
+  const calls: string[] = [];
+  const value: RemoteStopPorts = {
+    hasSession: (sid: string) => sid === 's-a',
+    phaseOf: () => 'running',
+    stopSession: async (sid: string) => {
+      calls.push(sid);
+      return outcome;
+    },
+    ...overrides,
+  };
+  return { value, calls };
+}
+
+describe('routeStopCommand — 停止控制路由', () => {
+  it('会话不存在 → no_session，且不触达 stopSession', async () => {
+    const h = stopPorts('stopped');
+    await expect(routeStopCommand('s-missing', h.value)).resolves.toEqual({
+      ok: false,
+      code: 'no_session',
+    });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  // 五相位逐格：stop 列恒放行（安全出口），且每次都真的触达到停止端口
+  it.each<RemotePhase>(['idle', 'running', 'waiting-ask', 'waiting-pause', 'confirm-pending'])(
+    'stop @ 相位 %s → 放行，且调用一次 stopSession',
+    async (phase) => {
+      const h = stopPorts('stopped', { phaseOf: () => phase });
+      await expect(routeStopCommand('s-a', h.value)).resolves.toEqual({ ok: true });
+      expect(h.calls).toEqual(['s-a']);
+    },
+  );
+
+  it('已收场（settled）→ ok：幂等成功，不报「停止失败」', async () => {
+    const h = stopPorts('settled');
+    await expect(routeStopCommand('s-a', h.value)).resolves.toEqual({ ok: true });
+    expect(h.calls).toEqual(['s-a']);
+  });
+
+  it('未装配（not-here）→ no_session：不静默当成功', async () => {
+    const h = stopPorts('not-here');
+    await expect(routeStopCommand('s-a', h.value)).resolves.toEqual({
+      ok: false,
+      code: 'no_session',
+    });
+    expect(h.calls).toEqual(['s-a']);
+  });
+
+  it('重复停止幂等：首次 stopped、再次 settled，两次都 ok', async () => {
+    const h = stopPorts('settled');
+    await expect(routeStopCommand('s-a', h.value)).resolves.toEqual({ ok: true });
+    await expect(routeStopCommand('s-a', h.value)).resolves.toEqual({ ok: true });
+    expect(h.calls).toEqual(['s-a', 's-a']);
   });
 });

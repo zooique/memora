@@ -145,3 +145,24 @@ describe('remoteBridgeHost · snapshot 带 live 投影（REMOTE-RICH-DELTA-1①�
     expect(seen).toEqual([undefined]);
   });
 });
+
+describe('remoteBridgeHost · stopSession 接线（fail-closed）', () => {
+  it('宿主未注入 stopSession → not-here（绝不把「不知道」当「已停」）', async () => {
+    const ports = makePorts(IDLE, 0);
+    await expect(ports.stopSession('s1')).resolves.toBe('not-here');
+  });
+
+  it('宿主注入三态 → 端口原样透传（不在适配层二次判断）', async () => {
+    const ports = createRemoteBridgePorts({
+      panel: makePanel(IDLE, 0),
+      store: { listSessions: () => ['s1'] } as never,
+      log: () => undefined,
+      createSession: async () => false,
+      listRolePacks: () => ({ packs: [] }),
+      stopSession: async () => 'stopped',
+      workspacePath: '/tmp/memora-test',
+      imageCache: { preload: () => undefined } as never,
+    });
+    await expect(ports.stopSession('s1')).resolves.toBe('stopped');
+  });
+});

@@ -22,9 +22,11 @@
  *   - 连接层：设备指纹来自 TLS 客户端证书（`security.fingerprintOf`）；
  *   - 握手层：`phoneFp` 必须与 TLS 指纹一致；未配对需一次性口令 + PC 人工批准；
  *   - 命令层：设备权限档由 `security.tierOf` 决定，档位门查 `evaluateTierGate`；
- *     **本轮已接入** `answer` / `send` / `resume`（落 `handleInput`）与 `confirm_answer`
- *     （落 `ConfirmCoordinator.answerFor`，M3 审批裁决）；其余五条虽在档位表内，
- *     但宿主尚无按 sid 的落点 ⇒ 一律回 `forbidden`（**未接入**，不是相位/档位拒绝）；
+ *     **本轮已接入** `answer` / `send` / `resume`（落 `handleInput`）、`confirm_answer`
+ *     （落 `ConfirmCoordinator.answerFor`，M3 审批裁决）与 `stop`（落运行控制域 `handleStop`）；
+ *     其余四条（`interject` / `pause` / `remove_pending_item` / `clear_pending_queue`）
+ *     虽在档位表内，但宿主尚无按 sid 的落点 ⇒ 一律回 `forbidden`
+ *     （**未接入**，不是相位/档位拒绝）；
  *   - 会话生命周期：ctl 帧 `session_create`（跨会话，不属 `cmd.kind`）已接入，与 `send` 同档，
  *     落宿主 `chatPanel.createSession(..., { background: true })`，回 `session_created{rid,sid,title,role?}`；
  *     建会话前的角色包列表走 ctl 帧 `role_list`（只读，与 `session_list` 同档）；
@@ -38,20 +40,21 @@ import type { IncomingMessage } from 'node:http';
 import {
   routeConfirmAnswer,
   routeRemoteCommand,
+  routeStopCommand,
   type ConfirmAnswerCommand,
   type RemoteCommandAttachments,
   type RemoteImageProposal,
   type RemoteInputCommand,
   type RemoteInputMessage,
+  type RemoteStopOutcome,
 } from './remoteCommandRouter.js';
-// 手机上行图片提案的形状解析（外置守 max-lines；桥层只做接线）
-import { isImagesKeyPresent, readImageProposals } from './remoteImageProposal.js';
+// 载荷解析外置（守 max-lines；判据只此一份，见文件头）
+import { parseCommand } from './remoteCommandParse.js';
 import {
   REMOTE_COMMAND_CODES,
   REMOTE_CTL_CODES,
   evaluateSessionCreateGate,
   evaluateTierGate,
-  type RemoteCommand,
   type RemotePhase,
 } from './remoteCommandPolicy.js';
 import { normalizeFingerprint, shortFingerprint } from './remoteFingerprint.js';
@@ -170,6 +173,14 @@ export interface RemoteBridgePorts {
    * 与 `deliverInput` 分开：审批裁决走确认协调器，不是 `handleInput` 的输入消息。
    */
   answerConfirm: (sessionId: string, requestId: string, approved: boolean) => boolean;
+  /**
+   * 按 sid 停止该会话在本窗口的运行（`cmd.kind:'stop'` 的落点）
+   *
+   * 实现必须复用运行控制域的 `handleStop`（用户点停止 / 主控停止的同一条实现），
+   * 只把布尔结果与「本窗口是否装配」组合成三态；**不另造停止链**。
+   * 三态语义见 `RemoteStopOutcome`：已收场是幂等成功，未装配必须如实报错。
+   */
+  stopSession: (sessionId: string) => Promise<RemoteStopOutcome>;
   /**
    * 该会话在途审批快照（`count` 角标用；`requestId`/`label` 订阅补发用）
    *
@@ -1102,10 +1113,11 @@ export class RemoteBridge {
    *   - 定址 + 相位 + 投递：全在 `routeRemoteCommand`，桥不自己再查一遍相位表，
    *     避免「桥一套、路由一套」的两份判据。
    *
-   * ⚠️ 未接入 ≠ 相位/档位拒绝：`interject / pause / stop /
+   * ⚠️ 未接入 ≠ 相位/档位拒绝：`interject / pause /
    * remove_pending_item / clear_pending_queue` 在档位表内是允许的，但宿主尚无按 sid 的落点，
    * 这里统一回 `forbidden`（固定错误码集合里没有「未实现」格，不新增码）。
    * `confirm_answer` 已接入（M3）：走 `routeConfirmAnswer` → `answerFor`。
+   * `stop` 已接入：走 `routeStopCommand` → 运行控制域 `handleStop`（与输入 / 裁决都分开）。
    */
   private async handleCommand(
     conn: ClientConnection,
@@ -1140,6 +1152,20 @@ export class RemoteBridge {
     if (!parsed) {
       // 本切片未接入的命令：如实拒绝，不伪造执行
       this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: REMOTE_COMMAND_CODES.FORBIDDEN });
+      return;
+    }
+    // 停止是独立的控制路由：不造 input 消息、不进 RemoteInputCommand（见 routeStopCommand 注释）
+    if (parsed.kind === 'stop') {
+      const decision = await routeStopCommand(sid, {
+        hasSession: (id) => this.ports.hasSession(id),
+        phaseOf: (id) => this.ports.phaseOf(id),
+        stopSession: (id) => this.ports.stopSession(id),
+      });
+      if (!decision.ok) {
+        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
+        return;
+      }
+      if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
       return;
     }
     // 图片提案落盘换真：唯一发生点。先把提案换成真 ImageRef 再投递——
@@ -1453,79 +1479,5 @@ export class RemoteBridge {
   private send(conn: ClientConnection, frame: BridgeServerFrame): void {
     if (conn.ws.readyState !== conn.ws.OPEN) return;
     conn.ws.send(serializeBridgeFrame(frame));
-  }
-}
-
-/** 从命令载荷里取答复数组（**不做 trim / 过滤**：答案位次不变量归内核与 handleInput） */
-function readAnswers(payload: unknown): readonly string[] | undefined {
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const answers = (payload as { answers?: unknown }).answers;
-  if (!Array.isArray(answers)) return undefined;
-  if (!answers.every((a): a is string => typeof a === 'string')) return undefined;
-  return answers;
-}
-
-/**
- * 从命令载荷里取 send 正文
- *
- * 空串 / 纯空白按「写坏」处理：发一条空消息没有意义，还会白占一次 turn
- * （真正的空态拦截在 webview，这里只是不替它兜底造行为）。
- */
-function readText(payload: unknown): string | undefined {
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const text = (payload as { text?: unknown }).text;
-  if (typeof text !== 'string') return undefined;
-  return text.trim().length > 0 ? text : undefined;
-}
-
-/**
- * 载荷解析结果：已解析命令 / 未接入（`undefined`）/ 写坏（`'malformed'`）
- *
- * 三种结果对应三条不同的处置：正常路由 / 回固定码 `forbidden` / 断开连接，
- * 所以不用 `undefined` 同时表达两种失败——那会把「协议错误」与「未实现」混成一句话。
- */
-type ParsedCommand = RemoteInputCommand | ConfirmAnswerCommand | 'malformed' | undefined;
-
-/** 从载荷取审批回执的 `{ requestId, approved }`（§6.6；两者缺一 / 类型错即写坏） */
-function readConfirmAnswer(payload: unknown): { requestId: string; approved: boolean } | undefined {
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const fields = payload as { requestId?: unknown; approved?: unknown };
-  if (typeof fields.requestId !== 'string' || fields.requestId.length === 0) return undefined;
-  if (typeof fields.approved !== 'boolean') return undefined;
-  return { requestId: fields.requestId, approved: fields.approved };
-}
-
-/**
- * 把上行命令解析成本切片执行面的命令（§6.6 的载荷形状）
- *
- * @param kind    命令名（已过档位门）
- * @param payload 原始载荷（`frame.p`，未信任）
- */
-function parseCommand(kind: RemoteCommand, payload: unknown): ParsedCommand {
-  switch (kind) {
-    case 'send': {
-      const text = readText(payload);
-      if (text === undefined) return 'malformed';
-      const proposals = readImageProposals(payload);
-      // 有 images 键但形状坏 ⇒ 按写坏处理（不静默当成「没发图」，那会让用户以为图已到）
-      if (proposals === undefined && isImagesKeyPresent(payload)) return 'malformed';
-      return { kind: 'send', text, ...(proposals?.length ? { proposals } : {}) };
-    }
-    case 'answer': {
-      const answers = readAnswers(payload);
-      return answers === undefined ? 'malformed' : { kind: 'answer', answers };
-    }
-    case 'resume':
-      // 业务命令 resume（解暂停）≠ ctl 帧 `t:'resume'`（重连水位），此处无载荷
-      return { kind: 'resume' };
-    case 'confirm_answer': {
-      const answer = readConfirmAnswer(payload);
-      return answer === undefined
-        ? 'malformed'
-        : { kind: 'confirm_answer', requestId: answer.requestId, approved: answer.approved };
-    }
-    default:
-      // 其余五条本切片没有按 sid 的宿主落点（interject 还需新的回执载荷），故未接入
-      return undefined;
   }
 }
