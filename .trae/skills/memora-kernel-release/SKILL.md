@@ -99,6 +99,7 @@ $env:RELEASE_DATE = 'YYYY-MM-DD'; npm run verify:changelog; npm run verify:publi
   - 另跑 `npm run typecheck` / `npm run lint` / `npm test` 兜底（虽 local-ci 会跑，tag 前确认省一次 CI 往返）。
 - 🔴 **预检退出码禁接管道取**：Bash 里 `npm run format:check | tail` 拿到的是 `tail` 的退出码（5.2.0 实证：`FMT_EXIT=0` 假绿、真实 EXIT=1，拦路的是宿主文件格式伤——带伤打 tag 必被 release.yml 治理门（含 `format:check`）打红）。写法 = 重定向到文件后 `echo $?`。
 - 任一项失败 ⇒ 修完重跑，勿带伤打 tag。
+- **证据复用（不是免检）**：判据与必跑清单见 `../memora-host-release/SKILL.md`「Step 2 · 证据复用」一节——本轴复用条件 = `git rev-parse HEAD^{tree}` 与全绿记录的 `tree=` 逐字相同（内核轴无宿主 `kernelDistHash`，故不适用该子判据）；可复用 typecheck / 单测 / 变异验证，**不可复用**本步的 `verify:changelog`（带 `RELEASE_DATE`）/ `verify:publish-docs` / `npm pack --dry-run` 与 `docs:links` / `ledger:hygiene`。措辞纪律同该节：证据复用 ≠ 免检。
 
 ### Step 3：归档台账（必须在 tag 前提交，状态标「待上架」）
 > **规则与执行细节见 `memora-ledger-governance` 技能**（坐标纪律 / 状态字典 / 三道台账门的跑法）；本技能**不复制第二份**。
