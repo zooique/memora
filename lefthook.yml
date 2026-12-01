@@ -1,8 +1,15 @@
 # Lefthook 钩子配置 — 门禁的**触发器**（步骤定义不在这里，见 .trae/decisions/ADR-032）
 #
-# 分层（2026-09-16）：
-#   pre-commit → fast 档（两侧 tsc + 两侧 lint + 秒级守卫，≈50s）  —— 提交时便宜，默认路径才有人走
-#   pre-push   → full 档（步骤/耗时以 local-ci 收据日志为准）—— 推送前完整体检，含宿主构建与 dist 契约
+# 分层（2026-09-16 立 · 2026-12-01 按发版血训重排）：
+#   pre-commit → fast 档（两侧 tsc + 两侧 lint + 秒级守卫：fixture 新鲜度 / 宿主本地化 nls /
+#                台账 hygiene·fold / 全仓死链 / 模态闸，≈50s）—— 提交时便宜，默认路径才有人走
+#   pre-push   → full 档（步骤/耗时以 local-ci 收据日志为准）—— 分三段执行：
+#                ① 秒级静态检查 → ② 重建产物（内核 dist / 宿主 bundle / 包清单断言）
+#                → ③ 测试与契约（内核测试·覆盖率 / 宿主测试 / dist 契约 / 冒烟 / 审计）
+#                为何分段：0.15.0 发版实踩——死链与台账这类 1–2 秒的判据原排在 full 尾端，
+#                任何静态红都要等约 20 分钟才爆，白等两轮。
+#                段序由步骤的 `phase` 字段决定（1 静态 / 2 产物 / 3 测试，缺省 1），
+#                真源仍是 scripts/local-ci.mjs 的 ALL_STEPS。
 #
 # 步骤清单**只**在 scripts/local-ci.mjs 定义；本文件只传 --preset，禁止在此复制步骤
 # （复制即产生第二份"要跑什么"的清单 = 并列，见 single-truth-source-mindset.md）。

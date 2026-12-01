@@ -122,7 +122,7 @@ const STEP_TIMEOUT_MS = 15 * 60 * 1000; // 单步 15 分钟上限，防挂死
  * `lint-staged` 只扫 **staged** 文件，未 stage 的越限文件提交时完全不被看见（行数闸实锤：
  * 提交时绿、推送时才被 full 档拦下 =「提交时以为干净」）。实测两侧 lint 合计 ≈17s，
  * fast 档总耗时约 50s，仍在「默认路径便宜」预算内 ⇒ 宁可提交时多 17s，不要推送时才发现。
- * @type {{id:string,name:string,cmd:string,cwd:string,required:boolean,presets:string[],holdsTestLock:boolean,optionalFlag?:string,env?:Record<string,string>}[]}
+ * @type {{id:string,name:string,cmd:string,cwd:string,required:boolean,presets:string[],holdsTestLock:boolean,phase?:number,optionalFlag?:string,env?:Record<string,string>}[]}
  *
  * `holdsTestLock`（2026-11-11 增、同日改为**必填**）：本步会执行**全量测试套件** ⇒ 本次门禁必须取测试互斥锁。
  * 判据只看「这一步是否真的拉起全量」，不看档名——`selectSteps()` 之后用
@@ -213,6 +213,8 @@ const ALL_STEPS = [
     cwd: ROOT,
     required: true,
     presets: ['full'],
+    // phase 3 = 测试段（排在静态检查与构建之后，见执行顺序注释）
+    phase: 3,
     // 全量测试套件 ⇒ 本次门禁必须取锁（锁的作用域判据，见 ALL_STEPS 的 @type 说明）
     holdsTestLock: true,
   },
@@ -223,6 +225,8 @@ const ALL_STEPS = [
     cwd: ROOT,
     required: true,
     presets: ['full'],
+    // phase 3 = 测试段（覆盖率内部再跑一遍全量，排在静态检查与构建之后）
+    phase: 3,
     optionalFlag: 'skip-cov',
     // 覆盖率跑前会 clean，本环境的 safe-delete guard 会把它拦成崩溃（前提=有残留）；
     // 置空 NODE_OPTIONS 可绕过（实测可行）。
@@ -237,6 +241,8 @@ const ALL_STEPS = [
   {
     id: 'kernel:build',
     name: '内核生产构建（清 dist + build）',
+    // phase 2 = 重建产物段（宿主 bundle 内联内核 dist，必须排在静态检查之后、测试之前）
+    phase: 2,
     holdsTestLock: false,
     cmd: 'npm run build:clean',
     cwd: ROOT,
@@ -314,6 +320,8 @@ const ALL_STEPS = [
   {
     id: 'host:test',
     name: '宿主单元测试',
+    // phase 3 = 测试段（排在静态检查与宿主构建之后）
+    phase: 3,
     cmd: 'npm run test',
     cwd: HOST,
     required: true,
@@ -325,6 +333,8 @@ const ALL_STEPS = [
   {
     id: 'host:build',
     name: '宿主构建（tsc + esbuild 内联内核）',
+    // phase 2 = 重建产物段（dist 契约与包清单断言都依赖它）
+    phase: 2,
     holdsTestLock: false,
     cmd: 'npm run compile',
     cwd: HOST,
@@ -337,11 +347,26 @@ const ALL_STEPS = [
   {
     id: 'verify:dist-contract',
     name: 'dist 契约（宿主 bundle 与内核同代）',
+    // phase 2 = 紧贴构建段（1 秒级，且必须在覆盖率可能触碰产物之前判）
+    phase: 2,
     holdsTestLock: false,
     cmd: 'node scripts/verify-dist-contract.mjs',
     cwd: ROOT,
     required: true,
     presets: ['full'],
+    optionalFlag: 'skip-build',
+  },
+  // 包清单负向断言（vsix 白名单 / 必需文件 / 泄漏文件）：依赖 `dist/` 已构建，
+  // 故不进 fast（fast 无构建产物）；phase 2 让它紧贴宿主构建之后跑（实测 2.5s）。
+  {
+    id: 'host:pack-manifest',
+    name: '包清单负向断言（vsix 白名单 / 必需文件 / 泄漏）',
+    holdsTestLock: false,
+    cmd: 'node scripts/verify-package-manifest.mjs',
+    cwd: HOST,
+    required: true,
+    presets: ['full'],
+    phase: 2,
     optionalFlag: 'skip-build',
   },
   // 全仓文档死链：链接腐烂是静默失效，全仓 0 死链基线锁定后硬闸（确定性 FS 扫描，秒级）。
@@ -352,7 +377,9 @@ const ALL_STEPS = [
     cmd: 'npm run docs:links:repo',
     cwd: ROOT,
     required: true,
-    presets: ['full', 'governance'],
+    // 进 fast：全仓死链是秒级确定性检查（0.15.0 发版实踩——收据里 9 处死链等到 19 分钟的
+    // full 尾端才爆），放提交层就能当场红。
+    presets: ['fast', 'full', 'governance'],
   },
   // 删除清算：最近 20 笔提交删掉的 .md 是否仍被**活文档**引用（确定性 git + FS 扫描，秒级）。
   // 为什么 docs:links 不够：它只认 `](...)` 链接，而文档里大量引用是反引号路径 / 纯文本文件名
@@ -487,6 +514,8 @@ const ALL_STEPS = [
   },
   {
     id: 'audit',
+    // phase 3 = 需网络的最后一段
+    phase: 3,
     name: '依赖安全审计（允许失败）',
     holdsTestLock: false,
     cmd: 'npm audit --audit-level=high',
@@ -533,6 +562,7 @@ for (const hostDir of SECONDARY_HOSTS) {
       cwd: hostDir,
       required: true,
       presets: ['full'],
+      phase: 2,
       optionalFlag: 'skip-build',
     });
   }
@@ -543,6 +573,8 @@ for (const hostDir of SECONDARY_HOSTS) {
     SECONDARY_HOST_STEPS.push({
       id: `host:${label}:smoke`,
       name: `${label} 端到端冒烟（stdio 全链路）`,
+      // phase 3 = 端到端冒烟属测试段
+      phase: 3,
       holdsTestLock: false,
       cmd: 'npm run smoke',
       cwd: hostDir,
@@ -630,6 +662,11 @@ function selectSteps() {
   if (has('--skip-cov')) steps = steps.filter((s) => s.optionalFlag !== 'skip-cov');
   // audit 默认关闭：需网络且 CI 本身 continue-on-error，不让它影响本地门禁稳定性
   if (!has('--audit')) steps = steps.filter((s) => s.id !== 'audit');
+  // 档内执行顺序（2026-12-01 发版血训）：按 phase 稳定排序，让「秒级静态检查 → 重建产物 → 测试与契约」
+  // 三段成序。此前 kernel:test / kernel:coverage / host:test 排在静态检查之前，任何死链 / 台账红
+  // 都要等约 20 分钟的 full 跑到尾端才爆（0.15.0 发版实测白等两轮）。
+  // 未标 phase 的步骤默认 1；同 phase 内保持数组原序（Array#sort 在 V8 是稳定排序）。
+  steps = steps.slice().sort((a, b) => (a.phase ?? 1) - (b.phase ?? 1));
   const from = argOf('from');
   if (from) {
     const idx = steps.findIndex((s) => s.id === from);
