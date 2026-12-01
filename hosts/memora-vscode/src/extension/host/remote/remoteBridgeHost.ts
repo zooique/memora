@@ -244,6 +244,8 @@ export interface RemoteLanHandle {
   disconnectDevice: (fingerprint: string) => number;
   /** 当前已连接设备的指纹（设置页「在线」真源；回环档不适用） */
   listConnectedFingerprints: () => string[];
+  /** 当前配对失败封禁概况（设置页可见性真源；0 = 无封禁） */
+  pairingBlocked: () => { count: number; retryAfterMs: number };
   /** 审计写入（与桥共用同一个 `RemoteAuditLog`；失败不抛出） */
   audit: (event: Omit<RemoteAuditEvent, 'at'>) => void;
   /** 输出通道日志（与桥共用同一个日志口） */
@@ -819,6 +821,8 @@ async function startLanBridge(
         fingerprintOf: (socket) => secureServer.fingerprintOf(socket),
         tierOf: (fingerprint) => devices.get(fingerprint)?.tier,
         verifyPasscode: (code) => pairing.verify(code),
+        // 口令只在设备登记成功后消费（批准期间手机超时重连不得烧码）
+        consumePasscode: () => pairing.consume(),
         // 批准弹窗要如实说出「这是第几台 / 是否已满额」——上限是用户可见的后果，不能静默拒绝
         requestApproval: (info) => requestDeviceApproval(info, devices.list()),
         registerDevice: (info) => {
@@ -885,12 +889,15 @@ async function startLanBridge(
       // challengeCode 不匹配而不产出连接串，宁可短暂隐藏也不给错配组合）
       regeneratePairingCode: async () => {
         const nextChallenge = pairing.start();
+        // 用户换码 = 主动发起新尝试：旧码连错造成的封禁不能继续挡住这台手机
+        limiter.reset();
         pairingIdentity.identity = await createRemoteIdentity();
         pairingIdentity.challengeCode = nextChallenge.code;
         return nextChallenge;
       },
       disconnectDevice: (fingerprint) => bridge.disconnectDevice(fingerprint),
       listConnectedFingerprints: () => bridge.connectedFingerprints(),
+      pairingBlocked: () => limiter.blockedSummary(),
       audit: (event) => {
         void auditLog.record(event);
       },

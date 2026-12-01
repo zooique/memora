@@ -719,6 +719,10 @@ function makeSecurity(
     audits: Array<{ event: string; deviceFp?: string; ip?: string; detail?: string }>;
     successKeys: string[];
     failureKeys: string[];
+    /** 口令消费次数（只在登记成功后应 +1） */
+    consumed: number;
+    /** `verifyPasscode` 收到的口令（空数组 = 桥根本没走口令校验） */
+    verifyCalls: string[];
   };
 } {
   const state = {
@@ -726,11 +730,19 @@ function makeSecurity(
     audits: [] as Array<{ event: string; deviceFp?: string; ip?: string; detail?: string }>,
     successKeys: [] as string[],
     failureKeys: [] as string[],
+    consumed: 0,
+    verifyCalls: [] as string[],
   };
   const security: RemoteBridgeSecurity = {
     fingerprintOf: () => DEVICE_FP,
     tierOf: () => overrides.tier,
-    verifyPasscode: () => overrides.passcode ?? 'mismatch',
+    verifyPasscode: (code) => {
+      state.verifyCalls.push(code);
+      return overrides.passcode ?? 'mismatch';
+    },
+    consumePasscode: () => {
+      state.consumed += 1;
+    },
     requestApproval: async () => overrides.approval ?? false,
     registerDevice: (info) => state.registered.push(info),
     rateLimit: {
@@ -964,6 +976,8 @@ describe('RemoteBridge — LAN 档握手（security 存在）', () => {
       { fingerprint: DEVICE_FP, shortFp: 'ABCD-EF01', name: '我的手机' },
     ]);
     expect(state.successKeys).toHaveLength(1);
+    // 口令在登记成功后消费（不是校验通过就消费）
+    expect(state.consumed).toBe(1);
     expect(state.audits.some((e) => e.event === 'device_paired')).toBe(true);
   });
 
@@ -986,7 +1000,52 @@ describe('RemoteBridge — LAN 档握手（security 存在）', () => {
     await client.waitClosed();
     expect(state.failureKeys).toHaveLength(1);
     expect(state.registered).toHaveLength(0);
+    // 批准被拒 = 没有完成配对：口令不能被消费（用户可重新批准 / 换码）
+    expect(state.consumed).toBe(0);
     expect(state.audits.some((e) => e.event === 'pairing_denied')).toBe(true);
+  });
+
+  it('未配对 + 没有口令（none）→ 拒绝但不计入失败限流', async () => {
+    const { security, state } = makeSecurity({ passcode: 'none' });
+    const { ports } = makePorts();
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+
+    client.send({
+      t: 'hello',
+      v: 1,
+      deviceId: 'd1',
+      nonce: 'n1',
+      phoneFp: DEVICE_FP,
+      pid: '00000042',
+    });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.code).toBe('bad_passcode');
+    await client.waitClosed();
+    // 没口令不等于猜错：计入限流会在首装重试时直接封设备
+    expect(state.failureKeys).toHaveLength(0);
+    expect(state.audits.some((e) => e.event === 'pairing_rejected')).toBe(true);
+  });
+
+  it('未配对 + 未带口令（首配失败后的旧档案重连）→ 判 missing，不计失败、不消费', async () => {
+    // 这一条防的是「自动重连把用户手里的有效码耗到 exhausted」：
+    // 手机档案在首次配对未完成时就已落盘，之后回前台 / 下拉刷新都会用无口令的 hello 重连。
+    const { security, state } = makeSecurity({ passcode: 'missing' });
+    const { ports } = makePorts();
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.code).toBe('bad_passcode');
+    await client.waitClosed();
+    // 没带码 ≠ 猜错：按 missing 记录，不记失败、不消费
+    expect(state.verifyCalls).toEqual(['']);
+    expect(state.failureKeys).toHaveLength(0);
+    expect(state.consumed).toBe(0);
+    expect(state.audits.some((e) => e.event === 'pairing_rejected' && e.detail === 'missing')).toBe(
+      true,
+    );
   });
 
   it('已配对（tierOf 有值）：无需口令直接 hello_ok，并审计 device_connected', async () => {

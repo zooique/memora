@@ -64,6 +64,7 @@ export function buildRemoteBodyHtml(l10n: {
         </div>
         <p class="hint">${l10n.t('A pairing code is valid for 5 minutes and can be used once. After you approve the phone on this PC, the phone stores a device profile and connects automatically from then on — no code is needed again.')}</p>
         <p id="remotePairingText" class="remote-value"></p>
+        <p id="remotePairingBlockedText" class="hint remote-error" hidden></p>
         <div id="remotePairingLinkBox" hidden>
           <div class="remote-item-header">
             <span class="remote-label">${l10n.t('Pairing link')}</span>

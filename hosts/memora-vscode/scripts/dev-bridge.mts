@@ -246,6 +246,8 @@ async function main(): Promise<void> {
     fingerprintOf: (socket) => secure.fingerprintOf(socket),
     tierOf: (fingerprint) => tiers.get(fingerprint),
     verifyPasscode: (code) => pairing.verify(code),
+    // 设备登记成功后消费口令（与生产接线同一语义）
+    consumePasscode: () => pairing.consume(),
     requestApproval: async (info) => {
       log(`自动批准配对 device=${info.name} shortFp=${info.shortFp} ip=${info.ip ?? '-'}`);
       return true;

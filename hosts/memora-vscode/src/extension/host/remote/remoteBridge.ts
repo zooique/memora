@@ -227,8 +227,16 @@ export interface RemoteBridgeSecurity {
   fingerprintOf: (socket: unknown) => string | undefined;
   /** 已配对设备的权限档（undefined = 未配对） */
   tierOf: (fingerprint: string) => RemoteDeviceTier | undefined;
-  /** 校验一次性配对口令（语义见 `remotePairing`） */
+  /** 校验一次性配对口令（**只判定不消费**；语义见 `remotePairing`） */
   verifyPasscode: (code: string) => PairingVerdict;
+  /**
+   * 消费一次性配对口令（配对登记成功后的**唯一**清除点）
+   *
+   * 与 `verifyPasscode` 分开：口令「对不对」与「什么时候作废」是两件事。
+   * 首次配对的人工批准在校验之后，若校验即清除，手机在等弹窗时超时重连就会
+   * 拿着已作废的码反复失败（首装阻断的原始成因）。
+   */
+  consumePasscode: () => void;
   /** 首次配对：请求 PC 侧人工批准（true = 允许） */
   requestApproval: (info: {
     fingerprint: string;
@@ -759,8 +767,10 @@ export class RemoteBridge {
    *   ① TLS 身份必须存在（连接层已拦，这里只是防御分支）；
    *   ② `phoneFp`（客户端声明）必须等于 TLS 证书指纹——声明与证书不符 = 冒充；
    *   ③ 已配对（设备表有该指纹）⇒ 直接 `hello_ok`，不弹窗（首次信任即固定，§5.4）；
-   *   ④ 未配对 ⇒ 先查限流（封禁中直接拒绝），再校验一次性口令，最后 PC 人工批准；
-   *   ⑤ 批准 ⇒ 登记设备（新配对默认 `approve` 完整控制、可下调；重配保留原档，§5.9）并清掉失败计数。
+   *   ④ 未配对 ⇒ 先查限流（封禁中直接拒绝），未带口令按「旧档案」直接拒绝（不耗尝试次数），
+   *      带口令则校验，最后 PC 人工批准；
+   *   ⑤ 批准 ⇒ 登记设备（新配对默认 `approve` 完整控制、可下调；重配保留原档，§5.9）
+   *      并消费一次性口令、清掉失败计数。
    */
   private async handleHello(
     conn: ClientConnection,
@@ -807,9 +817,14 @@ export class RemoteBridge {
       conn.ws.close(1008, 'rate limited');
       return;
     }
+    // 空口令由 `RemotePairing.verify` 判为 `missing`（未带码 ≠ 猜错，不计尝试次数与限流）
     const verdict = security.verifyPasscode(frame.pid ?? '');
     if (verdict !== 'ok') {
-      security.rateLimit.noteFailure(ip);
+      // 只有真正「猜错了」才计失败：`none`（无口令）/ `missing`（未带）/ `expired`（码过期）
+      // 都是状态事实，手机据此索取新码即可，把它们算进限流会在首装重试时直接封掉整台设备。
+      if (verdict === 'mismatch' || verdict === 'exhausted') {
+        security.rateLimit.noteFailure(ip);
+      }
       this.audit(security, { event: 'pairing_rejected', deviceFp, ip, detail: verdict });
       this.send(conn, { t: 'err', ch: 'ctl', code: REMOTE_CTL_CODES.BAD_PASSCODE });
       conn.ws.close(1008, 'pairing rejected');
@@ -832,6 +847,8 @@ export class RemoteBridge {
       return;
     }
     security.registerDevice({ fingerprint: deviceFp, shortFp, name: frame.deviceId });
+    // 登记成功后才是口令生命周期终点：此刻消费，避免「批准期间手机超时 → 码已烧」的静默失败
+    security.consumePasscode();
     security.rateLimit.noteSuccess(ip);
     this.audit(security, { event: 'device_paired', deviceFp, ip });
     // 配对成功同时就是一次「已连接」：两个事实分别写，事后可按连接/配对两种视角回查

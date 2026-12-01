@@ -143,6 +143,36 @@ export class RemoteFailureLimiter {
     this.entries.delete(key);
   }
 
+  /**
+   * 清空全部计数与封禁
+   *
+   * 唯一调用场合：用户重新生成配对口令。手机换码后重试是**用户主动发起的新尝试**，
+   * 不该继续吃旧码连错造成的 30 分钟封禁（内存态、重启即清，语义与此一致）。
+   */
+  reset(): void {
+    this.entries.clear();
+  }
+
+  /**
+   * 当前封禁概况（设置页「远程控制」可见性真源）
+   *
+   * 只给数量与最近解封剩余时间：设置页要说清「为什么这台手机连不上」，
+   * 但逐个列出被封来源（可能是扫描器 IP）没有操作价值。
+   */
+  blockedSummary(): { count: number; retryAfterMs: number } {
+    const now = this.now();
+    let count = 0;
+    let retryAfterMs = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.blockedUntil > now) {
+        count += 1;
+        const remaining = entry.blockedUntil - now;
+        if (remaining > retryAfterMs) retryAfterMs = remaining;
+      }
+    }
+    return { count, retryAfterMs };
+  }
+
   /** 写入新键；超上限时淘汰最久未活动的键（并留痕一次） */
   private insert(key: string, entry: FailureEntry): void {
     while (this.entries.size >= this.maxKeys) {

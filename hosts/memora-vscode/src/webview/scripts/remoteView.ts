@@ -71,6 +71,8 @@ export function createRemoteView({
   const listenPortInput = root.querySelector<HTMLInputElement>('#remoteListenPortInput');
   const fingerprintText = root.querySelector<HTMLElement>('#remoteFingerprintText');
   const pairingText = root.querySelector<HTMLElement>('#remotePairingText');
+  // 配对失败封禁提示（与指令行同区：用户看到「连不上」时先要知道是不是被封了）
+  const pairingBlockedText = root.querySelector<HTMLElement>('#remotePairingBlockedText');
   const pairingLinkBox = root.querySelector<HTMLElement>('#remotePairingLinkBox');
   const pairingLinkText = root.querySelector<HTMLElement>('#remotePairingLinkText');
   const toggleBtn = root.querySelector<HTMLButtonElement>('#remoteToggleBtn');
@@ -350,6 +352,32 @@ export function createRemoteView({
   }
 
   /**
+   * 渲染配对失败封禁提示（仅 LAN / 隧道档有意义）
+   *
+   * 真源 = 宿主限流器；页面不猜「多少分钟」以外的任何东西，也不提供本地解除：
+   * 解除动作只有「重新生成配对码」一个入口（宿主在换代时清空计数），
+   * 页面重复实现一个「解除」按钮会造出第二套判据。
+   *
+   * @param next 宿主回推的快照
+   */
+  function renderPairingBlocked(next: RemoteSettingsStatus): void {
+    if (!pairingBlockedText) return;
+    const blocked = next.mode === 'lan' || next.mode === 'tunnel' ? next.pairingBlocked : undefined;
+    if (!blocked || blocked.count <= 0) {
+      pairingBlockedText.hidden = true;
+      pairingBlockedText.textContent = '';
+      return;
+    }
+    const minutes = Math.max(1, Math.ceil(blocked.retryAfterMs / 60_000));
+    pairingBlockedText.hidden = false;
+    pairingBlockedText.textContent = l10n.t(
+      '{0} source(s) blocked after repeated pairing failures; auto-unblock in about {1} min. Generate a new pairing code to clear it now.',
+      String(blocked.count),
+      String(minutes),
+    );
+  }
+
+  /**
    * 渲染一次完整状态
    *
    * @param next 宿主回推的快照
@@ -368,6 +396,7 @@ export function createRemoteView({
     }
     renderMode(next);
     renderPairedSummary(next);
+    renderPairingBlocked(next);
     // 开关文案只从宿主回推的 mode 派生：页面不持有「用户点过什么」的第二份状态，
     // 也不做乐观翻转；启停结果由宿主回推的真值决定。
     if (toggleBtn) {

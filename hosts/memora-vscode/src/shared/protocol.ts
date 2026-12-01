@@ -419,6 +419,18 @@ export interface RemoteSettingsStatus {
   pairingLink?: string;
   /** 已配对设备（LAN 未启动时为空数组） */
   devices: RemoteDeviceDto[];
+  /**
+   * 配对失败封禁概况（限流器内存态；缺省 = 没有封禁）
+   *
+   * 手机连不上时用户第一眼要能看到「是被封了还是没配对」：只写审计日志不够，
+   * 日志要展开面板才看得到。重新生成配对码会立即清空（宿主侧唯一解除点）。
+   */
+  pairingBlocked?: {
+    /** 当前处于封禁的来源数 */
+    count: number;
+    /** 最近一个来源的解封剩余毫秒 */
+    retryAfterMs: number;
+  };
   /** 审计尾（最新在后；文件不存在 = 空数组） */
   audit: RemoteAuditTailDto[];
   /** 审计读取失败原因（显式降级：不把「读不到」伪装成「没有记录」） */

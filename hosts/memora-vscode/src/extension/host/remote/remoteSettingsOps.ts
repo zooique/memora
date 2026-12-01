@@ -155,6 +155,8 @@ export async function readRemoteSettingsStatus(
     ...(error ? { auditError: error } : {}),
   };
   if (!handle) return base;
+  // 封禁态与设备表同源（同一 LAN 句柄内的限流器）；0 不填，页面按「无封禁」渲染
+  const pairingBlocked = handle.pairingBlocked();
   // 口令与连接串必须同源：一次读取取得两者，避免「页面上是旧码、串里是新码」的错配。
   // 不可用（过期 / 地址未识别）时缺省，页面据此隐藏，而不是显示一条必然失败的串。
   // 配对串与状态行共用同一份覆盖地址：页面显示的地址就是串里写的地址
@@ -163,6 +165,7 @@ export async function readRemoteSettingsStatus(
     ...base,
     address: handle.address,
     pcShortFp: handle.identity.shortFp,
+    ...(pairingBlocked.count > 0 ? { pairingBlocked } : {}),
     ...(material
       ? {
           pairingCode: material.challenge.code,

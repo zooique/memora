@@ -296,6 +296,7 @@ describe('RemoteSecureServer + RemoteBridge — LAN 组合（真 TLS）', () => 
       fingerprintOf: (socket) => secure.fingerprintOf(socket),
       tierOf: (fingerprint) => (fingerprint === phone.fingerprint ? 'observe' : undefined),
       verifyPasscode: () => 'none',
+      consumePasscode: () => undefined,
       requestApproval: async () => false,
       registerDevice: () => undefined,
       rateLimit: {

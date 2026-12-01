@@ -1578,6 +1578,7 @@
   "No phone is paired yet. Use \"New pairing code\" above and approve the phone on this PC; after that it connects without a code.": "",
   "One-time pairing code {0} · valid until {1}": "",
   "No active one-time code.": "",
+  "{0} source(s) blocked after repeated pairing failures; auto-unblock in about {1} min. Generate a new pairing code to clear it now.": "",
   "Paired devices: {0} · online: {1}. They reconnect automatically after a restart — no pairing code is needed.": "",
   "No phone is paired yet. Generate a one-time code below to pair the first phone.": "",
   "Recent activity": "",

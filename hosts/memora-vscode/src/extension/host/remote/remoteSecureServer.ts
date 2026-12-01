@@ -119,9 +119,18 @@ export function createRemoteSecureServer(opts: RemoteSecureServerOptions): Remot
   // 握手层错误（证书格式 / 协议不匹配 / 半途断开等）：按来源 IP 计一次失败并留痕
   server.on('tlsClientError', (err, socket) => {
     const ip = socket?.remoteAddress;
+    // 对端主动半途断开（手机等批准超时 / 用户取消 / 网络切换）不是握手失败：
+    // 把它计入限流会让「重试」本身累积成封禁，正是首装阻断的放大器。
+    const code = (err as NodeJS.ErrnoException).code;
+    const peerAborted =
+      code === 'ECONNRESET' || code === 'EPIPE' || /socket hang up/i.test(err.message);
     if (ip && opts.security) {
-      opts.security.noteFailure(ip);
-      opts.security.audit({ event: 'tls_handshake_failed', ip, detail: String(err) });
+      if (!peerAborted) opts.security.noteFailure(ip);
+      opts.security.audit({
+        event: 'tls_handshake_failed',
+        ip,
+        detail: peerAborted ? 'peer_aborted' : String(err),
+      });
     }
     log(`[REMOTE-TLS] 客户端握手失败：${String(err)}`);
   });
