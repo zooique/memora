@@ -81,11 +81,15 @@ agent_created: true
   - `cd hosts/memora-vscode && node scripts/gen-changelog.mjs && node scripts/verify-package-manifest.mjs`
     （**包内容物闸**：前者从根 CHANGELOG 的 `· 宿主` 区**重建**包内 `CHANGELOG.md`（生成物、幂等、不入库；抽不到区即 fail-closed 红），后者真跑 `vsce ls`，断言白名单 + **必含 `CHANGELOG.md`**。⚠️ **不要用 `--check` 替代第一条**——它不写盘，干净 clone 里紧随其后的包清单闸会因「缺 `CHANGELOG.md`」必红（2026-10-30 实测：`--check` EXIT=0、包清单闸 EXIT=1）；`--check` 只用于确认「根文件还能抽出宿主区」这一件事）
   - CHANGELOG 宿主区日期人工核对（合法日期 + 发布日窗口）
-- **证据复用（不是免检）**：发版时可复用「同一棵树 + 同一代内核产物」下已通过的全量门禁证据，不必重跑贵的步骤。
-  - 复用判据（**两个都对得上**才成立）：`git rev-parse HEAD^{tree}` 与全绿记录里的 `tree=` 逐字相同 **且** `hosts/memora-vscode/dist/.build-stamp.json` 的 `kernelDistHash` 与那次记录一致。任一不等 ⇒ 证据失效，全部重跑。
+- **证据复用（不是免检）**：发版时可复用「代码子树未变 + 同一代内核产物」下已通过的全量门禁证据，不必重跑贵的步骤。
+  - 复用判据（**两个条件都成立**才可复用）：
+    1. **代码子树无改动**：`git diff --stat <全绿记录里的 commit>..HEAD -- src hosts/memora-vscode/src hosts/memora-mcp/src` 输出为空；
+    2. `hosts/memora-vscode/dist/.build-stamp.json` 的 `kernelDistHash` 与那次记录一致。
+    任一不成立 ⇒ 证据失效，可复用项全部重跑。
+  - 为何不用整树 hash：`HEAD^{tree}` 把台账、CHANGELOG、README、技能文档一起算进去，任何记账提交都会让证据作废，规矩等于永不生效。证据真正的失效边界是「代码或内核产物变了」，所以判据落在**代码子树 + kernelDistHash**，不是整树。
   - 可复用（免跑）：`typecheck` / 单测（内核 + 宿主）/ 变异验证这类耗时步骤。
-  - 不可复用（必跑，与树无关的独立判据）：`verify-nls`、CHANGELOG 新鲜度（`gen-changelog.mjs` + `verify-changelog-fresh.mjs`）、包清单负向断言（`verify-package-manifest.mjs`）、`docs:links`、`ledger:hygiene`、vsix 文件清单（`verify-vsix-paths.mjs` / `unzip -l` 实测）。
-  - 🔴 **措辞纪律**：这叫「证据复用」，**不是「免检」**——「同一棵树」指的是内容寻址的 tree 哈希相等，不是「看起来没改」。树或内核产物任一变化（含只改文档也会变 tree）⇒ 可复用项立即失效。禁止把它当跳过门禁的借口，收据里须写明复用的是哪次 full 的 `head=` / `tree=` 原文。
+  - 不可复用（必跑，与代码子树无关的独立判据）：`verify-nls`、CHANGELOG 新鲜度（`gen-changelog.mjs` + `verify-changelog-fresh.mjs`）、包清单负向断言（`verify-package-manifest.mjs`）、`docs:links`、`ledger:hygiene`、vsix 文件清单（`verify-vsix-paths.mjs` / `unzip -l` 实测）。
+  - 🔴 **措辞纪律**：这叫「证据复用」，**不是「免检」**——判据是「代码子树逐字未变 + 内核产物同代」，不是「看起来没改」。代码或内核产物任一变化 ⇒ 可复用项立即失效。禁止把它当跳过门禁的借口，收据里须写明复用的是哪次 full 的 `head=` / 代码子树判定命令与结果。
 - 任一项失败 ⇒ 修完重跑，勿带伤打 tag。
 - ⚠️ **本地全绿 ≠ CI 绿**：本地是 Windows 暖环境（pnpm store 已热、平台 API 走 win32 语义），CI 是 ubuntu 冷环境。平台相关断言只验本机形态的用例要写成 `runIf(平台)` 互斥孪生（见「已知坑」），CI 首跑仍可能红，红了解因再修、修完重打 tag（见 Step 4）。
 
