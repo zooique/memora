@@ -158,5 +158,13 @@ $env:RELEASE_DATE = 'YYYY-MM-DD'; npm run verify:changelog; npm run verify:publi
 - 宿主更新要锁定 bundle 内核版本 + `verify:dist-contract` 同代（内核先行、宿主跟进；宿主发版走 `host-release.yml`）。
 - 🔴 **归档白名单靠人肉编 ⇒ 漏扫是常态**（0.2.0 漏 45 条 / 5.0.0 收口无指针 22 条，欠账 `ARCH-DRAIN-1`）。兜底 = Step 3 第 3 条的两道机检门，`local-ci` full 档会强制跑；任何计数以**当场重扫实测**为准，不采信清点快照（快照会算术不闭合 + 随台账编辑漂移）。
 
+## 发版节律（2026-12-01 双发血训 · 与宿主轴共用）
+
+细则与反例见 `../memora-host-release/SKILL.md` 的「发版节律」一节（同一套节律，两轴共用，本文件不复制正文）。内核轴额外记三条：
+
+- **文档先定稿再跑 full**：版本号 / CHANGELOG / 收据正文定稿 → 跑 full → 只补收据字段；顺序反了就得为「同树收据」补跑一轮（本轮回跑过一次）。
+- **tag 推送不复跑 full**：`git rev-parse <tag>^{commit}` == 已通过 full 且已推上远端的那笔 commit、工作树干净、`ls-remote` main == 本地 HEAD —— 三项成立直接推 tag。
+- **`git push origin main` 有两个 push URL**（gitee + github）：逐地 `git ls-remote` 核，别只看命令总退出码。
+
 ## 验收门槛
 `npm latest = X.Y.Z` + 归档文件存在且 ✅ 项全迁、开放项留主台账 + 版本索引与 archive/README 归档表两行齐备 + 文档无发布态陈述 + 门禁全绿 = 完成。

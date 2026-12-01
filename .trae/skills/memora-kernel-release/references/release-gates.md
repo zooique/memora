@@ -23,6 +23,7 @@
 | 9 | 暂存发布 | `npx -y npm@latest stage publish` | **OIDC 免令牌**；进入 staging，待本人 2FA 审批后才公开 |
 
 > 门禁范围对齐本地：治理门 / typecheck / lint / 测试 / 构建。本地 `local-ci --preset=full` 的步数**不写死**于技能（门禁自身声明「步数由运行时打印」），以 `scripts/local-ci.mjs` 为唯一真源。
+> **本地门禁分层（2026-12-01 重排）**：`fast`（pre-commit）收秒级守卫，含全仓文档死链 `docs:links:repo`、宿主本地化、台账 hygiene、远程 fixture 新鲜度；`full`（pre-push）按步骤 `phase` 分三段——① 秒级静态 → ② 重建产物 → ③ 测试与契约。步骤归属真源同上，本文件不复制清单。动因：0.15.0 发版时静态红在 full 尾端才爆，白等约 20 分钟。
 > ⚠️ 治理门依赖完整 git 历史与 tag（`docs:dangling` 查删除、⑬ blame、⑧/⑤ 判发版线）⇒ `actions/checkout` 必须 `fetch-depth: 0` + `fetch-tags: true`，浅克隆会让这些判据 fail-open 成假绿。
 
 ## 认证：npm Trusted Publisher（OIDC，免长期令牌）

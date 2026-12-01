@@ -179,6 +179,16 @@ agent_created: true
 - 🔴 **`.vscodeignore` 的 `*.md` 会静默吃掉市场展示文件**：CHANGELOG / SUPPORT 都落在 `*.md` 覆盖范围内，只放行 README 就会让 Changelog 标签空白。0.4.0 实测：vsix 根目录只有 `readme.md`；社区同族实证写着「Restored Changelog tab by re-including CHANGELOG.md in packaged VSIX」。**放行清单与 `verify-package-manifest.mjs` 的必需文件清单必须同源改**——改一处漏一处 = 静默缺失，且不报错。
 - 🔴 **市场核对只对版本号 = 漏掉整个展示面**：版本号进 Version History 是 Marketplace 自己记的，必然绿；而 Changelog / Resources 链接来自包内容物与 `package.json`，**不会自愈**。Step 5 ④ 四项逐条过，别用「版本能搜到」代替「页面完整」。
 
+## 发版节律（2026-12-01 内核 7.7.0 + 宿主 0.15.0 双发血训）
+
+- 🔴 **秒级检查必须前置**：`docs:links:repo`、`verify-nls`、包清单负向断言、`ledger:hygiene` 这类「秒级 / 确定性 / 不依赖构建产物」的判据，归属 `fast` 档（pre-commit）；`full` 档内部顺序固定为「**秒级静态检查 → 重建产物 → 测试与变异验证**」。反例（本轮实踩）：收据里 9 处相对链接死链在 19 分钟的 full 尾端才爆，白等一轮。步骤归属真源 = `scripts/local-ci.mjs` 的 `presets` 数组，本文件不复述步骤清单。
+- 🔴 **新增收据 / 归档文档，提交前先自检链接**：`npm run docs:links:repo`（全仓口径）。`docs:links` 只扫出货白名单，归档文件不在白名单里 ⇒ 它绿不代表没事。
+- 🔴 **「快发」省的是本地那一轮 full，不是 pre-push 的 full**：pre-push 仍照跑 full 档（约 20 分钟）。别把「证据复用」在心理上当成「这次推送不跑」。复用判据只有两条：代码子树为空 + `kernelDistHash` 同代。
+- 🔴 **文档先定稿，再跑 full**：收据要与 full 的 tree 对上，而补文档会改 tree ⇒ 顺序反了就得为「同树收据」补跑一轮。正确顺序 = 版本号 / CHANGELOG / 收据正文先定稿 → 跑 full → 只补收据字段。
+- 🔴 **台账复查日不要排在同一天**：`ledger:hygiene` ⑭ 对过期复查日是硬闸，同一天堆积 = 发版前一天集中爆红（本轮两条 2026-11-30 到期即拦下 push）。登记观察项时按周错开。
+- 🔴 **tag 推送不做全量复跑**：tag 指向的 commit 若已通过 full 且已作为 main 推上远端，tag 推送只做**轻量校验**——`git rev-parse <tag>^{commit}` == 已验证 commit、`git status --porcelain` 为空、`ls-remote` main == 本地 HEAD；三项成立即推，不再触发 full。反例（本轮实踩）：main 推完后推 tag 又跑了一轮 19 分钟，纯浪费；github 那端还因 GCM 无 TTY 挂死，最后用非交互 `--no-verify` 补推。
+- 🔴 **多 push URL 的推送要盯第二个远端**：`origin` 配了 gitee + github 两个 push URL，gitee 成功不代表 github 成功——单独 `git ls-remote <url> <ref>` 逐地核，别只看命令整体退出码。
+
 ## 验收门槛
 GitHub Release 存在 + body 含随包内核代次与 sha256 + Open VSX / VS Code Marketplace 上架状态正确 + 归档文件 `tasks/archive/<x.y.z>-host.md` 存在且 ✅ 项全迁、开放项留主台账 + 主台账指针齐全 + CHANGELOG 宿主区无「未发布」且引言注明随包内核代次 + README 内核行 = 本次内联内核版本 + 门禁全绿 = 完成。
 

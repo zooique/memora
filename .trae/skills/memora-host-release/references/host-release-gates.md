@@ -9,6 +9,13 @@
 - **workflow_dispatch 手动预演（dry-run）**：从 main 触发，门禁全跑到打包为止，**不挂 Release**（上传步 `if: github.event_name == 'push'` 闸）；tag 一致性校验跳过（无 tag 上下文），可选 input `expected_version` 做版本断言。tag 前空跑一次提前暴露 CI 冷环境差异（0.2.0 两次首跑缺陷本可这样提前暴露，省「删 tag 重打」往返）。
 - 与内核 `release.yml`（`v[0-9]*`，发 npm）**互不干扰**：ADR-033 双版本线，两轴门禁不同、产物不同、节奏有先后。
 
+## 本地门禁分层（fast / full · 2026-12-01 按发版血训重排）
+
+- **fast 档**（挂在 pre-commit，实测约 70s）：两侧 tsc + 两侧 lint + 秒级守卫——远程契约 fixture 新鲜度、宿主本地化（nls / bundle / webview 三面）、台账结构卫生（`ledger:hygiene`）、**全仓文档死链（`docs:links:repo`）**、模态确认框闸。
+- **full 档**（挂在 pre-push）按三段执行：① **秒级静态检查** → ② **重建产物**（内核 dist → 宿主 bundle → dist 契约 → 包清单负向断言）→ ③ **测试与契约**（内核测试 / 覆盖率、宿主测试、mcp 冒烟、依赖审计）。
+- 段序由每个步骤的 `phase` 字段决定（1 = 静态、2 = 产物、3 = 测试，缺省 1），**步骤归属与清单真源 = `scripts/local-ci.mjs` 的 `ALL_STEPS` 与 `presets`**，本文件不复述步骤清单。
+- 调整动因（0.15.0 实踩）：收据里 9 处相对链接死链、台账两条过期复查日都排在 full 尾端，静态红也要等约 20 分钟才爆，发版当晚白等两轮。
+
 ## 门禁链（按 workflow 顺序）
 
 | # | 闸 | 校验内容 | 失败语义 |
