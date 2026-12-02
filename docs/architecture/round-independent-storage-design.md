@@ -7,6 +7,7 @@
 > **状态**：已确认，作为 Memora 会话管理的唯一真理源
 > **2026-09-10 剪枝补记**：本文 Round 独立存储主体（roundIds 指针 + RoundStore 物理真相源）**仍现行有效**。但文中涉及 `recall()` 的段落已失效——§4.4「`minFallback` 保底通道」「恢复路径对称（`checkpointRestoreCoordinator.warmRecall` 透传）」及实施清单中「适配 Recall 召回逻辑」行，均随**跨重启恢复链整体退役**（`recall()` 零消费者连带退役、`DEFAULT_MIN_FALLBACK` 删除、checkpoint 持久化删除）。记忆检索改由 `search_memories` 工具承载。
 > **2026-09-18 补记（B0 收编）**：本文 §5.2「purge 同步删向量索引」、§5.3 接线段「传 vectorStore」、§1 依赖 §0 引用区的向量索引同步描述**已失效**——向量语义通道随 B0 整体收编（`JsonVectorStore` / `IVectorStore` / `EmbeddingProvider` / `config.embedding` / 宿主 `createVectorStore` 全删），`gcService` 不再删向量。Round 独立存储主体不受影响、仍现行有效。
+> **🔴 7.0.0 后读本文须知**：`Round.refCount` 与 `IRoundStore.incrementRef` / `decrementRef` 已随 7.0.0 退役（引用真源 = 会话 `roundIds`）。下文凡出现 `refCount` / 引用计数的句子（§5.2 GC、§6.1 / §6.3、实施清单）均为设计期历史描述，**不得当现行判据读**；「孤儿」一律按「**不在任何会话 `roundIds` 中 + 超龄**」判（`gcService` 现行口径）。
 
 ### 变更记录
 

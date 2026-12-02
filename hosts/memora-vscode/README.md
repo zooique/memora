@@ -188,7 +188,7 @@ Extension data comes in two levels — **project level and user level**. The ext
 
 | Level | Location | Content |
 |-------|----------|---------|
-| Project | workspace `.memora/` directory | session records `sessions.json` / memories `memories.json` |
+| Project | workspace `.memora/` directory | session records `sessions/` (one file per session) and `rounds/` / memory library `memories.db` (SQLite; legacy `memories.json` is a one-time migration only) |
 | User | VS Code user settings `settings.json` | model provider config (alias / model / base URL, **no API keys**) |
 | User | VS Code user settings `settings.json` | search preferences: `memora.searchEngine` (a preset or a custom engine name) and `memora.customSearchEngines` (custom list, `application` scope = shared across projects) |
 | User | VS Code user settings `settings.json` | AI answer language: `memora.answerLanguage` (empty or `auto` = follow VS Code's display language; you can also type a language name such as `Japanese`. **Only affects the answer language, never the UI text**; takes effect from the next reply). Also editable in **Settings › General** with Automatic / Manual modes |

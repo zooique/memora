@@ -111,7 +111,7 @@ npm run smoke    # = build + 起进程 + initialize/tools/list/tools/call 全链
 **`file:` 协议不能发布到 npm**。正式 publish 前须改为真实版本号：
 
 ```json
-"dependencies": { "@zooique/memora": "^5.0.0" }
+"dependencies": { "@zooique/memora": "^7.7.0" }
 ```
 
 发布步骤：

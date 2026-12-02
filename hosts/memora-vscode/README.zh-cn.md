@@ -188,7 +188,7 @@ set MEMORA_API_KEY=你的key
 
 | 层级 | 位置 | 内容 |
 |------|------|------|
-| 项目级 | 工作区 `.memora/` 目录 | 会话记录 `sessions.json` / 记忆 `memories.json` |
+| 项目级 | 工作区 `.memora/` 目录 | 会话记录 `sessions/`（每会话一文件）与 `rounds/` / 记忆库 `memories.db`（SQLite；旧 `memories.json` 仅一次性迁移） |
 | 用户级 | VS Code 用户设置 `settings.json` | 大模型 Provider 配置（别名 / 模型 / Base URL，**不含 API Key**） |
 | 用户级 | VS Code 用户设置 `settings.json` | 搜索引擎偏好：`memora.searchEngine`（预设或自定义引擎名）与 `memora.customSearchEngines`（自定义清单，`application` 作用域 = 跨项目共享） |
 | 用户级 | VS Code 用户设置 `settings.json` | AI 回答语言：`memora.answerLanguage`（留空或 `auto` = 跟随 VS Code 显示语言；也可直接填语言名，如 `日语`。**只影响回答语言，不改界面文案**，改完下一轮生效）。也可在**设置 › 常规**中用「自动 / 手动」切换编辑 |

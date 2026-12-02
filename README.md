@@ -88,7 +88,7 @@ await agent.close();
 
 Memora 是一个**无法独立运行**的智能大脑内核——它只有接口，没有"形态"。CLI、WebUI、桌面精灵、小说生成器都是它的"宿主"，宿主负责给它身体（UI）、血管（Provider）、神经网络（事件回路）。
 
-> **版本定位（v5.x 系列）**：**Node.js 专属 · 零第三方运行时依赖的 Agent 内核**。**已发布版本与各版变更以 npm registry 与 [CHANGELOG](./CHANGELOG.md) 为准，此处不复述发布态**（包内静态文本写「哪个版本是当前」必随时间腐化）。**5.0.0 起的形态**：公开面大收面（删 23 个导出符号 + 32 个公开成员 + 3 个事件）+ 多项目形态定案（一个 Agent = 一个项目）+ 三套空转机制退役（目标漂移检测 / 记忆治理门面 / 检查点假落盘）+ SQLite 存储实现（`createNodeSqliteStorage`）——破坏性变更逐条改法见 [升级指南](docs/memora-升级指南-4.x-到-5.0.0.md)。**4.0.0**：导出面收敛（移除 54 个公共导出，逐条清单见 [CHANGELOG](./CHANGELOG.md) 的 `[4.0.0]` 区）+ `agent.memory.search()` 退役（唯一入口 `searchByKeyword()`）。
+> **版本定位（v7.x 系列）**：**Node.js 专属 · 零第三方运行时依赖的 Agent 内核**。**已发布版本与各版变更以 npm registry 与 [CHANGELOG](./CHANGELOG.md) 为准，此处不复述发布态**（包内静态文本写「哪个版本是当前」必随时间腐化）。**5.0.0 起的形态**：公开面大收面（删 23 个导出符号 + 32 个公开成员 + 3 个事件）+ 多项目形态定案（一个 Agent = 一个项目）+ 三套空转机制退役（目标漂移检测 / 记忆治理门面 / 检查点假落盘）+ SQLite 存储实现（`createNodeSqliteStorage`）——破坏性变更逐条改法见 [升级指南](docs/memora-升级指南-4.x-到-5.0.0.md)。**4.0.0**：导出面收敛（移除 54 个公共导出，逐条清单见 [CHANGELOG](./CHANGELOG.md) 的 `[4.0.0]` 区）+ `agent.memory.search()` 退役（唯一入口 `searchByKeyword()`）。
 
 ---
 
@@ -206,6 +206,7 @@ await agent.close();
 |------|------|----------|----------|
 | `IMemoryStorage` | 记忆 CRUD + 搜索 + 按 source 查询 | 内置内存默认实现（**仅内存占位，不持久化**；内部类，不挂公共面——PUB-API-PRUNE-2 收面）+ **可选落盘实现** `createNodeSqliteStorage(dbPath)`（基于 `node:*` 内建模块，零第三方依赖；需 Node ≥22.13） | 持久化后端由宿主选：经内核工厂建 SQLite，或自实现（JSON / 自有 SQLite）；重启后数据依赖所选实现 |
 | `ISessionStore` | 会话历史 + 标题元数据持久化 | 无（宿主实现） | **不含检查点持久化**（2026-09-10 减法：跨重启恢复链整体退役）——中止/断电一律把未完成 turn 补全为完整 turn 身份、下次会话按历史加载；运行时暂停是同 turn 内续跑（内存态），无需跨进程载体 |
+| `IRoundStore` | 问答闭环（Round）持久化 + 孤儿查询 | 无（宿主实现；内核内部测试实现不挂公共面） | 不注入则轮次不落盘、GC 不启用；同一项目的全部 Agent 实例须共享同一实例（见多项目边界） |
 | `ILogger` | 日志输出 | console fallback | 无 |
 | `ITracer` | 可观测性 span | 内核内部 Noop 实现（不挂公共面；不传 `tracer` 即零开销） | 无 |
 
@@ -298,7 +299,7 @@ npm 包内置 [`role-packs/`](role-packs/) 角色包库（**角色包的定义�
 
 ## 宿主项目
 
-[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — VS Code 插件宿主（第一宿主），展示 Memora 内核的完整接入方式：JSON 文件持久化（`.memora/memories.json`）、纯关键词召回、角色包管理与记忆视图。
+[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — VS Code 插件宿主（第一宿主），展示 Memora 内核的完整接入方式：SQLite 持久化（`.memora/memories.db`，经内核 `createNodeSqliteStorage` 工厂；旧 `memories.json` 仅一次性迁移）、纯关键词召回、角色包管理与记忆视图。
 
 ## 反馈
 

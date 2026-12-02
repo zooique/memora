@@ -82,7 +82,7 @@ await agent.close();
 
 Memora is a **brain kernel that cannot run standalone** — it has interfaces but no "form." A CLI, WebUI, desktop sprite, or novel generator can be its "host." The host gives it a body (UI), blood vessels (Provider), and neural circuits (event loops).
 
-> **Version positioning (v5.x)**: **Node.js-only · Zero third-party runtime deps Agent kernel**. **The released version and per-version changes are authoritative in the npm registry and [CHANGELOG](./CHANGELOG.md); this section does not restate release state** (any static "which version is current" claim inside a package rots over time). **Since 5.0.0**: major public surface pruning (23 exports + 32 public members + 3 events removed) + multi-project shape finalized (one Agent = one project) + three never-live chains retired (goal-drift detection / memory governance facade / checkpoint fake-flushing) + a `node:*` built-in SQLite storage implementation added (`createNodeSqliteStorage`) — see the [upgrade guide](docs/memora-升级指南-4.x-到-5.0.0.md) for per-item migration. **v4.0.0**: public export surface collapsed (54 exports removed; full list in the `[4.0.0]` section of [CHANGELOG](./CHANGELOG.md)) + `agent.memory.search()` removed (`searchByKeyword()` is the sole entry).
+> **Version positioning (v7.x)**: **Node.js-only · Zero third-party runtime deps Agent kernel**. **The released version and per-version changes are authoritative in the npm registry and [CHANGELOG](./CHANGELOG.md); this section does not restate release state** (any static "which version is current" claim inside a package rots over time). **Since 5.0.0**: major public surface pruning (23 exports + 32 public members + 3 events removed) + multi-project shape finalized (one Agent = one project) + three never-live chains retired (goal-drift detection / memory governance facade / checkpoint fake-flushing) + a `node:*` built-in SQLite storage implementation added (`createNodeSqliteStorage`) — see the [upgrade guide](docs/memora-升级指南-4.x-到-5.0.0.md) for per-item migration. **v4.0.0**: public export surface collapsed (54 exports removed; full list in the `[4.0.0]` section of [CHANGELOG](./CHANGELOG.md)) + `agent.memory.search()` removed (`searchByKeyword()` is the sole entry).
 
 ---
 
@@ -200,12 +200,13 @@ await agent.close();
 
 The kernel interacts with the outside world through interfaces. Hosts inject implementations as needed:
 
-| Interface | Responsibility | Built-in Implementation |
-|-----------|---------------|------------------------|
-| `IMemoryStorage` | Memory CRUD + search + query by source | Built-in in-memory default (placeholder, non-persistent; internal class, not on the public surface — PUB-API-PRUNE-2) + optional persistent impl `createNodeSqliteStorage(dbPath)` (built-in `node:sqlite`, zero third-party deps; requires Node ≥22.13) | Host picks the backend: create SQLite via the kernel factory, or implement its own (JSON / own SQLite) |
-| `ISessionStore` | Session history persistence | None (host implements) |
-| `ILogger` | Logging output | console fallback |
-| `ITracer` | Observability spans | Internal noop (not on the public surface; omit `tracer` for zero overhead) |
+| Interface | Responsibility | Built-in Implementation | Host note |
+|-----------|---------------|------------------------|-----------|
+| `IMemoryStorage` | Memory CRUD + search + query by source | Built-in in-memory default (placeholder, non-persistent; internal class, not on the public surface — PUB-API-PRUNE-2) + optional persistent impl `createNodeSqliteStorage(dbPath)` (built-in `node:sqlite`, zero third-party deps; requires Node ≥22.13) | Host picks the backend: create SQLite via the kernel factory, or implement its own (JSON / own SQLite); persistence across restarts depends on the chosen implementation |
+| `ISessionStore` | Session history persistence | None (host implements) | No checkpoint persistence; interrupted/aborted turns are completed as full turns and reloaded from history on the next session |
+| `IRoundStore` | Round persistence + orphan queries | None (host implements; the kernel's internal test implementation is not on the public surface) | If not injected, rounds are not persisted and GC is disabled; all Agent instances of a project must share one instance |
+| `ILogger` | Logging output | console fallback | None |
+| `ITracer` | Observability spans | Internal noop (not on the public surface; omit `tracer` for zero overhead) | None |
 
 ### Multi-project and Agent boundaries (settled model)
 
@@ -291,7 +292,7 @@ npm run build        # Compile to dist/
 
 ## Host Project
 
-[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — The VS Code extension host (primary host), demonstrating a complete Memora integration: JSON file persistence (`.memora/memories.json`), keyword-only search, role pack management, and memory views.
+[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — The VS Code extension host (primary host), demonstrating a complete Memora integration: SQLite persistence (`.memora/memories.db` via the kernel's `createNodeSqliteStorage` factory; legacy `memories.json` is a one-time migration only), keyword-only search, role pack management, and memory views.
 
 ## Why not cloud or framework memory?
 

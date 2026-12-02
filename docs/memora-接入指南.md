@@ -118,7 +118,7 @@ const backgroundProvider = createProviderFromConfig('background', {
 // 可选：注入存储层（不传则用内核内置内存实现，仅内存不落盘；该类不挂公共面——PUB-API-PRUNE-2 收面）。
 //         后端由宿主自选，二选一即可：
 const storage: IMemoryStorage = new MySqliteStorage('/path/to/memora.db'); // SQLite（同步实现天然对齐）
-// const storage: IMemoryStorage = new MyJsonStorage('/path/to/memories.json'); // JSON 文件（第一宿主 memora-vscode 的选法）
+// const storage: IMemoryStorage = new MyJsonStorage('/path/to/memories.json'); // JSON 文件（备用；第一宿主 memora-vscode 已改用 SQLite `.memora/memories.db`）
 
 // 可选：全局替换日志实现（不调用则使用内核内置 console fallback，写 stderr；宿主可注入任意 ILogger 实现）
 setLogger(myCustomLogger);
@@ -746,7 +746,7 @@ preExecutionCheck: () => ({ skip: false }),  // 放行，等价于 allow
 
 ### 为什么是硬约束（双实例覆盖写）
 
-会话与 round 落盘的最终载体是同一份磁盘文件（`*.memora/sessions.json` + 各 round 文件）。若 UI 面板与 Agent 各自 `new` 一份 store：
+会话与 round 落盘的最终载体是同一份工作区数据目录（`.memora/sessions/` 每会话一文件 + `rounds/` 每轮一文件）。若 UI 面板与 Agent 各自 `new` 一份 store：
 
 - 两侧各自 `load()` 后内存状态分叉；
 - 任一侧 `save()` 都只写自己内存视角，**后写覆盖先写** → 另一侧已追加的会话 / 消息丢失；
@@ -779,17 +779,17 @@ const getAgent = (sessionId: string) => agentRegistry.createAgentForSession(sess
 
 - **单例**防**同进程内**两个代码路径各 `new` 一份 store → 内存分叉 → 互相覆盖写。VS Code 单宿主下，单例已彻底封死这条路。
 - **原子写**（`atomicWriteFileSync`：先写 `.tmp` 再 `renameSync`）防**写一半进程崩了**导致文件损坏——落盘要么旧内容、要么完整新内容，不会半截。memora 已实现，且**内核与宿主各有一份**：内核 `src/utils/atomicWrite.ts` 的 `atomicWriteFile`（异步，当前生产消费者为 `WorkProjectionManager`）；宿主 `hosts/memora-vscode/src/extension/host/atomicWriteSync.ts` 的 `atomicWriteFileSync`（同步，供 `WorkspaceSessionStore` / `WorkspaceRoundStore` / `WorkspaceStorage` 等宿主存储消费，**非随包产物**）。
-- **两者都不防"跨进程双开"**：同工作区开两个窗口 / 两个宿主进程 = 两个 `sessionStore` 单例 = 两个进程各原子写同一 `*.memora/sessions.json`。原子写保"不损坏"但不保"不丢更新"（后 rename 覆盖先 rename）。此场景须靠**进程锁 / 单实例守卫**兜底（参考 grida 对 `sessions.db` 加进程锁、重复启动直接拒绝）。
+- **跨进程双开**：同工作区开两个窗口 / 两个宿主进程 = 两个 `sessionStore` 单例。当前 VS Code 宿主已把会话拆成「每会话一文件」，并对**整写（删除 / 截断 / 分叉）加跨进程会话锁**（`sessionStore.enableCrossProcessLock()`，未持锁整写 fail-closed；纯追加按行写入无需持锁）——不再有两个进程整份覆盖同一 `sessions.json` 的失效面。新宿主若仍用单文件全量写，须自行加**进程锁 / 单实例守卫**兜底（参考 grida 对 `sessions.db` 加进程锁、重复启动直接拒绝）。
 
 ### 新宿主接入检查清单
 
 - [ ] `sessionStore` / `roundStore` 在宿主生命周期内只 `new` 一次；
 - [ ] UI 面板（对话视图 / 会话树 / 设置）与 Agent 装配引用**同一个** store 实例；
 - [ ] 落盘走**原子写**（`tmp` + `rename`），禁止裸 `writeFile` 覆盖（防崩溃损坏）；
-- [ ] **跨进程 / 多窗口宿主须加文件锁或单实例守卫**：单例只防同进程双实例，不防同工作区双开各自写同一 `sessions.json`；原子写保证不损坏但不保证不丢更新，须进程锁兜底；
+- [ ] **跨进程 / 多窗口宿主须加文件锁或单实例守卫**：单例只防同进程双实例；若会话仍用单文件全量写，同工作区双开会互相覆盖，须进程锁兜底（VS Code 宿主已按「每会话一文件 + 整写跨进程锁」落地）；
 - [ ] 测试覆盖：模拟"面板先写、Agent 后写"或反之，断言最终落盘含两侧写入（防回归双实例覆盖写）。
 
-> 本约束原仅存于宿主实现注释（`extension.ts` 的"杜绝双实例覆盖写"；仓库内参考实现，**非随包产物**），现提升为宿主接入契约基线，避免新宿主对接踩坑。原子写实锤已具备（`atomicWriteFileSync`），单例 + 原子写已对齐主流硬化做法（grida / Chatbox 同款 tmp+rename）；唯一真实残留为跨进程锁，已列入检查清单第 4 项。
+> 本约束原仅存于宿主实现注释（`extension.ts` 的"杜绝双实例覆盖写"；仓库内参考实现，**非随包产物**），现提升为宿主接入契约基线，避免新宿主对接踩坑。原子写实锤已具备（`atomicWriteFileSync`），单例 + 原子写已对齐主流硬化做法（grida / Chatbox 同款 tmp+rename）；跨进程锁已在 VS Code 宿主落地（`enableCrossProcessLock()`），新宿主仍按检查清单第 4 项自查。
 
 ## 十.7、策略键消费矩阵（消费侧投影）📌 参考
 
