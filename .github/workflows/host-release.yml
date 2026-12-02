@@ -228,8 +228,21 @@ jobs:
             echo "> 安装：下载 .vsix 后 \`code --install-extension memora-vscode-${VER}.vsix\`；VS Code Marketplace 由本 workflow 自动发布（Trusted Publishing），上架状态以扩展页 Version History 为准。"
           } > "$NOTES"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG 已存在 → 覆盖上传同名 asset"
+            echo "Release $TAG 已存在 → 覆盖上传同名 asset，并同步刷新说明"
+            # --clobber 只换资产，不换 body：说明里的 sha256 / 字节数会停留在上一轮构建值
+            # （2026-12-02 0.15.1 实证：asset = 867cd66d…，body 仍写首跑的 fdb02668…）。
+            # 故上传后必须重建说明，否则「收据说的包」与「用户下载到的包」对不上。
             gh release upload "$TAG" "$FILE" --repo "$GITHUB_REPOSITORY" --clobber
+            # 保留 --generate-notes 产出的自动段（PR 列表 / Full Changelog），只重建结构化头：
+            # 取既有 body 中「首个空行之后、首个非空行起」的内容（awk 跳过头部与多余空行）。
+            CUR_BODY=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+            AUTO_NOTES=$(printf '%s\n' "$CUR_BODY" | awk 'BEGIN{s=0;p=0} !s{if($0~/^[[:space:]]*$/){s=1}; next} !p&&$0~/^[[:space:]]*$/{next} {p=1;print}')
+            if [ -n "$AUTO_NOTES" ]; then
+              { cat "$NOTES"; echo; printf '%s\n' "$AUTO_NOTES"; } > "$NOTES.refreshed"
+            else
+              cp "$NOTES" "$NOTES.refreshed"
+            fi
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES.refreshed"
           else
             echo "创建 Release $TAG"
             gh release create "$TAG" "$FILE" \
