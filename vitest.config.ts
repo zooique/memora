@@ -49,8 +49,10 @@ export default defineConfig({
         'hosts/memora-vscode/src/**',
       ],
       thresholds: {
-        // 实测基线（`vitest run --coverage`，列序 = Stmts / Branch / Funcs / Lines）：
-        //   90.30 / 84.78 / 92.27 / 91.52 —— 四项阈值均低于实际值，留缓冲防日常波动。
+        // 基线 = **2026-09-16** 实测（`npm run test:cov`，列序 = Stmts / Branch / Funcs / Lines）：
+        //   90.30 / 84.78 / 92.27 / 91.52 —— 这是**时点快照，不是恒真承诺**，故不写「阈值均低于实际值」。
+        // 2026-12-13 复测：同一棵树同一命令跑出 branches 73.61% 与 86.89% 两值（连跑两次则同值），
+        //   根因归 ENV-COV-1 的 V8 落盘不全，非覆盖欠账 ⇒ 读数异常不等于该补测试（台账 `ENV-COV-2`）。
         // 0% 文件（agent/types.ts, llm/types.ts, memory/*Interface.ts 等）为纯类型/接口文件，无运行时代码
         lines: 80,
         // 覆盖率阈值的**判据 SSOT = 本文件**（机器只执行此处的量）。`.trae/rules/generic/testing_rules.md`
