@@ -4,7 +4,7 @@
  * 生产环境建议宿主实现 IFetchProvider 用专用抓取服务（渲染 / 代理 / 限流）。
  */
 import type { FetchedPage, FetchOptions, IFetchProvider } from '@/web-fetch/types.js';
-import { BROWSER_UA, fetchWithTimeout } from '@/utils/http.js';
+import { BROWSER_UA, fetchWithDeadline, readBoundedBody } from '@/utils/http.js';
 
 /** 单次请求超时（ms）：抓取通常 1-3s 返回，10s 覆盖慢网络且不至于拖死主循环 */
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -49,19 +49,23 @@ function extractTitle(html: string): string {
 export class FetchWebFetchProvider implements IFetchProvider {
   async fetch(url: string, options?: FetchOptions): Promise<FetchedPage> {
     const maxChars = options?.maxChars ?? DEFAULT_MAX_CHARS;
-    const response = await fetchWithTimeout(url, REQUEST_TIMEOUT_MS, BROWSER_UA);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    const { response, dispose } = await fetchWithDeadline(url, REQUEST_TIMEOUT_MS, BROWSER_UA);
+    try {
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} ${response.statusText}`);
+      }
+      const contentType = response.headers.get('content-type') ?? '';
+      const raw = await readBoundedBody(response, MAX_RAW_CHARS * 4);
+      // 超限原始响应只保留有界前缀，再清洗，防超大页面拖慢/占满内存
+      const content = stripHtmlToText(raw.slice(0, MAX_RAW_CHARS), maxChars);
+      return {
+        url: response.url || url,
+        title: extractTitle(raw),
+        content,
+        contentType,
+      };
+    } finally {
+      dispose();
     }
-    const contentType = response.headers.get('content-type') ?? '';
-    const raw = await response.text();
-    // 超限原始响应直接截断再清洗，防超大页面拖慢/占满内存
-    const content = stripHtmlToText(raw.slice(0, MAX_RAW_CHARS), maxChars);
-    return {
-      url: response.url || url,
-      title: extractTitle(raw),
-      content,
-      contentType,
-    };
   }
 }

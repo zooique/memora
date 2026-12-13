@@ -82,6 +82,19 @@ describe('config/loader · loadConfig', () => {
     await expect(loadConfig(configPath)).rejects.toThrow('permission');
   });
 
+  it.each(['true', 1, null])(
+    'confirmWrites=%j 类型错误应显式拒绝，而非回落 false',
+    async (value) => {
+      const configPath = writeConfig(tmpHome, { security: { confirmWrites: value } });
+      await expect(loadConfig(configPath)).rejects.toThrow('confirmWrites');
+    },
+  );
+
+  it('security 为 null 时不得静默吞掉安全策略段', async () => {
+    const configPath = writeConfig(tmpHome, { security: null });
+    await expect(loadConfig(configPath)).rejects.toThrow('security');
+  });
+
   it('apiKey 为 ${ENV_VAR} 格式时应展开为环境变量', async () => {
     const configPath = writeConfig(tmpHome, {
       llm: {

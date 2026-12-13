@@ -486,7 +486,7 @@ export interface AskQuestion {
   question: string;
   /** 候选选项（ask_user 工具 options 参数，宿主渲染可点击选项） */
   options?: string[];
-  /** 是否允许用户在选项外自由输入（ask_user 工具 allowCustom 参数，默认 false） */
+  /** 是否允许用户在选项外自由输入（ask_user 工具 allowCustom 参数，默认 false；无 options 时始终允许） */
   allowCustom?: boolean;
 }
 

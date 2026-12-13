@@ -1771,8 +1771,10 @@ export class AgentLoop {
     // 出站视图尾部合成读图消息（契约 §2.4）：tool 角色在协议下只能承载文本，
     // 故图片以一条**仅有出站副本**的 user 消息送入。返回新数组，this.messages 零改动
     // （否则移动压缩锚点、虚增对话计数、污染落盘）。
+    // 任务表 / 情报区 / 压力提示 / planNudge 都可能在首次截断之后才写入 this.messages。
+    // 出站必须取全部注入完成后的工作记忆；继续返回截断时的旧数组会让模型看不到最新任务表。
     if (this.pendingImageReads.length === 0) {
-      return { chatOpts, safeMessages };
+      return { chatOpts, safeMessages: this.messages };
     }
     const syntheticImageMessage: Message = {
       role: 'user',
@@ -1782,7 +1784,7 @@ export class AgentLoop {
       attachments: [...this.pendingImageReads],
       synthetic: true,
     };
-    return { chatOpts, safeMessages: [...safeMessages, syntheticImageMessage] };
+    return { chatOpts, safeMessages: [...this.messages, syntheticImageMessage] };
   }
 
   /**
@@ -2870,8 +2872,19 @@ export class AgentLoop {
       // 撞上 user/system 边界 ⇒ 该 tool 无所属 assistant（异常态），只取自身
       if (m.role === 'user') break;
     }
-    const start = assistantIdx === -1 ? toolIdx : assistantIdx;
-    return this.messages.slice(start, toolIdx + 1);
+    if (assistantIdx === -1) return this.messages.slice(toolIdx, toolIdx + 1);
+
+    // 同一次 assistant 可能并发发起多个调用；最大结果只是其中一条。右边界必须覆盖
+    // 该批次的**全部** tool 结果，否则替换 assistant + c1 后，排在后面的 c2 会成孤儿。
+    const callIds = new Set((this.messages[assistantIdx]?.toolCalls ?? []).map((call) => call.id));
+    let endIdx = toolIdx;
+    for (let i = assistantIdx + 1; i < this.messages.length; i++) {
+      const message = this.messages[i]!;
+      if (message.role === 'tool' && message.toolCallId && callIds.has(message.toolCallId)) {
+        endIdx = Math.max(endIdx, i);
+      }
+    }
+    return this.messages.slice(assistantIdx, endIdx + 1);
   }
 
   /**

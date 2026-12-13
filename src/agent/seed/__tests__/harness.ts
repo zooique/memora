@@ -42,6 +42,7 @@ export interface SeedMocks {
     setCurrentRoundId: ReturnType<typeof vi.fn>;
     allocRoundId: ReturnType<typeof vi.fn>;
     getCurrentRoundId: ReturnType<typeof vi.fn>;
+    isInAutonomousStep: boolean;
     // 提问快照取走口（runResume question-answer/timeout 路径消费；默认无快照）
     takeAnsweredAsk: ReturnType<typeof vi.fn>;
     processUserInput: ReturnType<typeof vi.fn>;
@@ -63,6 +64,7 @@ export interface SeedMocks {
     clearPlan: ReturnType<typeof vi.fn>;
     // 在途计划谓词（SSOT = SessionManager.hasInflightPlan）：会议骨架预置守卫消费
     hasInflightPlan: ReturnType<typeof vi.fn>;
+    isPlanAllBlocked: ReturnType<typeof vi.fn>;
     // 形态② 兜底收尾：act 正常收尾分支触发，测试可断言调用/不调用
     concludeActivePlanItemIfPlanFullyReached: ReturnType<typeof vi.fn>;
   };
@@ -178,6 +180,7 @@ export function createHarness(overrides: Partial<SeedDeps> = {}) {
       }),
       allocRoundId: vi.fn(() => `round-alloc-${++allocCounter}`),
       getCurrentRoundId: vi.fn(() => currentRoundId),
+      isInAutonomousStep: false,
       // 快照取走口：默认无快照（supplement 路径）；question-answer/timeout 用例覆写注入
       takeAnsweredAsk: vi.fn(() => undefined),
       processUserInput: vi.fn(),
@@ -196,6 +199,7 @@ export function createHarness(overrides: Partial<SeedDeps> = {}) {
       clearPlan: vi.fn(),
       // 默认「无在途计划」；需在途语义的用例显式 mockReturnValue(true)
       hasInflightPlan: vi.fn(() => false),
+      isPlanAllBlocked: vi.fn(() => false),
       concludeActivePlanItemIfPlanFullyReached: vi.fn(),
     },
     rolePackManager: {

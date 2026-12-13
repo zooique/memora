@@ -1040,7 +1040,15 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
   },
   ProcessMetaPayload: {
     kind: 'interface',
-    members: ['contextWindow', 'llm', 'maxTokens', 'providerKind', 'reasoningEffort', 'role'],
+    members: [
+      'contextWindow',
+      'llm',
+      'maxTokens',
+      'model',
+      'providerKind',
+      'reasoningEffort',
+      'role',
+    ],
   },
   ProcessMetricsPayload: {
     kind: 'interface',

@@ -12,7 +12,7 @@
  * 2. 边界防护：已登记但逃逸来源子目录（../）的路径不得放行。
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -53,6 +53,28 @@ afterEach(() => {
 });
 
 describe('skillLayer3 · 资源路径解析', () => {
+  it('已登记的符号链接资源与脚本不得解析到包外', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'skill-l3-outside-'));
+    const resourceLink = join(skillDir, DEFAULT_RESOURCE_SUBDIR, 'linked.md');
+    const scriptLink = join(skillDir, SCRIPTS_SUBDIR, 'linked.mjs');
+    try {
+      symlinkSync(join(outside, 'secret.md'), resourceLink, 'file');
+      symlinkSync(join(outside, 'secret.mjs'), scriptLink, 'file');
+    } catch (err) {
+      rmSync(outside, { recursive: true, force: true });
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+      throw err;
+    }
+
+    expect(
+      resolveLayer3ResourcePath(skillDir, { resources: [{ path: 'linked.md' }] }, 'linked.md'),
+    ).toBeNull();
+    expect(
+      resolveLayer3ScriptPath(skillDir, { scripts: [{ path: 'linked.mjs' }] }, 'linked.mjs'),
+    ).toBeNull();
+    rmSync(outside, { recursive: true, force: true });
+  });
+
   it('白名单命中（默认 resources/ 基目录）→ 返回绝对路径', () => {
     const p = resolveLayer3ResourcePath(skillDir, layer3, 'api.md');
     expect(p).toBe(join(skillDir, DEFAULT_RESOURCE_SUBDIR, 'api.md'));

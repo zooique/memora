@@ -38,6 +38,31 @@ export const SOFT_LIMIT_SUMMARY_MARKER_COMPRESS = 'Compressed context';
  */
 const REUSED_SUMMARY_BUDGET_RATIO = 0.2;
 
+/** 工具调用批次：assistant(toolCalls) 与其全部 tool 结果必须同进同出。 */
+interface ToolBatchIndex {
+  ownerByToolMessage: Map<number, number>;
+  membersByOwner: Map<number, number[]>;
+}
+
+function indexToolBatches(messages: readonly Message[]): ToolBatchIndex {
+  const assistantByCallId = new Map<string, number>();
+  const membersByOwner = new Map<number, number[]>();
+  messages.forEach((message, index) => {
+    if (message.role !== 'assistant') return;
+    for (const call of message.toolCalls ?? []) assistantByCallId.set(call.id, index);
+    if (message.toolCalls?.length) membersByOwner.set(index, [index]);
+  });
+  const ownerByToolMessage = new Map<number, number>();
+  messages.forEach((message, index) => {
+    if (message.role !== 'tool' || !message.toolCallId) return;
+    const owner = assistantByCallId.get(message.toolCallId);
+    if (owner === undefined) return;
+    ownerByToolMessage.set(index, owner);
+    membersByOwner.get(owner)?.push(index);
+  });
+  return { ownerByToolMessage, membersByOwner };
+}
+
 /** ContextManager 构造选项（模块私有，0 外部 import） */
 interface ContextManagerOptions {
   /** 上下文窗口 token 上限 */
@@ -377,6 +402,16 @@ export class ContextManager {
     const availableTokens =
       Math.floor(this.maxContextTokens * LOOP_CONSTANTS.CONTEXT_TOKENS_BUFFER_RATIO) - systemTokens;
 
+    // 当前触发输入是顶级锚点：即使工具结果很大，也不能被裁掉后让模型忘记本轮任务。
+    let currentUserIndex = -1;
+    for (let i = messages.length - 1; i >= 1; i--) {
+      if (messages[i]?.role === 'user' && !messages[i]?.synthetic) {
+        currentUserIndex = i;
+        break;
+      }
+    }
+    const batches = indexToolBatches(messages);
+
     // 从尾部向前收集最近消息（tail 区）；cutIndex 记录裁剪起始
     const tail: Message[] = [];
     let tailTokens = 0;
@@ -397,7 +432,8 @@ export class ContextManager {
       const msg = messages[i];
       if (!msg) break;
       const msgTokens = this.estimateTokens([msg]);
-      // 强制保留区不计入 token 上限；超出该区才按 token 截断
+      // 强制保留区不计入 token 上限；当前用户可能在提前 break 的裁剪段里，
+      // 由 extractKeyMessages 的 forcedUserIndex 单独保底。
       const inForced = tail.length < forcedTailCount;
       if (!inForced && tailTokens + msgTokens > availableTokens) {
         cutIndex = i + 1;
@@ -408,6 +444,20 @@ export class ContextManager {
       cutIndex = i;
     }
 
+    // 裁剪线不能落在工具批次内部：若尾部保留了某条 tool 结果，就把所属 assistant
+    // 及其全部兄弟结果一起划入尾部。完整批次可能略超预算，但畸形协议必定无法发送。
+    let batchOwner = cutIndex;
+    while (batchOwner < messages.length) {
+      const owner = batches.ownerByToolMessage.get(batchOwner);
+      if (owner === undefined || owner >= cutIndex) break;
+      cutIndex = owner;
+      batchOwner = owner;
+    }
+    const tailMessages = messages.slice(cutIndex);
+    tail.length = 0;
+    tail.push(...tailMessages);
+    tailTokens = this.estimateTokens(tailMessages);
+
     // 去掉 system prompt（-1）；裁剪数为 0 说明全部保留
     const skipped = cutIndex - 1;
     if (skipped <= 0) {
@@ -417,9 +467,15 @@ export class ContextManager {
     this._truncationCount++;
     this.onContextTruncated?.(skipped, tail.length);
 
-    // 从被裁剪段按重要性提取关键消息（保留信息量最高的用户输入）
+    // 从被裁剪段按重要性提取关键消息；当前输入若落入裁剪段则无条件保留。
     const cutMessages = messages.slice(1, cutIndex);
-    const keyMessages = this.extractKeyMessages(cutMessages, availableTokens - tailTokens);
+    const forcedUserIndex =
+      currentUserIndex >= 1 && currentUserIndex < cutIndex ? currentUserIndex - 1 : -1;
+    const keyMessages = this.extractKeyMessages(
+      cutMessages,
+      availableTokens - tailTokens,
+      forcedUserIndex,
+    );
 
     // 占位消息：告知 LLM 有历史被裁剪
     const placeholder: Message = {
@@ -477,33 +533,75 @@ export class ContextManager {
    * 从被裁剪段按重要性贪心选取关键消息，保留信息量最高的用户输入。
    * 权重：user=3 > tool=2 > assistant=1，同级按内容长度；最后恢复原始顺序。
    */
-  private extractKeyMessages(cutMessages: readonly Message[], availableTokens: number): Message[] {
-    if (availableTokens <= 0 || cutMessages.length === 0) return [];
+  private extractKeyMessages(
+    cutMessages: readonly Message[],
+    availableTokens: number,
+    forcedUserIndex = -1,
+  ): Message[] {
+    if (cutMessages.length === 0) return [];
 
-    const weighted = cutMessages.map((msg, index) => ({
-      msg,
-      index, // 原始顺序索引（最终恢复用）
-      weight: this.messageImportance(msg),
-      tokens: this.estimateTokens([msg]),
-    }));
-
-    weighted.sort((a, b) => {
-      if (b.weight !== a.weight) return b.weight - a.weight;
-      return b.msg.content.length - a.msg.content.length;
+    // 以工具批次为最小选取单位；无 id 的旧式 tool 文本仍作为普通单条消息参与权重排序。
+    const batches = indexToolBatches(cutMessages);
+    const groups: { indices: number[]; weight: number; tokens: number; length: number }[] = [];
+    const grouped = new Set<number>();
+    const excluded = new Set<number>();
+    for (const [owner, members] of batches.membersByOwner) {
+      const callIds = new Set((cutMessages[owner]?.toolCalls ?? []).map((call) => call.id));
+      const answeredIds = new Set(
+        members
+          .slice(1)
+          .map((index) => cutMessages[index]?.toolCallId)
+          .filter((id): id is string => !!id),
+      );
+      const complete = [...callIds].every((id) => answeredIds.has(id));
+      if (!complete) {
+        members.forEach((index) => excluded.add(index));
+        continue;
+      }
+      members.forEach((index) => grouped.add(index));
+      const msgs = members.map((index) => cutMessages[index]!);
+      groups.push({
+        indices: members,
+        weight: Math.max(...msgs.map((msg) => this.messageImportance(msg))),
+        tokens: this.estimateTokens(msgs),
+        length: msgs.reduce((sum, msg) => sum + msg.content.length, 0),
+      });
+    }
+    cutMessages.forEach((msg, index) => {
+      if (grouped.has(index) || excluded.has(index)) return;
+      // 找不到所属 assistant 的孤立 tool 结果不得因权重高被单独捞回。
+      if (msg.role === 'tool' && msg.toolCallId && !batches.ownerByToolMessage.has(index)) return;
+      groups.push({
+        indices: [index],
+        weight: this.messageImportance(msg),
+        tokens: this.estimateTokens([msg]),
+        length: msg.content.length,
+      });
     });
 
-    // 贪心选取直到 token 用完
-    const selected: typeof weighted = [];
+    const selectedIndices = new Set<number>();
     let usedTokens = 0;
-    for (const item of weighted) {
-      if (usedTokens + item.tokens > availableTokens) break;
-      selected.push(item);
-      usedTokens += item.tokens;
+    if (forcedUserIndex >= 0) {
+      selectedIndices.add(forcedUserIndex);
+      usedTokens += this.estimateTokens([cutMessages[forcedUserIndex]!]);
+    }
+    if (availableTokens <= 0 && forcedUserIndex < 0) return [];
+
+    const candidates = groups
+      .filter((group) => !group.indices.includes(forcedUserIndex))
+      .sort((a, b) => {
+        if (b.weight !== a.weight) return b.weight - a.weight;
+        return b.length - a.length;
+      });
+
+    // 贪心选取直到 token 用完；单组放不下时继续看更小的组，保持原有行为。
+    for (const group of candidates) {
+      if (usedTokens + group.tokens > availableTokens) continue;
+      group.indices.forEach((index) => selectedIndices.add(index));
+      usedTokens += group.tokens;
     }
 
-    // 恢复原始顺序，保持时间线一致
-    selected.sort((a, b) => a.index - b.index);
-    return selected.map((item) => item.msg);
+    return cutMessages.filter((_, index) => selectedIndices.has(index));
   }
 
   /** 消息重要性权重：user>tool>assistant */

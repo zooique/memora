@@ -435,6 +435,12 @@ describe('validateManifestText：原始文本便捷入口', () => {
     expect(findByCode(result.issues, 'INVALID_JSON')).toHaveLength(1);
     expect(result.valid).toBe(false);
   });
+
+  it.each(['null', '[]', '"manifest"', '42'])('根节点 %s → 校验失败且不抛异常', (raw) => {
+    const result = validateManifestText(raw);
+    expect(result.valid).toBe(false);
+    expect(result.issues.some((issue) => issue.severity === 'error')).toBe(true);
+  });
 });
 
 describe('checkCompanionContentRedline：companion 内容红线', () => {

@@ -787,25 +787,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
         return;
       }
 
-      // 预判短路（收窄）：仅「计划全部 blocked」才拦——blocked=真停滞，继续调 LLM
-      // 只会复读卡住状态、白烧 token。全 done / 无计划不再拦：用户主动点「继续」就是要 AI 产出
-      // （可能收尾总结、补建计划、继续语境），且短问答暂停续跑本就无计划，拦了就没法继续聊。
-      // 判定下沉 sessionManager.isPlanAllBlocked()（仅全 blocked 拦；全 done/空计划放行）。
-      if (
-        !input &&
-        this._sessionManager?.isPlanAllBlocked() &&
-        !this.requireLoop.isInAutonomousStep
-      ) {
-        yield {
-          type: 'text',
-          content: '计划任务项当前全部处于阻塞状态，无法自动推进。请提供新指令或修改计划',
-        };
-        yield { type: 'done' };
-        return;
-      }
-
-      // 委托种子编排器：续跑路径闭环（act(continueAfterPause) → reflect；无回答前），
-      // 预判短路与锁/状态机守卫留在门面，执行语义收在编排器内。
+      // 委托种子编排器：续跑路径闭环（交互落盘 → blocked 停滞判定 / act → reflect）。
+      // 锁与状态机守卫留在门面，执行语义收在编排器内。
       yield* this.internals.seedOrchestrator!.runResume(input, combinedSignal, kind);
     } finally {
       // 流已退出：清除活跃标志（与置位对称；无论正常/异常退出都复位）

@@ -138,14 +138,29 @@ export function parseConfig(raw: unknown): Config {
     ),
   };
 
+  // security 是安全策略段：null / 字符串 / 数组不能被静默当成「未配置」，
+  // 否则一次缩进或类型写错就可能让确认开关回落为 false（owner 自动批准）。
+  if (
+    input.security !== undefined &&
+    (input.security === null || typeof input.security !== 'object' || Array.isArray(input.security))
+  ) {
+    throw configError('security 配置项必须是对象', `当前值: ${JSON.stringify(input.security)}`, [
+      '将 security 修改为包含 permission / confirmWrites 的对象',
+    ]);
+  }
   const securityInput = asRecordIfObject(input.security);
+  const confirmWrites = securityInput.confirmWrites;
+  if (confirmWrites !== undefined && typeof confirmWrites !== 'boolean') {
+    throw configError(
+      'security.confirmWrites 配置项必须是布尔值',
+      `当前值: ${JSON.stringify(confirmWrites)}`,
+      ['将 confirmWrites 修改为 true 或 false（不要加引号）'],
+    );
+  }
 
   const security: SecurityConfig = {
     permission: validatePermission(securityInput.permission),
-    confirmWrites:
-      typeof securityInput.confirmWrites === 'boolean'
-        ? securityInput.confirmWrites
-        : DEFAULT_CONFIG.security.confirmWrites,
+    confirmWrites: confirmWrites ?? DEFAULT_CONFIG.security.confirmWrites,
   };
 
   const allowedPaths = validateAllowedPaths(input.allowedPaths);

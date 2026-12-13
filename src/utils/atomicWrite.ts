@@ -16,7 +16,8 @@
  * 临时文件与目标同目录，确保 rename 不跨设备（跨设备 rename 会抛 EXDEV）。
  * 调用方需自行保证目标目录已存在。
  */
-import { writeFile, rename } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { open, rename, unlink } from 'node:fs/promises';
 
 /**
  * 原子写入文本文件（UTF-8）
@@ -25,7 +26,19 @@ import { writeFile, rename } from 'node:fs/promises';
  * @param content - 待写入的文本内容
  */
 export async function atomicWriteFile(filePath: string, content: string): Promise<void> {
-  const tmpPath = `${filePath}.tmp`;
-  await writeFile(tmpPath, content, 'utf-8');
-  await rename(tmpPath, filePath);
+  // 随机名 + 排他创建：固定 `.tmp` 可能是预埋的外部链接，直接写入会截断链接目标。
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(tmpPath, 'wx', 0o600);
+    await handle.writeFile(content, 'utf-8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(tmpPath, filePath);
+  } catch (err) {
+    await handle?.close().catch(() => undefined);
+    await unlink(tmpPath).catch(() => undefined);
+    throw err;
+  }
 }

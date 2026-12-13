@@ -16,6 +16,7 @@ import { LOOP_CONSTANTS } from '@/agent/constants.js';
 import { TRACE_SPANS, type ITracer, type ISpan } from '@/agent/tracer.js';
 import type { LlmProvider, Message } from '@/llm/provider.js';
 import type { LlmChunk } from '@/llm/types.js';
+import { auditToolCallPairing } from '@/agent/managers/toolCallHelpers.js';
 
 // ─── 测试夹具 ─────────────────────────────────────────────
 
@@ -471,6 +472,48 @@ describe('ContextManager.truncateMessages()', () => {
       // tail 最后两条应是原数组的最后两条
       expect(tailPart[tailPart.length - 1]).toBe(messages[messages.length - 1]);
       expect(tailPart[tailPart.length - 2]).toBe(messages[messages.length - 2]);
+    });
+  });
+
+  describe('工具批次与当前输入不变量', () => {
+    it('截断结果不拆散 assistant.toolCalls 与 tool 结果', () => {
+      const smallManager = createContextManager(240);
+      const assistant = createMessage('调用工具', {
+        role: 'assistant',
+        toolCalls: [
+          { id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+          { id: 'c2', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+        ],
+      });
+      const messages: Message[] = [
+        createMessage('S', { role: 'system' }),
+        createMessage('旧问题'.repeat(60)),
+        assistant,
+        createMessage('x'.repeat(900), { role: 'tool', toolCallId: 'c1' }),
+        createMessage('y'.repeat(60), { role: 'tool', toolCallId: 'c2' }),
+        createMessage('当前问题标记 ORIGINAL_QUESTION_MARKER'),
+        createMessage('第三次调用', {
+          role: 'assistant',
+          toolCalls: [
+            { id: 'c3', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+          ],
+        }),
+        createMessage('z'.repeat(1800), { role: 'tool', toolCallId: 'c3' }),
+      ];
+      const result = smallManager.truncateMessages(messages);
+      expect(auditToolCallPairing(result)).toEqual([]);
+    });
+
+    it('大工具结果占满尾部预算时仍保留当前用户输入', () => {
+      const smallManager = createContextManager(1000);
+      const messages: Message[] = [
+        createMessage('S', { role: 'system' }),
+        createMessage('ORIGINAL_QUESTION_MARKER' + 'U'.repeat(300)),
+        createMessage('A'.repeat(400), { role: 'assistant' }),
+        createMessage('R'.repeat(6000), { role: 'tool' }),
+      ];
+      const result = smallManager.truncateMessages(messages);
+      expect(result.some((m) => m.content.includes('ORIGINAL_QUESTION_MARKER'))).toBe(true);
     });
   });
 

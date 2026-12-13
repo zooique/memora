@@ -258,6 +258,27 @@ describe('MessageHistory · 在途提问落盘与收场转化（E2E-ASK-LOSS-1�
     expect(JSON.stringify(round?.pendingAsk)).not.toContain('options'); // 无选项时零冗余
   });
 
+  it('暂停时保存正文但不完成轮、不清 pendingAsk；停止后才转 interrupted/unanswered', async () => {
+    const { history, roundStore } = createRoundBackedHistory();
+    const roundId = generateRoundId();
+    await history.appendUser('输入', roundId);
+    await history.markPendingAsk(roundId, [{ question: '选哪个？', options: ['A', 'B'] }]);
+
+    await history.appendAssistant('先给出一点说明，再提问', roundId, { settle: false });
+
+    const paused = roundStore.getById(roundId);
+    expect(paused?.status).toBe('pending');
+    expect(paused?.completedAt).toBeUndefined();
+    expect(paused?.pendingAsk).toEqual([{ question: '选哪个？', options: ['A', 'B'] }]);
+    expect(paused?.assistantMessage?.content).toBe('先给出一点说明，再提问');
+
+    await history.appendInterrupted(roundId);
+    const interrupted = roundStore.getById(roundId);
+    expect(interrupted?.status).toBe('interrupted');
+    expect(interrupted?.pendingAsk).toBeUndefined();
+    expect(interrupted?.interactiveInputs?.some((item) => item.kind === 'unanswered')).toBe(true);
+  });
+
   it('轮缺失时 warn 丢弃、不新建轮（同 appendEvidence 降级语义）', async () => {
     const { history, roundStore } = createRoundBackedHistory();
     await history.markPendingAsk('round-not-exist', [{ question: '孤儿题' }]);
@@ -834,6 +855,8 @@ describe('MessageHistory · appendInterrupted（崩溃残留轮升级为 stop tu
 
     const round = roundStore.getById(roundId)!;
     expect(round.status).toBe('interrupted');
+    // 准备期已落盘的用户原文不得随中断收场丢失（重启后的新 history 也读得到）。
+    expect(round.userMessage?.content).toBe('执行任务');
     expect(round.assistantMessage).toBeUndefined(); // §一·五：无摘要也按 stop 语义收场
     expect(sessionStore.getRoundIds(`${todayDate()}-main`)).toContain(roundId);
     // processEvents 原样保留（宿主 step 检查点落盘数据不被升级破坏）

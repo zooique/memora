@@ -121,6 +121,23 @@ describe('SecurityGuard · 路径白名单', () => {
     expect(() => guard.assertPathAllowed(filePath)).toThrow(/越界/);
   });
 
+  it('悬空符号链接的目标仍须接受同一白名单裁决', () => {
+    const outside = makeTempDir('memora-outside-');
+    const link = join(projectPath, 'dangling.md');
+    const target = join(outside, 'created-by-write.md');
+    try {
+      symlinkSync(target, link, 'file');
+    } catch (err) {
+      // 无链接权限的平台跳过；Windows 开发者模式/POSIX 必须实际执行本用例。
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+      throw err;
+    }
+
+    expect(resolveRealpath(link)).toBe(target);
+    expect(() => guard.assertPathAllowed(link)).toThrow(/越界/);
+    expect(existsSync(target)).toBe(false);
+  });
+
   // ─── 兄弟目录绕过防护 ──
 
   it('应该拒绝项目目录的兄弟目录（前缀匹配绕过防护）', () => {

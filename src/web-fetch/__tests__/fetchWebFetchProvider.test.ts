@@ -114,6 +114,33 @@ describe('FetchWebFetchProvider', () => {
     expect(page.content).toContain('…');
   });
 
+  it('流式响应超过原始字节上限时取消读取，不全量缓冲', async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(new TextEncoder().encode('x'.repeat(64 * 1024)));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    globalThis.fetch = asFetch(
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(stream, { status: 200, headers: { 'content-type': 'text/html' } }),
+        ),
+    );
+
+    const page = await provider.fetch('https://example.com/endless');
+
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+    expect(page.content.length).toBeLessThanOrEqual(8_001);
+  });
+
   it('网络异常应向上抛出（由 safeFetch 上层降级）', async () => {
     globalThis.fetch = asFetch(vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
     await expect(provider.fetch('https://example.com')).rejects.toThrow('ECONNREFUSED');

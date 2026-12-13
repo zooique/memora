@@ -189,20 +189,14 @@ describe('atomicWrite — 异常处理', () => {
     await expect(atomicWriteFile(filePath, 'test')).rejects.toThrow();
   });
 
-  it('同名 .tmp 文件冲突时抛错', async () => {
+  it('遗留的固定 .tmp 不再参与写入，也不阻塞新的原子写', async () => {
     const filePath = join(TEST_DIR, 'conflict-test.txt');
-    // 手动创建 .tmp 文件（同步）
     writeFileSync(`${filePath}.tmp`, 'stale tmp', 'utf-8');
 
-    // atomicWrite 应能覆盖 .tmp（或抛错）——取决于文件系统行为
-    // 核心断言：函数不会静默损坏数据
-    try {
-      await atomicWriteFile(filePath, 'new content');
-      // 如果成功，.tmp 应该被清理
-      expect(existsSync(`${filePath}.tmp`)).toBe(false);
-    } catch {
-      // 如果抛错，也是合理行为
-      expect(true).toBe(true);
-    }
+    await atomicWriteFile(filePath, 'new content');
+
+    expect(await readFile(filePath, 'utf-8')).toBe('new content');
+    // 旧实现的固定临时名已退役；遗留文件不是本次写入的临时产物，不负责删除。
+    expect(await readFile(`${filePath}.tmp`, 'utf-8')).toBe('stale tmp');
   });
 });

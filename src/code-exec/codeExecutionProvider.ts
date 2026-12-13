@@ -40,8 +40,15 @@ export async function safeExecuteCode(
   // 外部持有定时器 + finally 清理：执行器正常返回时兜底定时器仍挂起会延迟进程退出
   // （对齐 safeSearch/safeFetch/safeSearchProjectFiles 同款定时器模式）
   let timer: NodeJS.Timeout | undefined;
+  const timeoutController = new AbortController();
+  const onAbort = (): void => timeoutController.abort(options?.signal?.reason);
+  if (options?.signal?.aborted) onAbort();
+  options?.signal?.addEventListener('abort', onAbort, { once: true });
+  const executionOptions = { ...options, signal: timeoutController.signal };
   const timeoutPromise = new Promise<CodeExecutionResult>((_, reject) => {
     timer = setTimeout(() => {
+      // 先通知执行器杀树，再让外层调用返回；忽略 signal 的执行器仍可能留下子进程。
+      timeoutController.abort(new Error('代码执行超时（外层兜底）'));
       // 打标超时错误：外层兜底超时是「执行器无响应」而非执行失败，须还原 timedOut 位
       const err = new Error('代码执行超时（外层兜底）') as Error & { [TIMEOUT_FLAG]?: boolean };
       err[TIMEOUT_FLAG] = true;
@@ -50,7 +57,10 @@ export async function safeExecuteCode(
   });
 
   try {
-    const result = await Promise.race([provider.execute(code, language, options), timeoutPromise]);
+    const result = await Promise.race([
+      provider.execute(code, language, executionOptions),
+      timeoutPromise,
+    ]);
     return result;
   } catch (err) {
     // 外层兜底超时（执行器无响应）→ 降级为超时结果（timedOut=true，三态判定走 CODE_TIMEOUT）
@@ -70,5 +80,6 @@ export async function safeExecuteCode(
     return { stdout: '', stderr: `执行失败：${message}`, exitCode: -1, timedOut: false };
   } finally {
     if (timer) clearTimeout(timer);
+    options?.signal?.removeEventListener('abort', onAbort);
   }
 }

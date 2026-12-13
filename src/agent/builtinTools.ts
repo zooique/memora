@@ -339,9 +339,8 @@ export const ASK_USER_TOOL: ToolDefinition = {
         items: { type: 'string', properties: {}, required: [] },
       },
       allowCustom: {
-        type: 'string',
-        description:
-          '是否允许用户在选项外自由输入："true" / "false"，默认 "false"（options 为空时无效）',
+        type: 'boolean',
+        description: '是否允许在选项外自由输入，默认 false；options 为空时始终允许自由输入',
       },
     },
     required: ['question'],

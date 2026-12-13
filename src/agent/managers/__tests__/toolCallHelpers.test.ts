@@ -111,6 +111,21 @@ describe('parseAskCalls', () => {
     ]);
   });
 
+  it('allowCustom 兼容历史字符串，并把非法值归一为 false', () => {
+    const parse = (allowCustom: unknown) =>
+      parseAskCalls([
+        {
+          id: 'c1',
+          function: { arguments: JSON.stringify({ question: 'q', allowCustom }) },
+        },
+      ])[0];
+
+    expect(parse('false')?.allowCustom).toBe(false);
+    expect(parse('true')?.allowCustom).toBe(true);
+    expect(parse('1')?.allowCustom).toBe(false);
+    expect(parse(null)?.allowCustom).toBe(false);
+  });
+
   it('多个 ask_user 调用 → 分别解析为多个提问（保序）', () => {
     const result = parseAskCalls([
       { id: 'c1', function: { arguments: JSON.stringify({ question: '第一个' }) } },

@@ -571,7 +571,11 @@ export class MessageHistory {
    * assistantMessage 恒为末段（最终回答）——问答闭环不因续跑分裂新轮，且前序 LLM
    * 文本（如主动提问）不丢失。
    */
-  async appendAssistant(content: string, roundId?: string): Promise<void> {
+  async appendAssistant(
+    content: string,
+    roundId?: string,
+    opts?: { settle?: boolean },
+  ): Promise<void> {
     if (!content.trim()) return;
     const message: SessionMessage = {
       role: 'assistant',
@@ -596,22 +600,32 @@ export class MessageHistory {
             ? []
             : undefined;
         if (existing.assistantMessage) assistantLog!.push(existing.assistantMessage);
+        const assistantMessage = {
+          id: `msg-${roundId}-assistant`,
+          role: 'assistant',
+          content,
+          timestamp: message.timestamp,
+        } as RoundMessage;
+        const settle = opts?.settle !== false;
         completed = {
           ...existing,
-          assistantMessage: {
-            id: `msg-${roundId}-assistant`,
-            role: 'assistant',
-            content,
-            timestamp: message.timestamp,
-          } as RoundMessage,
+          assistantMessage,
           assistantLog: assistantLog && assistantLog.length > 0 ? assistantLog : undefined,
-          status: 'complete',
-          completedAt: message.timestamp,
-          // 防御清残留（正常完成轮不该有在途提问）：作答记录落盘时已原子清（appendUser
-          // 交互分支），此处清异常窗口残留；终态轮不携带 pendingAsk（RoundPendingAsk 生命周期不变量）
-          pendingAsk: undefined,
+          ...(settle
+            ? {
+                status: 'complete',
+                completedAt: message.timestamp,
+                // 防御清残留（正常完成轮不该有在途提问）：作答记录落盘时已原子清（appendUser
+                // 交互分支），此处清异常窗口残留；终态轮不携带 pendingAsk（RoundPendingAsk 生命周期不变量）
+                pendingAsk: undefined,
+              }
+            : {
+                // 暂停不是 turn 收场：保留 pending 与在途提问，等待回答/停止/重启打捞。
+                status: 'pending',
+                completedAt: undefined,
+              }),
         };
-        this.pendingRounds.delete(roundId);
+        if (settle) this.pendingRounds.delete(roundId);
       } else {
         logger.warn({ roundId }, 'appendAssistant: Round not found in RoundStore');
       }

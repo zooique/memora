@@ -9,10 +9,13 @@ import type {
   WebSearchOptions,
   SearchEndpoint,
 } from '@/web-search/types.js';
-import { BROWSER_UA, fetchWithTimeout } from '@/utils/http.js';
+import { BROWSER_UA, fetchWithDeadline, readBoundedBody } from '@/utils/http.js';
 
 /** 单端点请求超时（ms）：Bing 通常 1-2s 返回，10s 覆盖慢网络且不至于拖死主循环 */
 const ENDPOINT_TIMEOUT_MS = 10_000;
+
+/** 搜索结果页只需要前部结果；字节上限防无限/超大响应进入全量 text() 缓冲。 */
+const MAX_HTML_BYTES = 200_000;
 
 /**
  * 从 Bing 结果页 HTML 提取结果：结果条目 = `<li class="b_algo">` 块，块内 `<h2><a>` 取
@@ -203,23 +206,27 @@ export class FetchWebSearchProvider implements IWebSearchProvider {
 
     for (const endpoint of this.endpoints) {
       try {
-        const response = await fetchWithTimeout(
+        const { response, dispose } = await fetchWithDeadline(
           endpoint.buildUrl(query),
           ENDPOINT_TIMEOUT_MS,
           BROWSER_UA,
         );
 
-        if (!response.ok) {
-          errors.push(`${endpoint.name}: HTTP ${response.status} ${response.statusText}`);
-          continue;
-        }
+        try {
+          if (!response.ok) {
+            errors.push(`${endpoint.name}: HTTP ${response.status} ${response.statusText}`);
+            continue;
+          }
 
-        anyOk = true;
-        const html = await response.text();
-        const results = endpoint.parse(html, limit);
-        if (results.length > 0) {
-          // 打标实际服务的后端名称，供降级透出：同批次结果来自同一端点
-          return results.map((r) => ({ ...r, endpoint: endpoint.name }));
+          anyOk = true;
+          const html = await readBoundedBody(response, MAX_HTML_BYTES);
+          const results = endpoint.parse(html, limit);
+          if (results.length > 0) {
+            // 打标实际服务的后端名称，供降级透出：同批次结果来自同一端点
+            return results.map((r) => ({ ...r, endpoint: endpoint.name }));
+          }
+        } finally {
+          dispose();
         }
       } catch (err) {
         errors.push(`${endpoint.name}: ${err instanceof Error ? err.message : String(err)}`);

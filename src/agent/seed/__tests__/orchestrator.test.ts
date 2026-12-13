@@ -10,6 +10,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
+import { BackgroundTaskScheduler } from '@/utils/backgroundTask.js';
 import { SeedOrchestrator } from '@/agent/seed/index.js';
 import { ASK_TIMEOUT_NOTICE } from '@/agent/seed/orchestrator.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
@@ -103,11 +104,11 @@ describe('SeedOrchestrator 最小 turn', () => {
         stopReason: 'user',
       }),
     );
-    // 轮身份在 prepare 入口即刻出生（宿主首枚 chunk 即带 id）⇒ 中止不回滚内存状态；
-    // 但用户消息未入史 ⇒ 该 id 无对应轮文件（写路径 fail-closed，见 prepare/agent 用例）
+    // 用户原文先于装配建轮；中止只做 interrupted 收场，不进入回答或摘要。
     expect(mocks.loop.setCurrentRoundId).toHaveBeenCalledTimes(1);
     expect(mocks.loop.setCurrentRoundId).toHaveBeenCalledWith(expect.any(String));
-    expect(mocks.history.appendUser).not.toHaveBeenCalled();
+    expect(mocks.history.appendUser).toHaveBeenCalledTimes(1);
+    expect(mocks.history.appendInterrupted).toHaveBeenCalledTimes(1);
     expect(mocks.history.appendAssistant).not.toHaveBeenCalled();
   });
 
@@ -179,10 +180,11 @@ describe('SeedOrchestrator 最小 turn', () => {
     );
     await new Promise((r) => setTimeout(r, 0));
 
-    // 暂停轮问题全文仍入史（供续跑上下文完整），但不触发归档指示
+    // 暂停轮问题全文仍入史，但只保存正文、不完成轮/不清在途提问，也不触发归档指示。
     expect(mocks.history.appendAssistant).toHaveBeenCalledWith(
       '这个颜色你喜欢吗？',
       expect.any(String),
+      { settle: false },
     );
     expect(chunks).not.toContainEqual({ type: 'thinking', phase: 'archiving' });
     // 摘要推迟到续跑最终轮：本轮不产摘要
@@ -228,6 +230,56 @@ describe('SeedOrchestrator 最小 turn', () => {
 
     expect(order).toEqual(['resident', 'prefix']);
     expect(mocks.refreshRolePackPrefixForRound).toHaveBeenCalledWith('成员A');
+  });
+
+  it('摘要排队后才执行：仍使用调度时的 roundId/sessionName，不挂到后续轮或会话', async () => {
+    const scheduler = new BackgroundTaskScheduler();
+    const releaseSlots: Array<() => void> = [];
+    for (let i = 0; i < 5; i++) {
+      scheduler.schedule(
+        'test-slot',
+        () =>
+          new Promise<void>((resolve) => {
+            releaseSlots.push(resolve);
+          }),
+      );
+    }
+    const emit = vi.fn();
+    const { mocks, deps } = createHarness({ backgroundTasks: scheduler, emit });
+    // buildParts 的 history 是每次取 parts 时展开的 getter；用可变当前会话模拟切换。
+    let currentSession = 'session-A';
+    const originalGetParts = deps.getParts;
+    deps.getParts = () => {
+      const parts = originalGetParts();
+      Object.defineProperty(parts.history, 'currentSessionName', {
+        configurable: true,
+        get: () => currentSession,
+      });
+      return parts;
+    };
+    stubProcessUserInput(mocks, 'A 的回答');
+
+    await collectGen(new SeedOrchestrator(deps).runChat('A 的问题', new AbortController().signal));
+    // 第 6 个任务（A 的摘要）已入队但尚未执行。
+    expect(mocks.roundSummaryGenerator.generate).not.toHaveBeenCalled();
+
+    mocks.loop.getCurrentRoundId.mockReturnValue('round-B');
+    currentSession = 'session-B';
+
+    for (const release of releaseSlots) release();
+    await scheduler.awaitPending(5000);
+
+    expect(mocks.roundSummaryGenerator.generate).toHaveBeenCalledWith(
+      'A 的问题',
+      'assistant-答',
+      'round-alloc-1',
+      'session-A',
+      undefined,
+    );
+    expect(emit).toHaveBeenCalledWith('roundSummaryGenerated', {
+      roundId: 'round-alloc-1',
+      success: true,
+    });
   });
 
   it('runResume：常驻规则刷新抛错不中断续跑（注入边界防御位）', async () => {
@@ -313,6 +365,29 @@ describe('SeedOrchestrator 最小 turn', () => {
       ],
     });
     // 盘上清理不在此处：清盘是 MessageHistory.appendUser 在同一次 save 内的事（见其 askConsumed）
+  });
+
+  it('全 blocked 时提问超时：先落 timeout，再保存阻塞提示并正常 done，不调用 LLM', async () => {
+    const { mocks, deps } = createHarness();
+    mocks.sessionManager.isPlanAllBlocked.mockReturnValue(true);
+    mocks.loop.takeAnsweredAsk.mockReturnValue([
+      { slot: 'ask', askCallId: 'tc-blocked', question: 'Q1？' },
+    ]);
+
+    const { chunks } = await collectGen(
+      new SeedOrchestrator(deps).runResume(undefined, new AbortController().signal, 'timeout'),
+    );
+
+    expect(mocks.history.appendUser).toHaveBeenCalledTimes(1);
+    expect(mocks.history.appendUser.mock.calls[0]?.[2]).toMatchObject({
+      interactive: true,
+      group: [{ kind: 'timeout', question: 'Q1？' }],
+    });
+    expect(mocks.history.appendAssistant).toHaveBeenCalledTimes(1);
+    expect(mocks.history.appendAssistant.mock.calls[0]?.[0]).toContain('全部处于阻塞');
+    expect(mocks.loop.continueAfterPause).not.toHaveBeenCalled();
+    expect(chunks.at(-1)).toEqual({ type: 'done' });
+    expect(mocks.roundSummaryGenerator.generate).not.toHaveBeenCalled();
   });
 
   it('runResume timeout 遇交互归属拒绝（轮缺失）：中止续跑并给用户 error chunk，不进入 act', async () => {

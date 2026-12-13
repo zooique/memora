@@ -1,8 +1,8 @@
 /**
  * 回答前（Prepare）— 种子闭环第一阶段
  *
- * 编排骨架：roundId → 策略装配 → 角色 → 上下文装配
- * → appendUser → 会话命名。会议机制：任务项表层装配视角经本模块读取并驱动前缀刷新。
+ * 编排骨架：roundId + appendUser → 策略装配 → 角色 → 上下文装配
+ * → 会话命名。会议机制：任务项表层装配视角经本模块读取并驱动前缀刷新。
  *
  * 设计原则：
  *   - 叶子逻辑（assembleContext → 上下文装配：预算派生 + 对话层注入 + 占用快照）在
@@ -32,7 +32,7 @@ export class SeedPrepare {
   }
 
   /**
-   * 执行回答前：策略装配 → 角色 → 上下文装配 → 技能注入 → roundId → 用户消息入史 → 会话命名。
+   * 执行回答前：roundId + 用户消息入史 → 策略装配 → 角色 → 上下文装配 → 会话命名。
    *
    * @param input 用户输入
    * @param signal 中止信号（回答前中断则在技能注入前返回 aborted）
@@ -57,10 +57,22 @@ export class SeedPrepare {
     // 宿主拿到的首枚 thinking chunk 即带 roundId ⇒ 实时视图从 prepare 起点就归入该轮，
     // `meta` 随之提前到达 webview ⇒ 流式骨架在首个正文 chunk 之前建立
     // （根因与验收口径见台账 LIVE-ROUND-BLOCK-LOST-1）。
-    // 残留边界：置位后若在 appendUser 之前中断，此 id 无对应轮文件——写路径对缺席轮
-    // 一律 fail-closed（如 interject ⇒ round-missing），不会污染上一轮。
+    // 用户原文与轮身份在任何耗时装配之前落盘：装配期停止或抛错都不能让输入凭空消失。
+    // 上下文装配只注入历史摘要，不读取本轮尚未进入 loop.messages 的 user 消息，故不会重复。
     const roundId = loop.allocRoundId();
     loop.setCurrentRoundId(roundId);
+    const userMessageOpts = {
+      ...(attachments ? { attachments } : {}),
+      ...(opts?.origin ? { origin: opts.origin } : {}),
+      ...(opts?.senderName ? { senderName: opts.senderName } : {}),
+      // 派发归属：只有「助手从某条会话派来」才有值；缺省即不传，保持双参调用形状
+      ...(opts?.dispatchedBy ? { dispatchedBy: opts.dispatchedBy } : {}),
+    };
+    if (Object.keys(userMessageOpts).length > 0) {
+      await history.appendUser(input, roundId, userMessageOpts);
+    } else {
+      await history.appendUser(input, roundId);
+    }
 
     // 每次回答前先清临时 system 消息（技能/最近对话 prompt 是当轮注入，不跨轮累积）
     loop.cleanTemporarySystemMessages();
@@ -112,26 +124,16 @@ export class SeedPrepare {
     await contextPreparer.assembleContext(input);
 
     if (signal.aborted) {
+      try {
+        await history.appendInterrupted(roundId);
+      } catch (err) {
+        logger.warn({ err, roundId }, '回答前中止的轮次收场失败');
+      }
       return { input, aborted: true } satisfies SeedPrepareResult;
     }
 
     // 技能按渐进披露 L1 清单常驻 system prompt，正文由模型按需 read_skill，回答前不预注入
     yield { type: 'thinking', phase: 'processing', roundId };
-
-    // 无附件、无来源标记时调用形状与升级前**完全一致**（不传第 3 参）：prepare / orchestrator 的
-    // `appendUser` 断言按双参验收，无条件多出一个 `{}` 属行为变更（务必带条件传参）。
-    const userMessageOpts = {
-      ...(attachments ? { attachments } : {}),
-      ...(opts?.origin ? { origin: opts.origin } : {}),
-      ...(opts?.senderName ? { senderName: opts.senderName } : {}),
-      // 派发归属：只有「助手从某条会话派来」才有值；缺省即不传，保持双参调用形状
-      ...(opts?.dispatchedBy ? { dispatchedBy: opts.dispatchedBy } : {}),
-    };
-    if (Object.keys(userMessageOpts).length > 0) {
-      await history.appendUser(input, roundId, userMessageOpts);
-    } else {
-      await history.appendUser(input, roundId);
-    }
 
     // 会话标题自动命名（fire-and-forget）：仅新建会话首次问答触发（以"会话无标题"判定，不覆盖手动改名）
     if (sessionNamer) {

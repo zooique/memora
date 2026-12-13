@@ -27,13 +27,17 @@ export function parseAskCalls(askCalls: AskCallLike): AskQuestion[] {
       const parsed = JSON.parse(tc.function.arguments ?? '{}') as {
         question?: string;
         options?: string[];
-        allowCustom?: boolean;
+        allowCustom?: boolean | string;
       };
       question = typeof parsed.question === 'string' ? parsed.question : '';
       options = Array.isArray(parsed.options)
         ? parsed.options.filter((o): o is string => typeof o === 'string')
         : undefined;
-      allowCustom = parsed.allowCustom;
+      // 工具声明使用 boolean；字符串仅为旧模型按历史 schema 传参的兼容面。
+      // 缺失仍省略字段；消费侧按契约把「有选项且非 true」解释为仅可点选。
+      if (parsed.allowCustom !== undefined) {
+        allowCustom = parsed.allowCustom === true || parsed.allowCustom === 'true';
+      }
     } catch {
       // 参数非法：降级为空问题（宿主渲染兜底，不阻断）
     }

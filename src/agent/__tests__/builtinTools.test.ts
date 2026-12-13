@@ -205,6 +205,12 @@ describe('builtinTools · BUILTIN_TOOLS', () => {
     expect(searchMemories!.description).toContain('换表述重试');
   });
 
+  it('ask_user 的 allowCustom 声明为 boolean，默认仅可点选', () => {
+    const askUser = BUILTIN_TOOLS.find((tool) => tool.name === 'ask_user')!;
+    expect(askUser.parameters.properties.allowCustom?.type).toBe('boolean');
+    expect(askUser.parameters.properties.allowCustom?.description).toContain('默认 false');
+  });
+
   // ─── ToolDefinition 类型守卫 ──────────────────────────────
 
   it('所有工具应符合 ToolDefinition 类型约束', () => {

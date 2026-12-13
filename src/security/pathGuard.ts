@@ -5,7 +5,7 @@
  * 内核纯逻辑库不依赖交互式终端 I/O，宿主应通过 onWriteConfirmation() 注入自己的确认 UI。
  */
 import { resolve, sep, dirname, basename, join } from 'node:path';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { logger } from '@/logging/logger.js';
 import { securityError } from '@/utils/errors.js';
 import { toError } from '@/utils/toError.js';
@@ -26,11 +26,24 @@ import { MAX_ALLOWED_PATHS } from '@/config/loader.js';
  * @param p 待解析的路径（可非绝对，内部先 resolve）
  * @returns 解析后的绝对路径；路径/祖先均不存在时返回逐级回退拼接的结果
  */
-export function resolveRealpath(p: string): string {
+export function resolveRealpath(p: string, seenLinks: ReadonlySet<string> = new Set()): string {
   const resolved = resolve(p);
   try {
     return realpathSync(resolved);
   } catch {
+    // realpath 在悬空链接本身也会失败；先解析该链接，不能把它误当成普通的「不存在新文件」。
+    try {
+      const stat = lstatSync(resolved);
+      if (stat.isSymbolicLink() && !seenLinks.has(resolved)) {
+        const nextLinks = new Set(seenLinks);
+        nextLinks.add(resolved);
+        const target = resolve(dirname(resolved), readlinkSync(resolved));
+        return resolveRealpath(target, nextLinks);
+      }
+    } catch {
+      // lstat 失败才是路径确实不存在；继续向上解析父目录。
+    }
+
     // 路径不存在：递归解析已存在的父目录
     const parent = dirname(resolved);
     // 终止条件：已到根且根也不存在（未挂载盘符 `Z:\` / 不可达 UNC 共享）。
@@ -43,7 +56,7 @@ export function resolveRealpath(p: string): string {
       return join(realParent, base);
     } catch {
       // 父目录也不存在：继续向上递归
-      const realGrandParent = resolveRealpath(parent);
+      const realGrandParent = resolveRealpath(parent, seenLinks);
       return join(realGrandParent, base);
     }
   }

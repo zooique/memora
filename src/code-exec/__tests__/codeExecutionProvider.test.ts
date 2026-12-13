@@ -59,7 +59,11 @@ describe('safeExecuteCode', () => {
     );
     const provider: ICodeExecutionProvider = { execute: spy };
     await safeExecuteCode(provider, 'console.log(1)', 'node', { timeoutMs: 5000 });
-    expect(spy).toHaveBeenCalledWith('console.log(1)', 'node', { timeoutMs: 5000 });
+    expect(spy).toHaveBeenCalledWith(
+      'console.log(1)',
+      'node',
+      expect.objectContaining({ timeoutMs: 5000, signal: expect.any(AbortSignal) }),
+    );
   });
 
   it('执行失败时应降级返回错误结果而非抛出异常', async () => {
@@ -80,10 +84,12 @@ describe('safeExecuteCode', () => {
   });
 
   it('外层兜底超时（执行器无响应）应返回 timedOut=true 的超时结果', async () => {
-    // 执行器永不返回 → 外层兜底定时器触发 reject（带超时标记），降级为超时而非普通失败
+    // 执行器永不返回 → 外层兜底定时器触发 reject（带超时标记），降级为超时而非普通失败；
+    // 同时必须通知执行器 abort，给宿主杀树机会。
+    let receivedSignal: AbortSignal | undefined;
     const provider: ICodeExecutionProvider = {
-      async execute() {
-        // 故意永不 resolve/reject，模拟执行器挂死
+      async execute(_code, _language, options) {
+        receivedSignal = options?.signal;
         return new Promise<CodeExecutionResult>(() => {});
       },
     };
@@ -91,6 +97,7 @@ describe('safeExecuteCode', () => {
     expect(result.timedOut).toBe(true);
     expect(result.exitCode).toBe(-1);
     expect(result.stderr).toContain('执行超时');
+    expect(receivedSignal?.aborted).toBe(true);
   });
 
   it('非 Error 类型的异常应降级处理', async () => {

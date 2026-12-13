@@ -215,6 +215,22 @@ export class SeedOrchestrator {
         logger.warn({ err }, '续跑用户回答历史写入失败');
       }
     }
+    // 全 blocked 短路必须排在交互记录落盘之后：提问超时/跳过虽然 input 为空，
+    // 仍须保存整组记录、清 pendingAsk 并正常完成轮次，不能直接 done 留下 pending 孤儿。
+    // 有新增输入、自主步骤或非全 blocked 时仍唤醒 LLM；全 done / 无计划不拦。
+    if (!input && parts.sessionManager?.isPlanAllBlocked() && !parts.loop.isInAutonomousStep) {
+      const content = '计划任务项当前全部处于阻塞状态，无法自动推进。请提供新指令或修改计划';
+      const roundId = parts.loop.getCurrentRoundId();
+      try {
+        await parts.history.appendAssistant(content, roundId);
+      } catch (err) {
+        logger.warn({ err }, 'blocked 提示的助手消息写入失败');
+      }
+      yield { type: 'text', content };
+      yield { type: 'done' };
+      return;
+    }
+
     // 回答中：消费 loop.continueAfterPause 执行流
     const produce = () => parts.loop.continueAfterPause(input, signal);
     const acted = yield* this.act(produce, signal);
@@ -230,9 +246,13 @@ export class SeedOrchestrator {
    * @param assistantContent 助手回答（摘要输出侧）
    */
   private backgroundReflect(input: string, assistantContent: string): void {
+    // 排队期间可能开始下一轮或切换会话：身份必须在**调度时**快照，不能等任务执行时再读当前值。
+    const parts = this.deps.getParts();
+    const roundId = parts.loop.getCurrentRoundId();
+    const sessionName = parts.history.currentSessionName;
     // 后台槽位调度器归属本 Agent 实例（SeedDeps 注入）——摘要 fire-and-forget 不阻塞回答返回
     this.deps.backgroundTasks.schedule('round-summary', () =>
-      this.reflect(input, assistantContent),
+      this.reflect(input, assistantContent, roundId, sessionName),
     );
   }
 
@@ -287,7 +307,12 @@ export class SeedOrchestrator {
 
     // 正常完成：助手消息写历史（失败仅记日志，不阻断回答后）
     try {
-      await history.appendAssistant(assistantContent, loop.getCurrentRoundId());
+      const roundId = loop.getCurrentRoundId();
+      if (streamResult.paused) {
+        await history.appendAssistant(assistantContent, roundId, { settle: false });
+      } else {
+        await history.appendAssistant(assistantContent, roundId);
+      }
     } catch (err) {
       logger.warn({ err }, '助手消息历史写入失败');
     }
@@ -310,8 +335,13 @@ export class SeedOrchestrator {
   }
 
   /** 回答后普通摘要：round-summary fire-and-forget，进后台收口 */
-  private async reflect(input: string, assistantContent: string): Promise<void> {
-    await this.runSummary(input, assistantContent, TRACE_SPANS.POST_PROCESS);
+  private async reflect(
+    input: string,
+    assistantContent: string,
+    roundId: string,
+    sessionName: string,
+  ): Promise<void> {
+    await this.runSummary(input, assistantContent, TRACE_SPANS.POST_PROCESS, roundId, sessionName);
   }
 
   /** 摘要生成统一委托：铺 span + 收敛 round-summary（记忆即摘要单轨），策略门控开才生成 */
@@ -319,14 +349,14 @@ export class SeedOrchestrator {
     input: string,
     assistantContent: string,
     spanName: string,
+    roundId: string,
+    sessionName: string,
   ): Promise<void> {
     const tracer = this.deps.tracer ?? NOOP_TRACER;
     const span = tracer.startSpan(spanName, { archiveMode: this.deps.archiveMode() });
     try {
-      const { history, loop, roundSummaryGenerator, rolePackManager } =
-        this.deps.getParts() as SeedParts;
+      const { history, roundSummaryGenerator, rolePackManager } = this.deps.getParts() as SeedParts;
 
-      const roundId = loop.getCurrentRoundId();
       // reflect.summary='off' 或 generator 不存在 → 无摘要，直接 emit 让宿主解锁 UI
       const summaryOn =
         !!roundSummaryGenerator &&
@@ -334,7 +364,6 @@ export class SeedOrchestrator {
 
       if (summaryOn) {
         try {
-          const sessionName = history.currentSessionName;
           // 提炼视角：激活角色包 prepare.summaryFocus → 注入摘要生成（无则通用归纳框架）
           const summaryFocus = resolveSummaryFocus(
             resolveActiveStrategy(rolePackManager, this.deps.strategyOverride),

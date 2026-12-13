@@ -733,6 +733,19 @@ function validateManifestTools(toolsNode: unknown, issues: RolePackValidationIss
  * 未知键 warning + 忽略；valid = 无 error（warning 不阻塞装载）。
  */
 export function validateManifest(manifest: Record<string, unknown>): RolePackValidationResult {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return {
+      valid: false,
+      issues: [
+        {
+          severity: 'error',
+          code: 'INVALID_MANIFEST_ROOT',
+          path: '$',
+          message: 'manifest 根节点必须是 JSON 对象',
+        },
+      ],
+    };
+  }
   const issues: RolePackValidationIssue[] = [];
 
   validateTopLevelKeys(manifest, issues);

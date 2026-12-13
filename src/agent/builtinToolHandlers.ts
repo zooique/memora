@@ -13,7 +13,7 @@
  * 自然生长原则：BuiltinToolHandlers 不持有 customTools 注册表（避免与 ToolExecutor 状态耦合），
  * 所有方法接收参数，是无状态的纯计算 + I/O 操作。
  */
-import { readFile, writeFile, mkdir, readdir, stat, access, unlink } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, stat, lstat, access, unlink } from 'node:fs/promises';
 import { constants, type Dirent } from 'node:fs';
 import { resolve, isAbsolute, join, relative, dirname, basename, extname } from 'node:path';
 import { NO_OVERWRITE_HINTS, type SecurityGuard } from '@/security/pathGuard.js';
@@ -1511,7 +1511,13 @@ export class BuiltinToolHandlers {
       const childRel = relative(root, childAbs);
 
       try {
-        const childStat = await stat(childAbs);
+        const linkStat = await lstat(childAbs);
+        if (linkStat.isSymbolicLink()) {
+          // 不跟随链接：否则可经项目内别名列出外部目录，或绕过 node_modules 等忽略名。
+          out.push(`🔗 ${childRel}`);
+          continue;
+        }
+        const childStat = linkStat;
         if (childStat.isDirectory()) {
           out.push(`📁 ${childRel}/`);
           // 递归条件：未达到 maxDepth（depth+1 < maxDepth）

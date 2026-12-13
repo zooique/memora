@@ -194,7 +194,8 @@ describe('TOOL-ABORT-KILL-1：五个执行面的中断不残留机判', () => {
       controller.signal,
     );
     expect(seenSignals.length).toBe(1);
-    expect(seenSignals[0]).toBe(controller.signal);
+    expect(seenSignals[0]?.aborted).toBe(true);
+    expect(seenSignals[0]?.reason).toBe(controller.signal.reason);
     expect(result).toContain('CODE_ABORTED');
   });
 

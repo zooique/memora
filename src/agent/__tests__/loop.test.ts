@@ -979,6 +979,49 @@ describe('AgentLoop · compress_context（第二级压缩：LLM 触发 + 临时�
     }
   });
 
+  it('largest_tool_result 覆盖同批兄弟结果：最大结果在 c1 时不留下 c2 孤儿', async () => {
+    const turns: ChunkItem[][] = [
+      [
+        {
+          toolCalls: [
+            { id: 'big-c1', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+            { id: 'small-c2', type: 'function', function: { name: 'list_dir', arguments: '{}' } },
+          ],
+        },
+      ],
+      [
+        {
+          toolCalls: [
+            {
+              id: 'compress-batch',
+              type: 'function',
+              function: {
+                name: 'compress_context',
+                arguments: JSON.stringify({ target: 'largest_tool_result' }),
+              },
+            },
+          ],
+        },
+      ],
+      [{ content: '压缩摘要' }],
+      [{ content: '完成' }],
+    ];
+    const loop = new AgentLoop({
+      provider: mockMultiTurnProvider(turns),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn(async (name: string) =>
+        name === 'read_file' ? 'BIG'.repeat(1800) : 'small-result',
+      ),
+    });
+
+    const chunks: AgentChunk[] = [];
+    for await (const chunk of loop.processUserInput('并发读取后压缩')) chunks.push(chunk);
+
+    expect(chunks.some((chunk) => chunk.type === 'done')).toBe(true);
+    expectWellFormedToolPairing(loop.getMessages());
+    expect(loop.getMessages().some((m) => m.toolCallId === 'small-c2')).toBe(false);
+  });
+
   it('earliest_steps 边界：只压「已回齐」的最早 step，当前触发输入与未回齐 step 不动', async () => {
     // stepCount=1：唯一那个 step 的 tool 结果已回齐 ⇒ 它就是「最早的已完成 step」，压它正确
     // （曾误设断言为「单 step 不压」——那是把「当前 step」当「未完成 step」，判据层级错位；
@@ -2653,6 +2696,45 @@ describe('AgentLoop · 任务表注入（T9 迭代累积回归）', () => {
       .getMessages()
       .filter((m) => m.role === 'system' && m.content.startsWith('[任务进度:'));
     expect(taskTables).toHaveLength(1);
+  }, 15000);
+
+  it('最新任务表实际进入第二次 provider 请求，而不只存在于工作记忆', async () => {
+    const requests: Message[][] = [];
+    let turn = 0;
+    const provider: LlmProvider = {
+      name: 'capture-task-table',
+      async *chat(messages: Message[]) {
+        requests.push([...messages]);
+        turn += 1;
+        if (turn === 1) {
+          yield {
+            toolCalls: [
+              { id: 'task-t1', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+            ],
+          };
+        } else {
+          yield { content: '完成' };
+        }
+      },
+    } as unknown as LlmProvider;
+    const loop = new AgentLoop({
+      provider,
+      bootstrapMemories: [],
+      toolExecutor: vi.fn().mockResolvedValue('ok'),
+    });
+    let version = 1;
+    loop.getTaskTable = () => `[任务进度: v${version}]\n任务项 ${version}`;
+
+    const stream = loop.processUserInput('执行任务表');
+    for await (const _chunk of stream) {
+      if (turn === 1 && requests.length === 1) version = 2;
+    }
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.some((m) => m.content.includes('[任务进度: v1]'))).toBe(true);
+    expect(requests[1]?.filter((m) => m.content.startsWith('[任务进度:'))).toHaveLength(1);
+    expect(requests[1]?.some((m) => m.content.includes('[任务进度: v2]'))).toBe(true);
+    expect(requests[1]?.some((m) => m.content.includes('[任务进度: v1]'))).toBe(false);
   }, 15000);
 });
 

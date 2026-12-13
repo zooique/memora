@@ -203,8 +203,10 @@ export type ProcessThinkingPhase = 'assembling' | 'processing' | 'archiving' | '
 export interface ProcessMetaPayload {
   /** 角色显示名（displayName ?? name） */
   role: string;
-  /** 模型显示名（displayName ?? name） */
+  /** 模型显示名（displayName ?? name），仅供 UI；不是请求体 model */
   llm: string;
+  /** 实际请求配置的模型 ID（Provider.model）；旧数据缺省，勿用 llm 反推 */
+  model?: string;
   /** 上下文窗口（token，`resolveContextWindow` 生效值）；旧数据缺省 */
   contextWindow?: number;
   /** 输出上限（token，本轮**实际生效**的请求体 max_tokens）—— 由内核 buildChatOptions 裁决

@@ -7,7 +7,7 @@
  * 使用异步 I/O（与 ToolExecutor 保持一致）。
  */
 
-import { readFile, readdir, access, stat } from 'node:fs/promises';
+import { readFile, readdir, access, lstat, stat } from 'node:fs/promises';
 import { resolve, join, basename, sep } from 'node:path';
 import { parseFrontmatter } from '@/utils/frontmatter.js';
 import { getLogger } from '@/utils/loggerHolder.js';
@@ -372,7 +372,10 @@ async function readResourceFiles(
 
     const fullPath = join(dir, entry);
     const relPath = basePath ? `${basePath}/${entry}` : entry;
-    const statInfo = await stat(fullPath);
+    // 不跟随链接：包内白名单只覆盖真实位于包内的普通文件/目录。
+    const linkStat = await lstat(fullPath);
+    if (linkStat.isSymbolicLink()) continue;
+    const statInfo = linkStat;
 
     if (statInfo.isDirectory()) {
       const subResults = await readResourceFiles(fullPath, relPath, subdir);
@@ -403,7 +406,9 @@ async function readScriptFiles(
 
     const fullPath = join(dir, entry);
     const relPath = basePath ? `${basePath}/${entry}` : entry;
-    const statInfo = await stat(fullPath);
+    const linkStat = await lstat(fullPath);
+    if (linkStat.isSymbolicLink()) continue;
+    const statInfo = linkStat;
 
     if (statInfo.isDirectory()) {
       const subResults = await readScriptFiles(fullPath, relPath);

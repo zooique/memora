@@ -4,11 +4,11 @@
  * 覆盖 SeedPrepare.run：
  *   - 策略装配（上下文装配、L2 策略注入、工具暴露）
  *   - 会议机制：active 任务项声明 rolePack → 范围校验 → 本轮装配视角 + 前缀刷新 + 组清单注入
- *   - 回答前中断（signal.aborted）→ 返回 aborted，跳过用户消息入史
+ *   - 回答前中断（signal.aborted）→ 用户原文已建轮，并以 interrupted 收场
  *   - roundId 生成 + appendUser 溯源 + 会话命名 fire-and-forget
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -140,7 +140,7 @@ describe('SeedPrepare 回答前', () => {
     expect(mocks.rolePackManager.setRoundAssemblyRole).toHaveBeenCalledWith('组员1');
   });
 
-  it('回答前中断：signal.aborted → 返回 aborted，跳过用户消息入史（轮 id 仍在入口即刻出生）', async () => {
+  it('回答前中断：signal.aborted → 用户原文保留并中断收场，不进入回答', async () => {
     const { mocks, deps } = createHarness();
 
     // 召回阶段前先中止 signal
@@ -150,15 +150,36 @@ describe('SeedPrepare 回答前', () => {
     const { chunks, result } = await collectGen(new SeedPrepare(deps).run('输入', ac.signal));
 
     expect(result).toEqual({ input: '输入', aborted: true });
-    // 轮身份在入口即刻出生：中止**不回滚**这个内存状态——首枚 chunk 已带 id，
-    // 宿主据此把中断收口到同一轮（骨架不裸挂）。但 appendUser 未执行 ⇒ 该 id 无对应轮文件，
-    // 写路径对缺席轮 fail-closed（interject ⇒ round-missing），不污染上一轮。
+    // 轮身份与用户原文都先于装配落盘；中止只补收场，不留下无原文的孤儿轮。
     expect(mocks.loop.setCurrentRoundId).toHaveBeenCalledTimes(1);
     const roundId = mocks.loop.setCurrentRoundId.mock.calls[0]?.[0];
     expect(chunks).toContainEqual({ type: 'thinking', phase: 'assembling', roundId });
-    // 中断后不再注入用户消息 / 不命名
-    expect(mocks.history.appendUser).not.toHaveBeenCalled();
+    expect(mocks.history.appendUser).toHaveBeenCalledWith('输入', roundId);
+    expect(mocks.history.appendInterrupted).toHaveBeenCalledWith(roundId);
     expect(mocks.sessionNamer.ensureSessionTitle).not.toHaveBeenCalled();
+  });
+
+  it('上下文装配进行中停止：装配返回后仍保留用户输入并收场', async () => {
+    const { mocks, deps } = createHarness();
+    const ac = new AbortController();
+    let releaseAssembly: () => void = () => {};
+    mocks.contextPreparer.assembleContext.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseAssembly = resolve;
+        }),
+    );
+
+    const running = collectGen(new SeedPrepare(deps).run('别丢这句话', ac.signal));
+    await vi.waitFor(() => expect(mocks.contextPreparer.assembleContext).toHaveBeenCalled());
+    ac.abort();
+    releaseAssembly();
+    const { result } = await running;
+
+    const roundId = mocks.loop.setCurrentRoundId.mock.calls[0]?.[0];
+    expect(result).toEqual({ input: '别丢这句话', aborted: true });
+    expect(mocks.history.appendUser).toHaveBeenCalledWith('别丢这句话', roundId);
+    expect(mocks.history.appendInterrupted).toHaveBeenCalledWith(roundId);
   });
 
   it('轮身份制备顺序：alloc/set 先于清理临时消息与装配刷新（窗口归零）', async () => {

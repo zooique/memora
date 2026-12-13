@@ -13,7 +13,7 @@
  * BuiltinToolHandlers 不再持有投影管理器，read_file 不再自动登记。
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BuiltinToolHandlers } from '@/agent/builtinToolHandlers.js';
@@ -403,6 +403,24 @@ describe('BuiltinToolHandlers.writeFile', () => {
       const content = await readFile(join(projectPath, 'exist.txt'), 'utf-8');
       expect(content).toBe('新内容');
     });
+
+    it('项目内悬空链接不得把新文件写到项目外', async () => {
+      const outside = await mkdtemp(join(tmpdir(), 'memora-write-outside-'));
+      const target = join(outside, 'escaped.md');
+      const link = join(projectPath, 'dangling.md');
+      try {
+        await symlink(target, link, 'file');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+        throw err;
+      }
+
+      await expect(handlers.writeFile('dangling.md', '不应写出')).rejects.toMatchObject({
+        errorCode: ToolErrorCode.PATH_NOT_ALLOWED,
+      });
+      await expect(readFile(target, 'utf-8')).rejects.toMatchObject({ code: 'ENOENT' });
+      await rm(outside, { recursive: true, force: true });
+    });
   });
 
   describe('append 模式', () => {
@@ -742,6 +760,24 @@ describe('BuiltinToolHandlers.listDir', () => {
     expect(result).toContain('visible.txt');
     expect(result).not.toContain('.git');
     expect(result).not.toContain('node_modules');
+  });
+
+  it('不跟随目录链接递归，避免经别名列出外部目录或忽略目录', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'memora-list-outside-'));
+    try {
+      await writeFile(join(outside, 'outside-secret.txt'), 'secret');
+      await symlink(outside, join(projectPath, 'alias-dir'), 'dir');
+    } catch (err) {
+      await rm(outside, { recursive: true, force: true });
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+      throw err;
+    }
+
+    const result = await handlers.listDir('.', 'true', '5');
+
+    expect(result).toContain('🔗 alias-dir');
+    expect(result).not.toContain('outside-secret.txt');
+    await rm(outside, { recursive: true, force: true });
   });
 
   it('空目录返回提示信息', async () => {

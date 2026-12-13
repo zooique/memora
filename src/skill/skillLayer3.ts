@@ -18,7 +18,7 @@
  * - 「白名单未命中」与「路径逃逸」必须仍可区分（前者调用方静默返回、后者要告警），
  *   故 `find*` 与 `resolve*` 分开提供，调用方先判存在再取路径。
  */
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import {
   resolveSafePath,
   discoverLayer3,
@@ -30,6 +30,7 @@ import {
   type ScriptRuntime,
 } from '@/utils/scanner.js';
 import { statSyncSafe } from '@/utils/fileSafe.js';
+import { resolveRealpath } from '@/security/pathGuard.js';
 
 /**
  * 目录名常量转发（真源在 `utils/scanner`——扫描侧与本模块的路径解析侧共用同一事实，
@@ -156,7 +157,16 @@ export function resolveLayer3ResourcePath(
   const meta = findLayer3Resource(layer3, resourcePath);
   if (!meta) return null;
   const baseDir = meta.subdir ?? DEFAULT_RESOURCE_SUBDIR;
-  return resolveSafePath(join(skillDir, baseDir), resourcePath);
+  const root = join(skillDir, baseDir);
+  const candidate = resolveSafePath(root, resourcePath);
+  return candidate && isRealPathInside(candidate, root) ? candidate : null;
+}
+
+/** 白名单可能来自旧扫描或包外修改：读取/执行前再裁决真实目标，拒绝链接逃逸。 */
+function isRealPathInside(candidate: string, root: string): boolean {
+  const realRoot = resolveRealpath(root);
+  const realCandidate = resolveRealpath(candidate);
+  return realCandidate === realRoot || realCandidate.startsWith(realRoot + sep);
 }
 
 /**
@@ -168,5 +178,7 @@ export function resolveLayer3ScriptPath(
   scriptPath: string,
 ): string | null {
   if (!findLayer3Script(layer3, scriptPath)) return null;
-  return resolveSafePath(join(skillDir, SCRIPTS_SUBDIR), scriptPath);
+  const root = join(skillDir, SCRIPTS_SUBDIR);
+  const candidate = resolveSafePath(root, scriptPath);
+  return candidate && isRealPathInside(candidate, root) ? candidate : null;
 }
