@@ -397,6 +397,53 @@ describe('FetchWebSearchProvider', () => {
       expect(results).toEqual([]);
     });
 
+    // ─── parsedOk 语义矩阵（降级链 × 失败位次） ───
+    // 单一判据 `parsedOk` 撑起四种组合，判据的两侧都必须钉死：
+    //   · 太松（只看 HTTP ok）⇒ 读体中断被报成「没搜到」（K4-SEARCH-FAIL-AS-EMPTY-1）；
+    //   · 太紧（要求全部端点完成）⇒ Bing 真搜了但没结果、DDG 恰好挂掉时，
+    //     一次成功的搜索被报成「搜索失败」，同样谎报（只是方向相反）。
+    // 下列三条守「太紧」这一侧，与「读体失败两端点」那条合起来才封住判据。
+    it('前端点读体失败、后端点有结果 ⇒ 返回后端点结果（降级链不被读体失败打断）', async () => {
+      globalThis.fetch = asFetch(
+        createUrlDispatchFetch(
+          () => Promise.resolve({ ok: true, text: () => Promise.reject(new Error('ECONNRESET')) }),
+          () => htmlResponse(MOCK_DDG_HTML),
+        ),
+      );
+
+      const results = await provider.search('测试');
+
+      expect(results).toHaveLength(2);
+      expect(results[0]!.endpoint).toBe('DuckDuckGo');
+    });
+
+    it('前端点真零命中、后端点读体失败 ⇒ 返回空数组（搜索已完成，不是失败）', async () => {
+      // Bing 走完了「读体 + 解析」，其结果就是「没有命中」——这是一次成功的搜索。
+      // 若判据写成「全部端点都成功才算完成」，这里会抛错 ⇒ 模型看到「搜索失败」，
+      // 而事实是「搜到了，只是没有结果」。
+      globalThis.fetch = asFetch(
+        createUrlDispatchFetch(
+          () => htmlResponse(MOCK_EMPTY_HTML),
+          () => Promise.resolve({ ok: true, text: () => Promise.reject(new Error('ECONNRESET')) }),
+        ),
+      );
+
+      const results = await provider.search('测试');
+
+      expect(results).toEqual([]);
+    });
+
+    it('前端点 HTTP 失败、后端点读体失败 ⇒ 抛聚合错误（两端点均未完成搜索）', async () => {
+      globalThis.fetch = asFetch(
+        createUrlDispatchFetch(
+          () => Promise.resolve({ ok: false, status: 403, statusText: 'Forbidden' }),
+          () => Promise.resolve({ ok: true, text: () => Promise.reject(new Error('ECONNRESET')) }),
+        ),
+      );
+
+      await expect(provider.search('测试')).rejects.toThrow('所有搜索端点均失败');
+    });
+
     it('网络错误时应抛出聚合异常', async () => {
       globalThis.fetch = vi
         .fn()
