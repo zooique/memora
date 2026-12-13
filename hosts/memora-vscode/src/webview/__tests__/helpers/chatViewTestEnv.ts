@@ -68,14 +68,7 @@ const HTML = `
     <div class="round-nav__track"></div>
     <div class="round-nav__panel"><div class="round-nav__list"></div></div>
   </div>
-  <div id="clarifyBar">
-    <div id="clarifyText"></div>
-    <div id="clarifyOptions"></div>
-    <div id="clarifyRow">
-      <input id="clarifyInput" />
-      <button id="clarifySend">提交</button>
-    </div>
-  </div>
+  <div id="clarifyBar"></div>
   <!-- 镜像生产 DOM：审批卡归位在输入区紧上方、与 #messages 同级（2026-10-05 修复「卡挂
        滚动容器内不可见」）。本夹具是生产 buildHtml 的手工镜像，结构守卫另由源码级用例锁定。 -->
   <div id="writeConfirmCard" class="write-confirm-card" hidden>
@@ -214,9 +207,22 @@ export function mountChatView(form: 'self' | 'assistant' = 'self'): {
   return { postMessage };
 }
 
-/** 向 webview 分发一条 extension → webview 消息 */
-export function dispatch(msg: unknown): void {
-  window.dispatchEvent(new MessageEvent('message', { data: msg }));
+/**
+ * 向 webview 分发一条 extension → webview 消息。
+ * 审批请求统一补生产必填的 timeoutMs；专门模拟协议缺字段的用例须传 preserveInvalid。
+ */
+export function dispatch(msg: unknown, options?: { preserveInvalid?: boolean }): void {
+  let data = msg;
+  if (
+    !options?.preserveInvalid &&
+    typeof msg === 'object' &&
+    msg !== null &&
+    (msg as { type?: unknown }).type === 'write_confirm_request' &&
+    !('timeoutMs' in msg)
+  ) {
+    data = { ...msg, timeoutMs: 30 * 60 * 1000 };
+  }
+  window.dispatchEvent(new MessageEvent('message', { data }));
 }
 
 /**

@@ -21,31 +21,29 @@ const MAX_HISTORY_MESSAGES = 200;
 /** 历史回放最大轮数（round-based 模式）：按完整 round 截断，杜绝「正文有、过程无」的半轮不对称 */
 const MAX_HISTORY_ROUNDS = 60;
 
+/** 整批历史读取结果：区分「真空会话」与「读取/投影失败」，调用方不得把后者当空历史清屏。 */
+export type RoundHistoryLoadResult = { ok: true; rounds: RoundView[] } | { ok: false };
+
 /**
- * round-based 历史投影（viewLoader 注入时的唯一读取路径）
- *
- * @param viewLoader 会话视图加载器（未注入 ⇒ 空数组并 warn，由调用方回退 legacy）
- * @param sessionStore 会话存储（空会话守卫读 roundIds）
- * @param sessionId 目标会话
- * @returns 截断后的 round 投影（正文与过程事件同源同轮）
+ * 严格读取 round-based 历史：任何存储 / 数据形状异常都以 `{ok:false}` 返回。
+ * 普通实时投影可用 {@link loadRoundBasedHistory} 降级；整批 replay 必须消费 ok 位。
  */
-export function loadRoundBasedHistory(
+export function readRoundBasedHistory(
   viewLoader: WorkspaceSessionViewLoader | undefined,
   sessionStore: HostSessionStore,
   sessionId: string,
-): RoundView[] {
-  if (!viewLoader) {
-    console.warn('Memora：round-based 会话需要 viewLoader，但未注入');
-    return [];
-  }
-  // 空会话守卫（SSOT 单点：replayHistory / postTurnUpdate / collectOccupancyHistory 共用判据）：
-  // 无轮次记录（新建/空会话）→ 返回空数组，不触发 loadView「会话不存在」抛错路径。
-  // 判据直用完整 sessionId（getRoundIds 以 sessionId 为键，parse 再拼回是恒等变换）
-  if (sessionStore.getRoundIds(sessionId).length === 0) {
-    return [];
-  }
-
+): RoundHistoryLoadResult {
   try {
+    if (!viewLoader) {
+      console.warn('Memora：round-based 会话需要 viewLoader，但未注入');
+      return { ok: false };
+    }
+    // 空会话守卫（SSOT 单点：replayHistory / postTurnUpdate / collectOccupancyHistory 共用判据）：
+    // 无轮次记录（新建/空会话）→ 返回空数组，不触发 loadView「会话不存在」抛错路径。
+    if (sessionStore.getRoundIds(sessionId).length === 0) {
+      return { ok: true, rounds: [] };
+    }
+
     const view: SessionView = viewLoader.loadView(sessionId);
     const rounds: RoundView[] = [];
 
@@ -86,11 +84,21 @@ export function loadRoundBasedHistory(
     }
 
     // 按完整 round 截断（杜绝「正文有、过程无」半轮不对称）
-    return rounds.slice(-MAX_HISTORY_ROUNDS);
+    return { ok: true, rounds: rounds.slice(-MAX_HISTORY_ROUNDS) };
   } catch (err) {
     console.warn('Memora 加载 round-based 会话历史失败', err);
-    return [];
+    return { ok: false };
   }
+}
+
+/** 实时 / 远程投影的降级读取：失败返回空历史；整批清屏重放必须用严格结果。 */
+export function loadRoundBasedHistory(
+  viewLoader: WorkspaceSessionViewLoader | undefined,
+  sessionStore: HostSessionStore,
+  sessionId: string,
+): RoundView[] {
+  const result = readRoundBasedHistory(viewLoader, sessionStore, sessionId);
+  return result.ok ? result.rounds : [];
 }
 
 /**

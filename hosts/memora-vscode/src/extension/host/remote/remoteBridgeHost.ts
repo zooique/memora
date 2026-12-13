@@ -906,8 +906,9 @@ async function startLanBridge(
     // 同一份登记供 deactivate 与运行时开关共用（stop 与 deactivate 是同一退出路径）
     registerActiveRemoteBridge(bridge, context, runtime);
     const label = isTunnel ? '隧道' : '局域网';
+    // 口令只走用户可见通知 / 配对链接，不进输出通道或导出日志（日志可能被收集）。
     log(
-      `[REMOTE-BRIDGE] listening on ${listenWhere}:${started.port}（${label} · 配对口令 ${challenge.code}，PC 指纹 ${identity.shortFp}）`,
+      `[REMOTE-BRIDGE] listening on ${listenWhere}:${started.port}（${label}，PC 指纹 ${identity.shortFp}）`,
     );
     void vscode.window.showInformationMessage(
       `Memora 远程桥（${label}）已监听 ${listenWhere}:${started.port}；` +

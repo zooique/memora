@@ -42,13 +42,15 @@ describe('润色空态禁用（POLISH-EMPTY-1）', () => {
   });
 
   it('程序化回填（润色结果）也同步可用态，不等用户再敲一个键', () => {
-    mountChatView();
+    const { postMessage } = mountChatView();
     const input = document.getElementById('input') as HTMLTextAreaElement;
     const btn = document.getElementById('polishBtn') as HTMLButtonElement;
     input.value = '待润色';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     btn.click();
-    dispatch({ type: 'polish_input_result', ok: false, message: 'boom' });
+    const requestId = postMessage.mock.calls.find(([msg]) => msg.type === 'polish_input')?.[0]
+      .requestId;
+    dispatch({ type: 'polish_input_result', ok: false, message: 'boom', requestId });
 
     expect(input.value).toBe('待润色');
     expect(btn.disabled).toBe(false);
@@ -68,13 +70,17 @@ describe('润色 loading 无障碍双通道（POLISH-A11Y-1）', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     btn.click();
 
-    expect(postMessage).toHaveBeenCalledWith({ type: 'polish_input', text: '这段需要润色' });
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'polish_input',
+      text: '这段需要润色',
+      requestId: expect.stringMatching(/^[a-z0-9-]+-\d+$/),
+    });
     expect(btn.getAttribute('aria-busy')).toBe('true');
     expect(btn.classList.contains('loading')).toBe(true);
   });
 
   it('成功回执 → aria-busy 与 loading 同清，文本回填', () => {
-    mountChatView();
+    const { postMessage } = mountChatView();
     const input = document.getElementById('input') as HTMLTextAreaElement;
     const btn = document.getElementById('polishBtn') as HTMLButtonElement;
     input.value = '这段需要润色';
@@ -82,7 +88,9 @@ describe('润色 loading 无障碍双通道（POLISH-A11Y-1）', () => {
     btn.click();
     expect(btn.getAttribute('aria-busy')).toBe('true');
 
-    dispatch({ type: 'polish_input_result', ok: true, text: '润色后的文本' });
+    const requestId = postMessage.mock.calls.find(([msg]) => msg.type === 'polish_input')?.[0]
+      .requestId;
+    dispatch({ type: 'polish_input_result', ok: true, text: '润色后的文本', requestId });
 
     expect(btn.hasAttribute('aria-busy')).toBe(false);
     expect(btn.classList.contains('loading')).toBe(false);
@@ -90,17 +98,38 @@ describe('润色 loading 无障碍双通道（POLISH-A11Y-1）', () => {
   });
 
   it('失败回执 → 同样清 busy，不留「忙」态（可重试）', () => {
-    mountChatView();
+    const { postMessage } = mountChatView();
     const input = document.getElementById('input') as HTMLTextAreaElement;
     const btn = document.getElementById('polishBtn') as HTMLButtonElement;
     input.value = '这段需要润色';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     btn.click();
 
-    dispatch({ type: 'polish_input_result', ok: false, message: 'boom' });
+    const requestId = postMessage.mock.calls.find(([msg]) => msg.type === 'polish_input')?.[0]
+      .requestId;
+    dispatch({ type: 'polish_input_result', ok: false, message: 'boom', requestId });
 
     expect(btn.hasAttribute('aria-busy')).toBe(false);
     expect(btn.classList.contains('loading')).toBe(false);
     expect(input.value).toBe('这段需要润色');
+  });
+
+  it('旧请求 / 会话复位后的回执不得改写当前输入框', () => {
+    const { postMessage } = mountChatView();
+    const input = document.getElementById('input') as HTMLTextAreaElement;
+    const btn = document.getElementById('polishBtn') as HTMLButtonElement;
+    input.value = '这段需要润色';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    btn.click();
+    const requestId = postMessage.mock.calls.find(([msg]) => msg.type === 'polish_input')?.[0]
+      .requestId;
+
+    dispatch({ type: 'clear_ok' });
+    input.value = '新会话草稿';
+    dispatch({ type: 'polish_input_result', ok: true, text: '旧会话润色结果', requestId });
+
+    expect(input.value).toBe('新会话草稿');
+    expect(btn.hasAttribute('aria-busy')).toBe(false);
+    expect(btn.classList.contains('loading')).toBe(false);
   });
 });

@@ -169,14 +169,8 @@ export function buildHtml(
        不把时间段做成本条子节点的原因不变：showActivity 每次整体重置
        activityBar.textContent，嵌套即被销毁。 -->
   <div id="activityBar" class="activity-bar" hidden></div>
-  <div id="clarifyBar">
-    <div id="clarifyText"></div>
-    <div id="clarifyOptions"></div>
-    <div id="clarifyRow">
-      <input id="clarifyInput" type="text" placeholder="${vscode.l10n.t("Answer the Agent's question, then press Enter to submit")}" aria-label="${vscode.l10n.t("Answer the Agent's question")}" />
-      <button id="clarifySend">${vscode.l10n.t('Submit answer')}</button>
-    </div>
-  </div>
+  <!-- 无消息锚点时的提问兜底容器；题目与操作由 askInlineView 动态构造。 -->
+  <div id="clarifyBar"></div>
   <!-- 审批卡（A 类决策面板）：classifyCommand 裁决需确认 / 脚本确认 / guest 写入时触发
        （owner 写文件已退役为直接落盘）。host 推送 write_confirm_request，webview 渲染此卡；
        用户确认/拒绝回传 write_confirm_answer。默认隐藏，由脚本按需显示（fail-closed：超时即拒）。

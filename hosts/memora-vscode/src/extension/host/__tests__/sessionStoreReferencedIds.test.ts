@@ -136,6 +136,24 @@ describe('referencedIds 现场扫盘（跨进程）', () => {
     expect(roundStore.getById('r2')).not.toBeNull();
   });
 
+  it('会话 JSON 损坏时引用扫描不完整，孤儿清扫不得删除仍可能被引用的轮', () => {
+    const dir = makeTempDir('memora-refids-corrupt-');
+    const roundStore = new WorkspaceRoundStore(dir);
+    roundStore.load();
+    roundStore.save(makeRound('r-keep', '2020-01-01T00:00:00.000Z'));
+    const store = new WorkspaceSessionStore(dir, roundStore);
+    store.load();
+
+    const sessionsDir = sessionsDirOf(dir);
+    mkdirSync(sessionsDir, { recursive: true });
+    writeFileSync(join(sessionsDir, 'broken.json'), '{not-json', 'utf8');
+
+    expect(roundStore.listOrphaned(0)).toEqual([]);
+    expect(roundStore.sweepOrphans(0)).toEqual([]);
+    expect(roundStore.delete('r-keep')).toBe(false);
+    expect(roundStore.getById('r-keep')?.id).toBe('r-keep');
+  });
+
   it('200 个会话文件下 referencedIds 的耗时（代价实测）', () => {
     const dir = makeTempDir('memora-refids-perf-');
     const roundStore = new WorkspaceRoundStore(dir);

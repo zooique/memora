@@ -35,7 +35,7 @@ import {
 import { appendRefChips, refDisplayName, type RefChipHandlers } from '../helpers/refChips.js';
 import { appendSessionRefChips } from '../helpers/sessionRefChips.js';
 import { syncRowEdges } from '../helpers/chipRow.js';
-import { fmtTokens } from '../helpers/fmtTokens.js';
+import { fmtCompactTokens, fmtTokens } from '../helpers/fmtTokens.js';
 import { getIconSvg } from './icons.js';
 
 /** 引用 chip 状态：协议 ChatRef + webview 持有的锁 / 失效投影（真源在调用方） */
@@ -130,16 +130,6 @@ export function createAttachmentRowView(deps: AttachmentRowViewDeps): Attachment
   }
 
   /**
-   * token 数的短显（3258 → ≈3.3k；842 → 842）
-   *
-   * @param n token 数
-   * @returns 短显串（chip 徽记空间窄，长数字难扫读）
-   */
-  function formatTokensShort(n: number): string {
-    return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-  }
-
-  /**
    * 活动文件 chip（**第三种 chip**，与 skill / ref 同构）
    *
    * 把「当前打开文件会不会进本轮上下文」摊在输入框上方——此前它完全隐形，用户既看不到
@@ -228,7 +218,7 @@ export function createAttachmentRowView(deps: AttachmentRowViewDeps): Attachment
       // （常态附加 chip = 判据已知、本轮规模未知，不造假数）
       note.textContent =
         l10n.t('{0} · full text attached', activeFileReasonLabel(p.reason)) +
-        (tokens !== undefined ? ` ≈${formatTokensShort(tokens)}` : '');
+        (tokens !== undefined ? ` ≈${fmtCompactTokens(tokens, { precision: 1 })}` : '');
       chip.appendChild(note);
     }
     const remove = document.createElement('button');

@@ -30,7 +30,6 @@ import type { ProcessEvent } from '@zooique/memora';
 // 输入长度上限（INPUT-LIMIT-1）：值真源 = shared/constants.ts，两侧输入口同源消费
 import {
   isInternalSeedSender,
-  MAX_ASK_ANSWER_CHARS,
   MAX_INPUT_CHARS,
   MAX_PENDING_INTERJECTIONS,
 } from '../../shared/constants.js';
@@ -247,6 +246,10 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   const pauseBtn = document.getElementById('pauseBtn') as HTMLButtonElement | null;
   // 润色按钮（输入框旁，对当前输入内容进行润色）
   const polishBtn = document.getElementById('polishBtn') as HTMLButtonElement | null;
+  // 只认本视图最新一次请求：同会话双视图 / 切走再切回时，旧回执不得改写当前输入框。
+  const polishViewNonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  let polishRequestSeq = 0;
+  let activePolishRequestId: string | undefined;
   // 上传图片按钮（常驻，D27）：绑定/置灰态归 imageCapture（Q3），这里只递元素
   const imageAttachBtn = document.getElementById('imageAttachBtn') as HTMLButtonElement | null;
   // Skill 选择器：菜单宿主已内联进加号面板（COMPOSER-PLUS-FLAT-1），根 = 加号 treedd。
@@ -338,18 +341,11 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   const inputBar = document.getElementById('inputBar') as HTMLElement;
   const inputWrap = document.getElementById('inputWrap') as HTMLElement | null;
   const clarifyBar = document.getElementById('clarifyBar') as HTMLElement;
-  const clarifyText = document.getElementById('clarifyText') as HTMLElement;
-  const clarifyOptions = document.getElementById('clarifyOptions') as HTMLElement;
-  const clarifyInput = document.getElementById('clarifyInput') as HTMLInputElement;
-  // INPUT-LIMIT-1：输入长度上限在**输入框阶段**生效（原生 maxLength，超出部分进不了
-  // 输入框，所见即所发）；分档 = 主输入长档 / clarify 回答短档（ask-inline 每题输入框
-  // 在 askInlineView.render 创建处同源设限）。程序化赋值（润色回填等）不受 maxLength 约束，
-  // 属可接受残留（输入源本身已截，输出同量级）。
+  // INPUT-LIMIT-1：主输入框使用长档；ask 回答的短档由 askInlineView 创建每题输入框时设置。
+  // 程序化赋值（润色回填等）不受 maxLength 约束，属可接受残留（输入源本身已截，输出同量级）。
   input.maxLength = MAX_INPUT_CHARS;
-  clarifyInput.maxLength = MAX_ASK_ANSWER_CHARS;
   // 确认审批卡（命令/脚本执行确认，写文件已退役为直接落盘）：元素查询、渲染、倒计时与
   // 按钮裁决收口于 writeConfirmCardView（C-3 域外置）；本文件只接线 Dock 与协议消息。
-  const clarifySend = document.getElementById('clarifySend') as HTMLButtonElement;
   // 当前角色显示名（AI 消息头部标签 + 空状态标题共用；由 chat_role_pack 填充）
   let currentRoleName = '';
   // 会话记录里请求但已不可用的角色包名（非空 ⇒ 徽章常驻显示回落差异，不靠反复弹窗）
@@ -2260,12 +2256,24 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     scrollToBottom: () => scrollToBottom(messages),
   });
 
+  /** 无消息锚点时的底部兜底：复用同一提问卡，避免维护第二套多题状态与提交语义。 */
+  const fallbackAskInlineView = createAskInlineView({
+    document,
+    container: clarifyBar,
+    markWaitingInput: () => setActiveSheetStatus('waiting-input'),
+    onSubmit: (answers) => {
+      clarifyBar.classList.remove('visible');
+      inputBar.hidden = false;
+      commitAskAnswers(answers);
+    },
+    scrollToBottom: () => scrollToBottom(messages),
+  });
+
   /**
    * 提交多问答聚合回答（ask 提交唯一入口——单/多问统一走数组）
    *
-   * 与 clarifyBar 兜底的 stopClarifyAnswer 共用同一置位语义（armAskResumeAnchor，SSOT）：
+   * 主卡与底部兜底共用本入口和同一置位语义（armAskResumeAnchor，SSOT）：
    * answers 与提问按序一对一，内核 answerQuestion(answers[]) 逐条回填 tool result。
-   * （clarifyBar 走单条载荷、本入口走数组载荷，仅可读性区分，职责不变。）
    *
    * @param answers 用户回答数组（按提问顺序）
    */
@@ -2706,6 +2714,12 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
    * 不替换 messages 全部子节点（保留 #emptyState 占位）；空态/占位刷新由调用方 emptyStateView.update 负责。
    */
   function resetChatView(): void {
+    // 会话复位后，上一会话 / 上一视图代的润色结果只能丢弃，不能回填新输入框。
+    activePolishRequestId = undefined;
+    if (polishBtn) {
+      polishBtn.classList.remove('loading');
+      polishBtn.removeAttribute('aria-busy');
+    }
     // 清空消息区须同时清 .msg、.msg-wrapper（用户消息外层壳）、.round-block、.date-divider、
     // .followup、.interrupt-divider（行内打断切分条，与 .msg 平级）、.ask-inline、.round-group、
     // .process-flow（中断轮重放孤儿平铺容器）——漏清 .msg-wrapper 会在切换/新建会话后残留空壳块。
@@ -2723,6 +2737,10 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     //（同 planBar.removeAll 的跨会话残留清理范式）；重绘 chip 行同步显隐
     quoteDraft.clear();
     renderAttachmentRow();
+    // 底部提问兜底不在 #messages 内，消息清空不会带走它；必须随会话复位收起，
+    // 否则旧轮问题会跨会话提交。新会话若仍有 pending ask，重放后会重新渲染。
+    clarifyBar.classList.remove('visible');
+    inputBar.hidden = false;
     // 流式锚点失效：清空/重放后由下次 append 重建（排雷 P0-1）
     activeAssistantEl = null;
     pausedAssistantEl = null;
@@ -3456,6 +3474,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         cells.applyPlanItemStates(stateRoot, livePlanStates);
       }
     } else if (msg.type === 'polish_input_result') {
+      // 只允许发起它的视图、且仍是最新请求的回执认领输入框；其他视图 / 已复位会话直接忽略。
+      if (msg.requestId !== activePolishRequestId) return;
+      activePolishRequestId = undefined;
       // 输入框润色结果：ok=true 替换输入框内容；ok=false 提示失败
       if (msg.ok && msg.text) {
         input.value = msg.text;
@@ -4242,7 +4263,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       if (!text) return;
       polishBtn.classList.add('loading');
       polishBtn.setAttribute('aria-busy', 'true');
-      vscode.postMessage({ type: 'polish_input', text });
+      const requestId = `${polishViewNonce}-${++polishRequestSeq}`;
+      activePolishRequestId = requestId;
+      vscode.postMessage({ type: 'polish_input', text, requestId });
     });
   }
 
@@ -4264,55 +4287,20 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     // 的唯一信号点，在此登记可一并覆盖重建 / 清锚全路径；无内联卡（降级 clarifyBar）不设，
     // 避免把别的轮的块误登记成本轮续写锚（故用 else-if：只有内联卡成立才锁锚）。
     if (!askBlock) {
-      clarifyText.textContent = l10n.t(
-        'Agent needs your confirmation: {0}',
-        questions.map((q) => q.question).join(l10n.t('; ')),
-      );
-      clarifyInput.value = '';
-      clarifyOptions.textContent = '';
-      // 强制单选（同 askInlineView 语义）：任一提问带 options 且 allowCustom=false → 隐藏自由输入框
-      const forceChoose = questions.some(
-        (q) => q.options && q.options.length > 0 && q.allowCustom === false,
-      );
-      clarifyInput.hidden = forceChoose;
-      questions.forEach((q) => {
-        (q.options || []).forEach((opt) => {
-          const b = document.createElement('button');
-          b.className = 'opt-btn';
-          b.textContent = opt;
-          b.addEventListener('click', () => {
-            // 点击即答：选项直接作为澄清答案提交续跑（无需二次回车）
-            clarifyInput.value = opt;
-            sendClarifyAnswer();
-          });
-          clarifyOptions.appendChild(b);
-        });
-      });
-      clarifyBar.classList.add('visible');
-      inputBar.hidden = true;
-      clarifyInput.focus();
-    } else if (activeAssistantEl?.isConnected) pausedAssistantEl = activeAssistantEl;
+      const fallbackBlock = fallbackAskInlineView.render(questions);
+      if (fallbackBlock) {
+        clarifyBar.classList.add('visible');
+        inputBar.hidden = true;
+      }
+    } else {
+      // 从兜底切换到内联卡时，旧兜底已被幂等清理；同步收起外壳并恢复输入区。
+      if (clarifyBar.classList.contains('visible')) {
+        clarifyBar.classList.remove('visible');
+        inputBar.hidden = false;
+      }
+      if (activeAssistantEl?.isConnected) pausedAssistantEl = activeAssistantEl;
+    }
   }
-
-  // 主动提问回答（clarifyBar 异常兜底路径）：提交并续跑
-  // 与内联选择题主路径（commitAskAnswers）共用同一置位语义 armAskResumeAnchor（SSOT 收敛：
-  // resumePending 置位单点，勿再手写；载荷为单条 answer 意图）
-  function sendClarifyAnswer(): void {
-    const text = clarifyInput.value.trim();
-    if (!text) return;
-    clarifyInput.value = '';
-    clarifyBar.classList.remove('visible');
-    inputBar.hidden = false;
-    armAskResumeAnchor();
-    // 单问=单元素数组（answer 意图恒 answers，无 answer_multi 变体）
-    vscode.postMessage({ type: 'input', kind: 'answer', answers: [text] });
-  }
-  clarifySend.addEventListener('click', sendClarifyAnswer);
-  clarifyInput.addEventListener('keydown', (e) => {
-    // isComposing 守卫：中文输入法组合确认不误触发澄清答复
-    if (e.isComposing) return;
-    if (e.key === 'Enter') sendClarifyAnswer();
-  });
 
   // 首屏刷新
   emptyStateView.update();

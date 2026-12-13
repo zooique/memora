@@ -193,6 +193,15 @@ describe('ProviderStore.contextWindow 护栏 + 迁移', () => {
     expect(h.store['maxContextTokens']).toBeUndefined();
   });
 
+  it('migrateMaxContextTokens：无 Provider 时保留旧值，等待之后新增 Provider', async () => {
+    h.store['providers'] = [];
+    h.store['maxContextTokens'] = 64000;
+
+    await store.migrateMaxContextTokens();
+
+    expect(h.store['maxContextTokens']).toBe(64000);
+  });
+
   it('migrateMaxContextTokens：无旧全局值 → 无动作', async () => {
     h.store['providers'] = [
       {

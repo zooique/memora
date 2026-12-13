@@ -42,8 +42,11 @@ export function fmtTokens(n: number): string {
  * 紧凑行（如预算分配「可用 97k」），牺牲精度换行宽；缺省 <1000 原样返回。
  *
  * @param n token 数
+ * @param options.precision 千进制缩写保留的小数位；缺省 0（预算行旧形态），附件 chip 用 1
  * @returns 紧凑数字串（不含单位，k 小写与既有预算行展示一致）
  */
-export function fmtCompactTokens(n: number): string {
-  return n >= TOKENS_PER_K ? `${Math.round(n / TOKENS_PER_K)}k` : String(n);
+export function fmtCompactTokens(n: number, options?: { precision?: number }): string {
+  if (n < TOKENS_PER_K) return String(n);
+  const precision = options?.precision ?? 0;
+  return `${(n / TOKENS_PER_K).toFixed(precision)}k`;
 }

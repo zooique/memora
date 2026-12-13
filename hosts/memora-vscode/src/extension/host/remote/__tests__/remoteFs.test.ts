@@ -245,6 +245,27 @@ describe('remoteFs — read', () => {
     expect(await dirAsFile.read(0, 'a.md')).toEqual({ ok: false, reason: 'not_file' });
   });
 
+  it('realpath 后的隐藏段仍拒绝：Windows 8.3 短名别名不能读取 .ssh', async () => {
+    const alias = path.join(ROOT, 'SSH~1', 'id_rsa');
+    const secret = path.join(ROOT, '.ssh', 'id_rsa');
+    const fsApi = createRemoteFs({
+      roots: () => [{ name: 'w', path: ROOT }],
+      io: makeIo(
+        { [path.join(ROOT, 'SSH~1')]: [{ name: 'id_rsa', kind: 'file' }] },
+        { [secret]: Buffer.from('PRIVATE-KEY-MATERIAL') },
+        {
+          [path.join(ROOT, 'SSH~1')]: path.join(ROOT, '.ssh'),
+          [alias]: secret,
+        },
+      ),
+    });
+
+    const read = await fsApi.read(0, 'SSH~1/id_rsa');
+    const list = await fsApi.list(0, 'SSH~1');
+    expect(read.ok).toBe(false);
+    expect(list.ok).toBe(false);
+  });
+
   it('目标已被删除（realpath 抛 ENOENT）：读与列都报 not_found，不冒充越界 / 权限问题', async () => {
     // 真机场景：清单里的文件被用户删掉后再点开。旧实现把 realpath 的 ENOENT 也算「无法确认在根内」，
     // 结果报 bad_path（用户看到「路径不合法」/「没有权限」），而不是「文件不存在」。

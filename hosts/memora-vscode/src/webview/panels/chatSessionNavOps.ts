@@ -55,8 +55,8 @@ export interface ChatSessionNavOpsDeps {
   rekeyAgent?: (from: string, to: string) => void;
   /** 绑定显示源（含各订阅面重绑） */
   bindAgent: (agent: Agent) => void;
-  /** 重放当前会话，保证 UI 与存储一致；roundId 随卡身份透传，text = 跨会话定位锚 */
-  replaySession: (roundId?: string, text?: string) => void;
+  /** 重放当前会话；false = 历史读取失败，导航须回滚，避免指针与画面长期分叉 */
+  replaySession: (roundId?: string, text?: string) => boolean;
   /** 后台任务条按会话重投影（切换 / 分叉后必须 force） */
   postBackgroundTasks: () => void;
 }
@@ -73,7 +73,12 @@ export interface ChatSessionNavOps {
  *
  * @param deps 面板注入的窄接口（见 {@link ChatSessionNavOpsDeps}）
  */
+const HISTORY_REPLAY_FAILED = Symbol('historyReplayFailed');
+
 export function createChatSessionNavOps(deps: ChatSessionNavOpsDeps): ChatSessionNavOps {
+  // 只有最后一次导航可以提交显示源。await 锁 / Agent 装配期间用户可能再次切换，
+  // 旧请求迟到不得 bind、replay、回滚，也不得释放新导航已持有的同一会话锁。
+  let navigationEpoch = 0;
   return {
     /**
      * 分叉当前会话（AI 回复底部「分叉」按钮触发）
@@ -174,47 +179,63 @@ export function createChatSessionNavOps(deps: ChatSessionNavOpsDeps): ChatSessio
      * @param text 可选派活原文：跨会话/同会话都靠它在目标会话里逐字配对定位（DISPATCH-CARD-LOCATE-1）
      */
     async switchToSession(sessionId: string, roundId?: string, text?: string): Promise<void> {
-      if (sessionId === deps.getCurrentSessionId()) {
-        // 同会话早退只对「看最新轮」成立；turn 卡点来的落点必须执行，否则旧卡点了没反应
-        // 定位只认 text（助手轮 roundId 在目标会话不存在）；无 text 时保留 roundId 兼容旧调用
-        if (text || roundId)
-          deps.post({ type: 'focus_round', roundId: roundId ?? '', ...(text ? { text } : {}) });
-        return;
-      }
-      const wasHeld = deps.lock.holds(sessionId); // 切回旧会话 = 已是长锁，失败不得误放
-      // 先拿目标会话的锁：拿不到 = 另一窗口正在用，明确拒绝（不静默覆盖对方写入）
-      if (!(await deps.lock.acquire(sessionId))) {
-        deps.post({ type: 'notice', level: 'info', message: sessionHeldNotice() });
-        return;
-      }
+      const epoch = ++navigationEpoch;
       const previous = deps.getCurrentSessionId();
+      const wasHeld = deps.lock.holds(sessionId); // 切回旧会话 = 已是长锁，失败不得误放
       try {
-        // 切宿主当前会话 → 取该会话实例（首次进入时才装配）→ 绑定显示源
-        deps.setCurrentSessionId(sessionId);
+        if (sessionId === deps.getCurrentSessionId()) {
+          // 同会话早退只对「看最新轮」成立；turn 卡点来的落点必须执行，否则旧卡点了没反应
+          // 定位只认 text（助手轮 roundId 在目标会话不存在）；无 text 时保留 roundId 兼容旧调用
+          if (text || roundId)
+            deps.post({ type: 'focus_round', roundId: roundId ?? '', ...(text ? { text } : {}) });
+          return;
+        }
+        // 先拿目标会话的锁：拿不到 = 另一窗口正在用，明确拒绝（不静默覆盖对方写入）
+        if (!(await deps.lock.acquire(sessionId))) {
+          if (epoch === navigationEpoch) {
+            deps.post({ type: 'notice', level: 'info', message: sessionHeldNotice() });
+          }
+          return;
+        }
+        if (epoch !== navigationEpoch) return;
+        // 先按显式 sid 装配，成功后再改显示源；等待期间当前会话与回滚基线都保持稳定。
         const agent = await deps.agentForSession(sessionId);
+        if (epoch !== navigationEpoch) return;
+        deps.setCurrentSessionId(sessionId);
         deps.bindAgent(agent);
-        deps.replaySession(roundId, text);
+        if (!deps.replaySession(roundId, text)) {
+          throw HISTORY_REPLAY_FAILED;
+        }
         // 后台任务条按会话重投影（BGTASK-SWITCH-REPUSH-1）：切会话不推 ⇒ 常驻条继续显示上一个会话的任务。
         // 必须 force（两会话任务都可能为空、签名相同）；force 是**第二道保险**——`sessionChanged`
         // 已在起作用，保留它防未来调用顺序漂移，**不是必需成本，勿当冗余删掉**。
         deps.postBackgroundTasks();
       } catch (err) {
-        // 切失败：只还**本次新拿**的锁（切回旧会话时本是长锁，误放会放掉仍在写盘的归属）
-        if (!wasHeld) deps.lock.releaseOne(sessionId);
-        deps.sessionAgents.delete(sessionId);
+        // 已被更新导航取代：本次装配失败不能删新导航可能复用的实例、放掉其锁或回滚显示。
+        if (epoch !== navigationEpoch) return;
+        // 装配失败才销毁本次半成品；历史读取失败时 Agent 可能健康且在后台运行，必须保留。
+        // 锁同样只在装配失败时归还；长锁语义下「打开过的会话」仍归本面板持有。
+        if (err !== HISTORY_REPLAY_FAILED) {
+          if (!wasHeld) deps.lock.releaseOne(sessionId);
+          deps.sessionAgents.delete(sessionId);
+        }
         if (previous) {
           deps.setCurrentSessionId(previous);
           const previousAgent = deps.sessionAgents.get(previous);
           if (previousAgent) deps.bindAgent(previousAgent);
+          // 目标会话在预读前已回填过草稿；历史失败未清屏，但输入框 / 配置面需重建回原会话。
+          if (err === HISTORY_REPLAY_FAILED) deps.replaySession();
         } else {
           // 无旧会话可退：经收尾器同一清空写点归零（守卫要求源码仅一处清空赋值）
           deps.clearSessionId();
         }
-        deps.post({
-          type: 'notice',
-          level: 'error',
-          message: toNoticeText(err),
-        });
+        if (err !== HISTORY_REPLAY_FAILED) {
+          deps.post({
+            type: 'notice',
+            level: 'error',
+            message: toNoticeText(err),
+          });
+        }
       }
     },
   };

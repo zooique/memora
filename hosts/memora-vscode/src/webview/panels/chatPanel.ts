@@ -80,6 +80,7 @@ import type {
   ExtensionToWebviewMessage,
   WebviewToExtensionMessage,
   TurnState,
+  RoundView,
   PendingQuestionDto,
   LlmProviderConfig,
   SessionRef,
@@ -115,7 +116,12 @@ import { sessionTitleFor } from '../../extension/host/sessionTitle.js';
 // 历史会话列表投影 + 推送（store → DTO 纯映射；排除当前 / 助手会话），外置于 max-lines TARGET 文件
 import { postSessionList } from '../helpers/sessionList.js';
 // 会话历史读取（round-based 投影 / legacy 回退）——纯数据逻辑外置，面板只消费结果
-import { loadMessagesHistory, loadRoundBasedHistory } from '../helpers/historyLoad.js';
+import {
+  loadMessagesHistory,
+  loadRoundBasedHistory,
+  readRoundBasedHistory,
+} from '../helpers/historyLoad.js';
+import { polishInput, type PolishInputDeps } from '../helpers/polishInput.js';
 // 草稿会话态（「＋」后、首次发送前的空白页）：红线与降级理由见该模块头注释
 // newSessionId：会话 id 形态单点（草稿首发送 / 启动建空会话 / 主控建会话共用）
 import { DraftSessionController, newSessionId } from '../helpers/draftSession.js';
@@ -337,6 +343,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       }),
     assembleAgent: async (sessionId) => void (await this.agentForSession(sessionId)),
     replaySession: (sessionId) => this.replaySessionFor(sessionId),
+    polishInput: (msg, sessionId) =>
+      polishInput(this._polishDeps, msg.text, sessionId, msg.requestId),
     handleInput: (msg, sessionId) => this.handleInput(msg, sessionId),
     attachImagesFrom: (msg, sessionId) => this.attachImagesFrom(msg, sessionId),
     forward: (msg) => this.handleWebviewMessage(msg),
@@ -1219,6 +1227,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   ): ProcessMetaPayload {
     const role = roleDisplayName(agent.rolePackManager?.activeName ?? '', agent) || 'AI';
     const llm = this._activeProviderDisplayName || this._providerStore.getActiveName() || '';
+    const model = providerConfig?.model;
     // reasoning_effort 转达口径（流首**配置面**快照）：仅策略键 multiStepReasoning='manual' 发 'low'，
     // 其余不发送（缺省不入包）。⚠️ 非「实际发送面」——llmCaller 的 truncatedRetry 可在运行时置入
     // 'low'（截断换策略，T2），流首快照天然不可见；实际发送面以截断救回计数（truncationRecoveryCount）
@@ -1227,6 +1236,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     return {
       role,
       llm,
+      model,
       contextWindow: resolveContextWindow(providerConfig?.contextWindow),
       // 输出上限记**生效值**（内核 buildChatOptions 裁决后的实际请求值）：per-LLM 配置与角色包
       // act.outputLimit 取更小值，故配置值不能代表已发出去的值；agent 未装配时回落配置面。
@@ -1456,7 +1466,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     } else if (msg.type === 'polish_input') {
       // 文本润色（输入框入口）：调 agent.polish(text) 润色输入框内容，
       // 回执 polish_input_result（无 msgId——输入框润色不回写单条消息）
-      void this.handlePolishInput(msg.text);
+      void polishInput(this._polishDeps, msg.text, this._currentSessionId, msg.requestId);
     } else if (msg.type === 'write_confirm_answer') {
       // 写入审批卡回传：用户确认/拒绝写入操作
       // （HOST-SPLIT-1 第 2 刀：应答处理整体迁至协调器 `answer`——顺序保持
@@ -2327,8 +2337,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 宿主侧会话切换（切会话 / 新建 / 分叉 / 截断）。两处**同一份**推送清单——
    * 曾拆成「重建当前会话」/「重建指定会话」两套入口，清单各自演化必漂移（漏推看板/占用）。
    */
-  private replaySession(roundId?: string, text?: string): void {
-    this.replaySessionFor(this._currentSessionId, roundId, text);
+  private replaySession(roundId?: string, text?: string): boolean {
+    return this.replaySessionFor(this._currentSessionId, roundId, text);
   }
 
   /**
@@ -2338,9 +2348,17 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 助手会话：只回放对话气泡 + 标题 + 配置面——**角色 / 徽章按该会话自己的实例取**，
    * 不拿侧栏投影冒充（否则助手窗顶着工作会话的角色名，是另一种谎报）。
    */
-  private replaySessionFor(sessionId: string, roundId?: string, text?: string): void {
-    replaySessionInto(this._replayDeps, sessionId, roundId, text);
+  private replaySessionFor(sessionId: string, roundId?: string, text?: string): boolean {
+    return replaySessionInto(this._replayDeps, sessionId, roundId, text);
   }
+
+  /** 润色固定使用发起会话的 Agent 与回执通道，不在 await 后改读侧栏当前会话。 */
+  private readonly _polishDeps: PolishInputDeps = {
+    agentForSession: (sid) => this.ensureAgentForSession(sid),
+    agentForEmptySession: () => this.getAgentOrWarn(),
+    postToSession: (sid, msg) => this.postToSession(sid, msg),
+    currentSessionId: () => this._currentSessionId,
+  };
 
   /** 回放依赖（字段读口 + 既有投影方法；构造期不访问字段） */
   private readonly _replayDeps: SessionReplayDeps = {
@@ -2353,8 +2371,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     preloadImages: (sid) =>
       this.imageCache?.preloadSession(this._viewLoader, this.workspacePath, sid),
     hasRoundLoader: () => Boolean(this._viewLoader),
+    readHistory: (sid) => readRoundBasedHistory(this._viewLoader, this.sessionStore, sid),
     liveRound: (sid) => this.buildLiveTurnFromBuffer(sid),
-    postTurnUpdate: (sid, live, replay) => this.postTurnUpdateFor(sid, live, replay),
+    postTurnUpdate: (sid, live, replay, history) =>
+      this.postTurnUpdateFor(sid, live, replay, history),
     legacyHistory: (sid) => loadMessagesHistory(this.sessionStore, sid),
     titleFor: (sid) => sessionTitleFor(this.sessionStore, sid, vscode.l10n),
     agentFor: (sid) => this.agentFor(sid),
@@ -2389,48 +2409,6 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
           ? 'paused'
           : undefined;
     if (state) this.post({ type: 'status', state });
-  }
-
-  /**
-   * 文本润色处理（输入框版本）
-   *
-   * 调 agent.polish(text, signal?, styleHint) 调用内核 TextPolishManager 润色输入框内容。
-   * 内核已实现 2000 字上限和 15s 超时控制，润色完成后回执 polish_input_result
-   * （输入框润色无 msgId 概念——结果整体替换输入框，不按单条消息回写）。
-   *
-   * 风格来源（POLISH-STYLE-1，**单向依赖**）：宿主从当前会话 Agent 的角色包装配结果读
-   * `personaBasePrompt` 传给内核；角色包定义零改动、不需要知道润色存在，协议也不加字段。
-   * 没有激活角色包 / 没有 persona 时传 undefined，内核走历史 prompt 逐字不变。
-   *
-   * @param text 待润色的文本（输入框当前内容）
-   */
-  private async handlePolishInput(text: string): Promise<void> {
-    // 失败回执形状单点（3 处失败出口共用：改字段只改一处，避免漂移）
-    const fail = (message: string): void =>
-      this.post({ type: 'polish_input_result', ok: false, message });
-    const agent = await this.getAgentOrWarn();
-    if (!agent) {
-      fail(l10n.t('Memora: Agent is not ready; retry shortly'));
-      return;
-    }
-    const polisher = agent.polish;
-    if (!polisher) {
-      fail(l10n.t('Polish service unavailable'));
-      return;
-    }
-    try {
-      // personaBasePrompt = 角色包「正文 + 规则」的既有装配真源；不在宿主另建风格映射表。
-      const styleHint = agent.rolePackManager?.getActive()?.personaBasePrompt;
-      const result = await polisher.polish(text, undefined, styleHint);
-      // 成功回执同形状，仅 text 不同（润色生效取 polished，否则原样回传）
-      this.post({
-        type: 'polish_input_result',
-        ok: true,
-        text: result.changed && result.polished ? result.polished : text,
-      });
-    } catch (err) {
-      fail(toNoticeText(err));
-    }
   }
 
   /** 落盘文件 → webview 可加载 URL；视图未解析/已销毁返回 undefined（宁可无预览也不给假地址） */
@@ -2748,13 +2726,18 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 会话级事实全部按 `sessionId` 取：历史 / 流态 / 暂停态 / 待答 / 待发送队列。
    * 这样助手会话在后台跑时，它的轮次与流态仍能投到绑定它的视图（判据 ③）。
    */
-  private postTurnUpdateFor(sessionId: string, live?: PendingLiveRound, replay = false): void {
+  private postTurnUpdateFor(
+    sessionId: string,
+    live?: PendingLiveRound,
+    replay = false,
+    historySnapshot?: RoundView[],
+  ): void {
     // 远程桥订阅：先通知（**不受视图可见性限制**——桥要看的正是没有视图的后台会话）；
     // settled = 带 live 且非回放（流收场）：桥据此补一帧 snapshot 收口落盘正文；未接线零开销
     this.onTurnProjected?.(sessionId, !!live && !replay);
     // 没有视图在看这条会话 ⇒ 不投影（后台代理会话的 IO 不白做；助手窗绑定它时照常投）
     if (!this.viewsMayShow(sessionId)) return;
-    const { state, rounds, pendingQueue } = this.projectSession(sessionId, live);
+    const { state, rounds, pendingQueue } = this.projectSession(sessionId, live, historySnapshot);
     // 派生结果写回该会话的状态——handleInput 的 ask 相位路由读它；
     // ask 域超时的提问原文**不读这里**（去相位化，ADR-044 决策 4：域内 `_pending` 才是真源）。
     this._turnStates.set(sessionId, state);
@@ -2782,12 +2765,18 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * @param sessionId 目标会话
    * @param live 运行时当前轮（流内局部数据；缺省 = 只投影落盘历史）
    */
-  public projectSession(sessionId: string, live?: PendingLiveRound): SessionViewProjection {
+  public projectSession(
+    sessionId: string,
+    live?: PendingLiveRound,
+    historySnapshot?: RoundView[],
+  ): SessionViewProjection {
     // 本会话实例：非显示会话没有 `_agent` 投影，按本地投影表取（生产由 agentForSession 保证命中）
     const agent = this.agentFor(sessionId);
-    const history = this._viewLoader
-      ? loadRoundBasedHistory(this._viewLoader, this.sessionStore, sessionId)
-      : [];
+    const history =
+      historySnapshot ??
+      (this._viewLoader
+        ? loadRoundBasedHistory(this._viewLoader, this.sessionStore, sessionId)
+        : []);
     // 当前会话保留 `this._agent?.` 严格写法：强制依赖面守卫按该形态机械提取（见
     // chatPanelFlowIntegrity）——改成局部变量会让「替身缺方法」失去机械锁，静默变绿
     const pausePending =

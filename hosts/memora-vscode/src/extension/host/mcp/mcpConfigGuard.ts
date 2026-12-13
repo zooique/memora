@@ -249,7 +249,9 @@ export function indexValidConfigs(
   for (const config of configs) {
     const problem = configProblem(config);
     if (problem) {
-      logger?.warn(`[MCP] 跳过非法配置（${problem}）：${JSON.stringify(config)}`);
+      // 不序列化原配置：headers.Authorization / env 中常含长期密钥，日志会被导出。
+      const name = typeof config.name === 'string' ? config.name : '(unnamed)';
+      logger?.warn(`[MCP] 跳过非法配置（${problem}）：${name}`);
       continue;
     }
     if (config.enabled === false) continue;

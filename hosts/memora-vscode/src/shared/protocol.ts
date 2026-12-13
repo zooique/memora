@@ -982,9 +982,10 @@ export type WebviewToExtensionMessage =
   | { type: 'toggle_skill_disabled'; name: string; disabled: boolean }
   /** 输入框文本润色请求（输入框旁「润色」按钮触发）
    *
-   * 由输入框旁的「润色」按钮触发：对当前输入框内容进行润色，润色完成后返回 polish_input_result 消息。
+   * requestId 标识**发起视图的这一次请求**：原样随结果返回，供同会话的多个视图及
+   * 切换会话后的旧回执认领自己的输入框。旧调用方缺省时保持原行为。
    */
-  | { type: 'polish_input'; text: string }
+  | { type: 'polish_input'; text: string; requestId?: string }
   // ─── 安全/写入审批消息（W→E 方向） ───
   /**
    * 切换安全类二次确认开关（设置面板「安全」选项卡的 toggle 开关）
@@ -2171,8 +2172,15 @@ export type ExtensionToWebviewMessage =
    *
    * ok=true 时 text 为润色后文本，webview 替换输入框内容；
    * ok=false 时 message 为失败原因（如超时、润色服务不可用）。
+   * requestId 与请求对应；缺省只可能来自旧调用链，新视图不据此认领。
    */
-  | { type: 'polish_input_result'; ok: boolean; text?: string; message?: string }
+  | {
+      type: 'polish_input_result';
+      ok: boolean;
+      text?: string;
+      message?: string;
+      requestId?: string;
+    }
   // ─── 安全/写入审批消息（E→W 方向） ───
   /**
    * 确认请求（E→W：内核触发任一确认时，由 host 推送到 chat webview）

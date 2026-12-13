@@ -1358,13 +1358,16 @@ describe('chatView 打断能力（mvp-scope stop / 插话）', () => {
     expect(postMessage).not.toHaveBeenCalledWith({ type: 'input', kind: 'send', text: '选字中' });
   });
 
-  it('中文输入法在澄清输入框按 Enter 不触发澄清答复', () => {
+  it('中文输入法在提问输入框按 Enter 不触发回答提交', () => {
     const { postMessage } = mountChatView();
-    // 触发澄清交互后澄清输入框存在
-    dispatch({ type: 'clarify', question: '需要补充什么？' });
-    const clarifyInput = document.getElementById('clarifyInput') as HTMLTextAreaElement;
-    clarifyInput.value = '补一段';
-    clarifyInput.dispatchEvent(
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'q1', question: '需要补充什么？' }],
+    });
+    const askInput = document.querySelector('.ask-inline__input') as HTMLInputElement;
+    askInput.value = '补一段';
+    askInput.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Enter',
         isComposing: true,
@@ -6875,8 +6878,10 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
     expect(btns).toHaveLength(2);
     expect(btns[0].textContent).toBe('延续当前会话目标');
     expect(btns[1].textContent).toBe('开启新任务');
-    // 补充输入通道随内联块出现（统一形态：每题输入框 + 底部提交按钮）
-    expect(box.querySelector('.ask-inline__input')).not.toBeNull();
+    // 缺省 allowCustom=false：保留输入节点但隐藏，仅可点选；提交按钮仍在。
+    const input = box.querySelector('.ask-inline__input') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(input.hidden).toBe(true);
     expect(box.querySelector('.ask-inline__submit')).not.toBeNull();
     // 底部 clarifyBar 不激活（主路径已内联）
     expect(
@@ -7171,7 +7176,14 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
-      questions: [{ slot: 'task', question: '请描述当前任务目标', options: ['方案A', '方案B'] }],
+      questions: [
+        {
+          slot: 'task',
+          question: '请描述当前任务目标',
+          options: ['方案A', '方案B'],
+          allowCustom: true,
+        },
+      ],
     });
     const input = document.querySelector('.ask-inline__input') as HTMLInputElement;
     input.value = '我补充一点要求';
@@ -7192,11 +7204,58 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
       reason: 'ask',
       questions: [{ slot: 'task', question: '请描述当前任务目标', options: ['A', 'B'] }],
     });
-    // 无可用提问块 → 无内联块，底部 clarifyBar 兜底显示（含选项按钮）
-    expect(document.querySelector('.ask-inline')).toBeNull();
+    // 无可用提问块 → 提问卡复用到底部容器，选项仍可点选。
+    expect(document.querySelector('.ask-inline')).not.toBeNull();
     const bar = document.getElementById('clarifyBar') as HTMLElement;
     expect(bar.classList.contains('visible')).toBe(true);
-    expect(document.querySelectorAll('#clarifyOptions .opt-btn')).toHaveLength(2);
+    expect(bar.querySelectorAll('.ask-inline__opt')).toHaveLength(2);
+  });
+
+  it('clear_ok 收起底部提问兜底并恢复输入栏，避免旧轮问题跨会话提交', () => {
+    mountChatView();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '旧会话问题', options: ['A', 'B'] }],
+    });
+    const bar = document.getElementById('clarifyBar') as HTMLElement;
+    const inputBar = document.getElementById('inputBar') as HTMLElement;
+    expect(bar.classList.contains('visible')).toBe(true);
+    expect(inputBar.hidden).toBe(true);
+
+    dispatch({ type: 'clear_ok' });
+
+    expect(bar.classList.contains('visible')).toBe(false);
+    expect(inputBar.hidden).toBe(false);
+  });
+
+  it('底部兜底的多题选项与自由输入按各自题目渲染，并按序一次提交', () => {
+    const { postMessage } = mountChatView();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [
+        { slot: 'q1', askCallId: 'c1', question: '方案？', options: ['A', 'B'] },
+        { slot: 'q2', askCallId: 'c2', question: '补充要求？' },
+      ],
+    });
+
+    const bar = document.getElementById('clarifyBar') as HTMLElement;
+    const inputs = Array.from(bar.querySelectorAll<HTMLInputElement>('.ask-inline__input'));
+    expect(inputs.map((input) => input.hidden)).toEqual([true, false]);
+    bar.querySelectorAll<HTMLButtonElement>('.ask-inline__opt')[0].click();
+    inputs[1].value = '第二题答案';
+    inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+    const submit = bar.querySelector<HTMLButtonElement>('.ask-inline__submit')!;
+    expect(submit.disabled).toBe(false);
+    submit.click();
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['A', '第二题答案'],
+    });
+    expect(bar.classList.contains('visible')).toBe(false);
   });
 
   it('allowCustom=false 且带 options → 强制单选：隐藏自由输入框（仅点选）', () => {
@@ -7227,13 +7286,12 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
     expect(input.hidden).toBe(true);
   });
 
-  it('allowCustom 缺省/true 且带 options → 保持每题自由输入（可见）', () => {
+  it('allowCustom=true 且带 options → 显示该题自由输入框', () => {
     mountChatView();
     dispatch({
       type: 'process_event',
       event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
     });
-    // allowCustom=true 显式允许自由输入
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
@@ -7249,6 +7307,26 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
     const input = document.querySelector('.ask-inline__input') as HTMLInputElement;
     expect(input).not.toBeNull();
     expect(input.hidden).toBe(false);
+  });
+
+  it('多题批次的单选限制不扩散到无选项或显式允许自定义的题目', () => {
+    mountChatView();
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [
+        { slot: 'q1', question: '仅可选择', options: ['A', 'B'], allowCustom: false },
+        { slot: 'q2', question: '自由补充' },
+        { slot: 'q3', question: '也可自定义', options: ['C', 'D'], allowCustom: true },
+      ],
+    });
+
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.ask-inline__input'));
+    expect(inputs.map((input) => input.hidden)).toEqual([true, false, false]);
   });
 });
 
@@ -10170,16 +10248,19 @@ describe('chatView 写入审批卡（H0，2026-09-19 补全）', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     // 走 onMessage：异常由其兜底 catch 转 console.error，不炸测试。
     // 载荷用as never 绕过 TS——本用例正是要模拟「宿主违约、字段根本不存在」。
-    dispatch({
-      type: 'write_confirm_request',
-      requestId: 'wc_no_timeout',
-      targetPath: '/workspace/z.ts',
-      tool: 'write_file',
-      description: '',
-      permission: '',
-      beforeContent: null,
-      hasDiff: true,
-    } as never);
+    dispatch(
+      {
+        type: 'write_confirm_request',
+        requestId: 'wc_no_timeout',
+        targetPath: '/workspace/z.ts',
+        tool: 'write_file',
+        description: '',
+        permission: '',
+        beforeContent: null,
+        hasDiff: true,
+      } as never,
+      { preserveInvalid: true },
+    );
     // onMessage 的 catch 必须被触发（＝确实抛了，不是静默 return）
     expect(spy).toHaveBeenCalled();
     const logged = spy.mock.calls.map((c) => String(c[0]) + ' ' + String(c[1] ?? '')).join('\n');
@@ -13312,13 +13393,10 @@ describe('INPUT-LIMIT-1 输入长度上限（输入框阶段原生截断，2026-
     vi.restoreAllMocks();
   });
 
-  it('主输入框与 clarify 兜底输入框挂上限（长档 / 短档，值真源 shared/constants）', () => {
+  it('主输入框使用长档；提问输入框的短档由专门用例验证（值真源 shared/constants）', () => {
     mountChatView();
     expect((document.getElementById('input') as HTMLTextAreaElement).maxLength).toBe(
       MAX_INPUT_CHARS,
-    );
-    expect((document.getElementById('clarifyInput') as HTMLInputElement).maxLength).toBe(
-      MAX_ASK_ANSWER_CHARS,
     );
   });
 

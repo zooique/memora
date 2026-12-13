@@ -6,7 +6,7 @@
  *   - SQLite 不可用：未迁移降级 JSON / 已迁移响亮失败 / 真故障不伪装成降级。
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoraError, ToolErrorCode, type Memory } from '@zooique/memora';
@@ -69,6 +69,26 @@ describe('createHostMemoryStorage · SQLite 可用', () => {
     expect(storage.count()).toBe(0);
     expect(memoraFiles(dir)).toContain('memories.db');
     expect(memoraFiles(dir)).not.toContain('memories.json');
+    storage.close?.();
+  });
+
+  it('旧 JSON 整体损坏：不伪装空迁移、不改名，继续使用现有 SQLite 库', () => {
+    mkdirSync(join(dir, '.memora'), { recursive: true });
+    const legacy = join(dir, '.memora', 'memories.json');
+    writeFileSync(legacy, '{broken-json', 'utf8');
+    const errors: unknown[] = [];
+    const logger = {
+      info: () => undefined,
+      warn: () => undefined,
+      debug: () => undefined,
+      error: (...args: unknown[]) => errors.push(args),
+    };
+    const storage = createHostMemoryStorage(dir, logger);
+
+    expect(storage.count()).toBe(0);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(readFileSync(legacy, 'utf8')).toBe('{broken-json');
+    expect(memoraFiles(dir).some((name) => name.startsWith('memories.json.migrated-'))).toBe(false);
     storage.close?.();
   });
 

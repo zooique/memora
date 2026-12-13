@@ -204,7 +204,18 @@ async function realPathVerdict(
     return code === 'ENOENT' ? 'missing' : 'deny';
   }
   if (targetReal === rootReal) return 'allow';
-  return targetReal.startsWith(rootReal + path.sep) ? 'allow' : 'deny';
+  if (!targetReal.startsWith(rootReal + path.sep)) return 'deny';
+
+  // 隐藏段不能只检查请求字符串：Windows 8.3 短名（如 SSH~1）与链接别名都不含点，
+  // 但 realpath 后会落入 .ssh / .env 等隐藏面。对真实相对路径重跑同一判据。
+  const relative = path.relative(rootReal, targetReal);
+  if (!relative || path.isAbsolute(relative)) return 'deny';
+  for (const segment of relative.split(path.sep)) {
+    if (!segment || segment === '.' || segment === '..' || segment.startsWith('.')) {
+      return 'deny';
+    }
+  }
+  return 'allow';
 }
 
 /**

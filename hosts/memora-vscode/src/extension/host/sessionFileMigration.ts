@@ -163,11 +163,15 @@ export function mergeRoundIds(first: readonly string[], second: readonly string[
  * @param sessionJsonPath 该会话的 JSON 绝对路径（journal 取同名换后缀）
  * @returns 按追加序去重的 roundId 列表；文件不存在 / 读失败返回空数组
  */
-export function readRoundIdsFile(sessionJsonPath: string): string[] {
+export function readRoundIdsFile(
+  sessionJsonPath: string,
+  health?: { complete: boolean },
+): string[] {
   let raw: string;
   try {
     raw = readFileSync(roundIdsPath(sessionJsonPath), 'utf8');
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && health) health.complete = false;
     return [];
   }
   const complete = raw.endsWith('\n') ? raw : raw.slice(0, raw.lastIndexOf('\n') + 1);
@@ -208,8 +212,11 @@ export function appendRoundIdsFile(sessionJsonPath: string, ids: readonly string
   // 首次写入时会话目录可能尚不存在（新建会话的 setRoundIds 走 atomicWrite 会自建，
   // 但 append 是独立入口）：建目录的一次 stat 换「不因目录缺失丢轮」
   mkdirSync(dirname(path), { recursive: true });
-  // 上次崩溃若留下半行，先裁掉再追加：否则新 id 会粘在半截 id 尾部，两个一起报废
-  truncateTornTail(path);
+  // 上次崩溃若留下静置半行，先裁掉再追加；新鲜未封口尾行可能是另一进程正在写，
+  // 不能直接拼接（会把新旧 id 粘成一条），也不能裁掉。此时拒绝本次追加并告警。
+  if (truncateTornTail(path) === 'busy') {
+    throw new Error(`会话 roundIds journal 存在正在写入的未封口尾行，已拒绝追加：${path}`);
+  }
   appendFileSync(path, ids.map((id) => `${id}\n`).join(''), 'utf8');
 }
 
@@ -226,17 +233,18 @@ export function appendRoundIdsFile(sessionJsonPath: string, ids: readonly string
  * 故「超龄未封口」只可能是崩溃残留。
  * 读/截失败一律不阻断追加（`appendFileSync` 自己会报错，此处不越权）。
  */
-function truncateTornTail(path: string): boolean {
+function truncateTornTail(path: string): 'none' | 'torn' | 'busy' {
   let fd: number | undefined;
   try {
     fd = openSync(path, 'r+');
     const { size, mtimeMs } = fstatSync(fd);
-    if (size === 0) return false;
-    if (Date.now() - mtimeMs < TORN_TAIL_MIN_AGE_MS) return false; // 可能是别人正在写
+    if (size === 0) return 'none';
+    const fresh = Date.now() - mtimeMs < TORN_TAIL_MIN_AGE_MS;
     const window = Math.min(size, 4096);
     const buf = Buffer.alloc(window);
     readSync(fd, buf, 0, window, size - window);
-    if (buf[window - 1] === 0x0a) return false; // 末字节已是换行：无半行
+    if (buf[window - 1] === 0x0a) return 'none'; // 末字节已是换行：无半行
+    if (fresh) return 'busy'; // 可能是别人正在写，既不能裁也不能拼接
     let cut = 0;
     for (let i = window - 1; i >= 0; i -= 1) {
       if (buf[i] === 0x0a) {
@@ -245,9 +253,9 @@ function truncateTornTail(path: string): boolean {
       }
     }
     ftruncateSync(fd, cut);
-    return true;
+    return 'torn';
   } catch {
-    return false;
+    return 'none';
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -428,11 +436,15 @@ export function migrateLegacyGlobalState(paths: SessionMigrationPaths): void {
  * roundIds = **journal（真相）+ JSON 内联遗留（迁移中/未迁移）合并去重**：合并而非二选一，
  * 是为了让「迁移写了一半」的档在本次启动照常可见（宁可多算，不可少算——少算会让轮被判成孤儿）。
  */
-export function readSessionFiles(sessionsDir: string): LoadedSessionFile[] {
+export function readSessionFiles(
+  sessionsDir: string,
+  health?: { complete: boolean },
+): LoadedSessionFile[] {
   let names: string[];
   try {
     names = readdirSync(sessionsDir);
   } catch (err) {
+    health && (health.complete = false);
     console.warn('Memora 会话目录读取失败，降级为空', err);
     return [];
   }
@@ -445,14 +457,17 @@ export function readSessionFiles(sessionsDir: string): LoadedSessionFile[] {
       const data = JSON.parse(readFileSync(jsonPath, 'utf8')) as Partial<SessionFileShape>;
       // **以文件内 sessionId 为准，不靠文件名反解**（会话名可能含分隔符，文件名是编码形态）
       const sessionId = data.sessionId;
-      if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        if (health) health.complete = false;
+        continue;
+      }
       const inline = Array.isArray(data.roundIds)
         ? data.roundIds.filter((id): id is string => typeof id === 'string')
         : [];
       loaded.push({
         sessionId,
         meta: data.meta && typeof data.meta === 'object' ? (data.meta as SessionMeta) : null,
-        roundIds: mergeRoundIds(inline, readRoundIdsFile(jsonPath)),
+        roundIds: mergeRoundIds(inline, readRoundIdsFile(jsonPath, health)),
         archived: data.archived === true,
         lastActiveAt:
           typeof data.lastActiveAt === 'string' && data.lastActiveAt.length > 0
@@ -460,7 +475,9 @@ export function readSessionFiles(sessionsDir: string): LoadedSessionFile[] {
             : undefined,
       });
     } catch (err) {
-      // 单文件坏只丢这一个会话，不连坐其他会话（旧实现是整份清空）
+      // 单文件坏只丢这一个会话，不连坐其他会话（旧实现是整份清空）；
+      // 但引用全集因此不完整，GC 必须 fail-closed。
+      if (health) health.complete = false;
       console.warn(`Memora 会话文件损坏，跳过：${name}`, err);
     }
   }
@@ -495,9 +512,18 @@ export function collectContinuableRoundIds(sessionsDir: string): string[] {
  * 看不见别窗口新建 / 分叉的会话。
  */
 export function collectReferencedIds(sessionsDir: string): string[] {
+  return scanReferencedIds(sessionsDir).ids;
+}
+
+/** 引用扫描结果；complete=false 时调用方不得把 ids 当作可安全删除的完整全集。 */
+export function scanReferencedIds(sessionsDir: string): {
+  ids: string[];
+  complete: boolean;
+} {
+  const health = { complete: true };
   const ids = new Set<string>();
-  for (const file of readSessionFiles(sessionsDir)) {
+  for (const file of readSessionFiles(sessionsDir, health)) {
     for (const id of file.roundIds) ids.add(id);
   }
-  return Array.from(ids);
+  return { ids: [...ids], complete: health.complete };
 }

@@ -13,7 +13,7 @@
  * 把 `hasRoundStatusIndex` 改成恒 true ⇒ 用例③ 的负例转红；
  * 把 `getDispatch` 改成 `this.getById(roundId)?.dispatchedBy` ⇒ 用例④ 的「只读索引」段转红。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IRoundStore, Round } from '@zooique/memora';
@@ -99,6 +99,38 @@ describe('WorkspaceRoundStore 索引态读取（P1 会话终态投影）', () =>
     reloaded.load();
     expect(reloaded.getDispatch('round-d')).toEqual({ from: 'session-creator', via: 'delegate' });
     expect(reloaded.getDispatch('round-legacy')).toBeUndefined();
+  });
+
+  it('getByIds 严格按输入轮序返回：只有较后轮命中缓存也不能置顶', () => {
+    const dir = makeTempDir('memora-round-order-test-');
+    const store = new WorkspaceRoundStore(dir);
+    store.load();
+    for (const id of ['r1', 'r2', 'r3']) store.save(makeRound(id, 'complete'));
+
+    // 仅 r3 进缓存，r1/r2 必须走盘加载；旧实现先收集缓存会得到 [r3,r1,r2]。
+    expect(store.getById('r3')?.id).toBe('r3');
+    expect(store.getByIds(['r1', 'r2', 'r3']).map((round) => round.id)).toEqual(['r1', 'r2', 'r3']);
+  });
+
+  it('sweepOrphans 不把 delete=false 的轮交给摘要软删', () => {
+    const dir = makeTempDir('memora-sweep-failed-delete-test-');
+    const store = new WorkspaceRoundStore(dir);
+    store.load();
+    const old = makeRound('orphan-held', 'complete');
+    old.createdAt = '2020-01-01T00:00:00.000Z';
+    store.save(old);
+
+    // listOrphaned 时无引用；delete 内部重算引用时已有新引用 ⇒ 拒删并返回 false。
+    let references = new Set<string>();
+    store.setReferencedIdsProvider(() => references);
+    const originalDelete = store.delete.bind(store);
+    vi.spyOn(store, 'delete').mockImplementation((id) => {
+      references = new Set([id]);
+      return originalDelete(id);
+    });
+
+    expect(store.sweepOrphans(0)).toEqual([]);
+    expect(store.getById('orphan-held')?.id).toBe('orphan-held');
   });
 
   it('删掉索引文件也能从轮文件全量重建 dispatchedBy（判据：是缓存，不是第二真相源）', () => {

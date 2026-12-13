@@ -3636,20 +3636,8 @@ export const chatStyles = `
     flex-shrink: 0;
   }
   #clarifyBar.visible { display: flex; }
-  #clarifyText { font-size: var(--font-md, 12px); color: var(--feedback-warn-fg); }
-  #clarifyRow { display: flex; gap: var(--sp-2, 6px); }
-  #clarifyInput {
-    flex: 1; padding: var(--sp-3, 8px); border-radius: var(--radius, 6px);
-    border: var(--line-input);
-    background: var(--surface-input, #3c3c3c); color: var(--text-input, #cccccc);
-  }
-  #clarifyOptions { display: flex; flex-wrap: wrap; gap: var(--sp-2, 6px); }
-  .opt-btn {
-    padding: var(--sp-1, 4px) var(--sp-4, 10px); font-size: var(--font-md, 12px); border-radius: var(--radius-pill, 999px);
-    border: 1px solid var(--feedback-warn-accent);
-    background: transparent; color: var(--feedback-warn-fg); cursor: pointer;
-  }
-  .opt-btn:hover { background: var(--feedback-warn-bg); }
+  /* 兜底卡复用 .ask-inline 的题目、选项与输入样式；外壳只负责底部定位。 */
+  #clarifyBar .ask-inline { width: 100%; margin: 0; }
 
   /* ============ Utilities：减少动效（可访问性） ============ */
   /* 全局通配选择器级 reduce 兜底已提升至 tokens（令牌层）——对话面板与设置面板由此统一

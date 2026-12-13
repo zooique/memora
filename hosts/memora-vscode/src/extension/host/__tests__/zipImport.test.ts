@@ -352,6 +352,21 @@ describe('importAssetZip · 类型识别与格式校验', () => {
     }
   });
 
+  it('角色包 manifest 根为 null ⇒ 返回失败且不落盘', async () => {
+    const dir = makeTempDir('memora-zip-null-manifest-');
+    const root = join(dir, 'role-packs');
+    const zipPath = join(dir, 'null-manifest.zip');
+    await makeZip(zipPath, [{ name: 'rp/manifest.json', data: 'null' }]);
+
+    const result = await importAssetZip(zipPath, {
+      targetRootFor: () => root,
+      confirmOverwrite: neverOverwrite,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(existsSync(root)).toBe(false);
+  });
+
   it('两者都不像 ⇒ 说明「不符合技能或角色包规范」', async () => {
     const dir = makeTempDir('memora-zip-unknown-');
     const zipPath = join(dir, 'unknown.zip');

@@ -22,7 +22,9 @@ export interface AskInlineViewDeps {
   /** webview 文档对象（构造唯一 DOM 入口；幂等清理旧块也靠它） */
   document: Document;
   /** 锚点解析：同轮交互链末位；`null` = 无可用锚点（调用方降级底部 clarifyBar） */
-  resolveAnchor: () => HTMLElement | null;
+  resolveAnchor?: () => HTMLElement | null;
+  /** 异常兜底挂载容器；提供时渲染到该容器，而不是插入消息流锚点之后 */
+  container?: HTMLElement;
   /** 进入「等待输入」光标态（ask 预检停顿） */
   markWaitingInput: () => void;
   /** 提交聚合回答（按提问顺序原样回传，未答位空串） */
@@ -43,19 +45,17 @@ export interface AskInlineView {
 }
 
 export function createAskInlineView(deps: AskInlineViewDeps): AskInlineView {
-  const { document, resolveAnchor, markWaitingInput, onSubmit, scrollToBottom } = deps;
+  const { document, resolveAnchor, container, markWaitingInput, onSubmit, scrollToBottom } = deps;
 
   function render(questions: PendingQuestionDto[]): HTMLElement | null {
-    // 锚点 = 同轮交互链末位（提问块/骨架/前一问答对之后；连环 ask 与回答行
-    // 共用同一锚点解析——第二次提问框须出现在第一问答对之后而非之前）；
-    // 无链接（异常）返回 null 降级 clarifyBar
-    const host = resolveAnchor();
-    if (!host?.parentNode) return null;
+    // 主路径挂在同轮交互链末位；异常兜底直接挂入调用方提供的底部容器。
+    const host = container ? null : resolveAnchor?.();
+    if (!container && !host?.parentNode) return null;
     // 提问等待态：容器操作栏保持隐藏（底部只留 ask-inline 交互块，不出现「复制+时间」）。
     // 防御 interrupted 已提前移除 is-pending 的路径——提问未回答前操作栏不显示，
     // 回答 resume 完成（done）后 finalizeStreaming 再统一显示（SSOT 同态收敛）
     host
-      .closest<HTMLElement>('.round-group')
+      ?.closest<HTMLElement>('.round-group')
       ?.querySelector<HTMLElement>('.round-group__footer')
       ?.classList.add('is-pending');
     // 光标挂起态「等待输入」：ask 预检停顿（无正文块时 no-op——纯问答轮由 ask-inline 承担可见性）
@@ -84,10 +84,8 @@ export function createAskInlineView(deps: AskInlineViewDeps): AskInlineView {
             ? l10n.t('Submit all answers')
             : l10n.t('Submit answer');
     };
-    // 强制单选：任一题带 options 且 allowCustom=false → 全部隐藏输入框（仅限点选，语义对齐内核 ask_user）
-    const forceChoose = questions.some(
-      (q) => q.options && q.options.length > 0 && q.allowCustom === false,
-    );
+    // 每题独立决定能否自定义：无选项时只能自由输入；有选项时仅显式允许才显示输入框。
+    // 不得用整批 some/every 把一题的限制扩散到其他题（不同题的 options/allowCustom 可不同）。
     // 每题构建：question 标题 + 选项按钮组（点选标记该题已答，可再点改选）+ 每题输入框
     for (const [i, q] of questions.entries()) {
       const item = document.createElement('div');
@@ -115,7 +113,8 @@ export function createAskInlineView(deps: AskInlineViewDeps): AskInlineView {
         }
         item.appendChild(opts);
       }
-      // 每题输入框（forceChoose 时隐藏——仅点选，见下）
+      // 每题输入框：本题要求仅从选项作答时隐藏，不影响同批其他题。
+      const allowCustom = !q.options?.length || q.allowCustom === true;
       const input = document.createElement('input');
       input.className = 'ask-inline__input';
       // INPUT-LIMIT-1：ask 回答 = 短档（值真源 shared/constants.ts，与 clarifyBar 兜底输入同档）
@@ -134,7 +133,7 @@ export function createAskInlineView(deps: AskInlineViewDeps): AskInlineView {
           submitBtn?.click();
         }
       });
-      if (forceChoose) input.hidden = true;
+      input.hidden = !allowCustom;
       item.appendChild(input);
       box.appendChild(item);
     }
@@ -153,9 +152,15 @@ export function createAskInlineView(deps: AskInlineViewDeps): AskInlineView {
       scrollToBottom();
     });
     box.appendChild(submitBtn);
-    host.after(box);
-    // 焦点：连同输入行可见时才给输入框（强制单选时无从聚焦；多问聚焦首题输入框）
-    const firstInput = box.querySelector<HTMLInputElement>('.ask-inline__input');
+    if (container) {
+      container.replaceChildren(box);
+    } else if (host) {
+      host.after(box);
+    } else {
+      return null;
+    }
+    // 焦点：首个可自由输入的题；全部仅可点选时不聚焦隐藏输入框。
+    const firstInput = box.querySelector<HTMLInputElement>('.ask-inline__input:not([hidden])');
     if (firstInput && !firstInput.hidden) firstInput.focus();
     scrollToBottom();
     return box;

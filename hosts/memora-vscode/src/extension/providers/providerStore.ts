@@ -717,18 +717,18 @@ export class ProviderStore {
     if (old === undefined) return;
     // 写入侧按磁盘原样判：归一后的 undefined 不等于「用户没配过」，迁移不得改写非法值
     const providers = this.readRawProviders();
-    if (providers.length > 0) {
-      const target = providers.find((p) => p.contextWindow === undefined);
-      if (target) {
-        target.contextWindow = old;
-        const written = await this.writeConfig(providers);
-        // 新值没落盘就绝不能删旧键：否则用户已填的窗口配置凭空消失（无副本可恢复）
-        if (!written.ok) {
-          console.warn(
-            `Memora 旧 maxContextTokens 迁移中止：${writeErrorText(vscode.l10n.t('Provider configuration'), written)}`,
-          );
-          return;
-        }
+    // 没有 Provider 时没有迁移目标：保留旧值，等用户之后新增 Provider 再迁移。
+    if (providers.length === 0) return;
+    const target = providers.find((p) => p.contextWindow === undefined);
+    if (target) {
+      target.contextWindow = old;
+      const written = await this.writeConfig(providers);
+      // 新值没落盘就绝不能删旧键：否则用户已填的窗口配置凭空消失（无副本可恢复）
+      if (!written.ok) {
+        console.warn(
+          `Memora 旧 maxContextTokens 迁移中止：${writeErrorText(vscode.l10n.t('Provider configuration'), written)}`,
+        );
+        return;
       }
     }
     // 清除旧全局设置（不作真理源，避免与 per-LLM contextWindow 双源）

@@ -53,6 +53,7 @@ import {
   writeRoundIdsFile,
   collectContinuableRoundIds,
   collectReferencedIds,
+  scanReferencedIds,
   type SessionFileShape,
   type SessionMigrationPaths,
 } from './sessionFileMigration.js';
@@ -176,7 +177,10 @@ export class WorkspaceSessionStore implements ISessionStore {
     // 引用真源单点注入：RoundStore 不持有会话，孤儿判定必须回读本存储的 roundIds。
     // 由此内核定时 GC 与宿主启动清扫都读同一套引用集合（轮对象上不持引用状态）。
     if (this.roundStore instanceof WorkspaceRoundStore) {
-      this.roundStore.setReferencedIdsProvider(() => new Set(this.referencedIds()));
+      this.roundStore.setReferencedIdsProvider(() => {
+        const scan = scanReferencedIds(this.sessionsDir);
+        return scan.complete ? new Set(scan.ids) : null;
+      });
       // 历史只读写入闸的「可续跑轮」真源：同一批扫盘结果，不引入第二份「当前轮」字段
       this.roundStore.setContinuableRoundIdsProvider(() => new Set(this.continuableRoundIds()));
     }
@@ -860,16 +864,19 @@ export class WorkspaceSessionStore implements ISessionStore {
    * `persistAppendedRoundIds` 会为重复 id 白写一行。
    */
   private commitFreshRoundIds(sessionId: string, incoming: readonly string[]): void {
-    const { merged, fresh } = appendFreshRoundIds(
-      this.roundIdsStore.get(sessionId) ?? [],
-      incoming,
-    );
+    const { fresh } = appendFreshRoundIds(this.roundIdsStore.get(sessionId) ?? [], incoming);
     if (fresh.length === 0) return;
-    this.roundIdsStore.set(sessionId, merged);
+    // 先同步落盘再更新内存：journal 因可疑半行拒绝追加时，不能留下「本进程已登记」
+    // 的假象（否则当前视图看似有轮，下次重启却丢失引用）。
+    this.persistAppendedRoundIds(sessionId, fresh);
+    // persist 在「journal 先于 JSON」时会先并回磁盘旧轮；这里必须基于落盘后的最新
+    // 内存再合并，不能用追加前算出的 merged 覆盖掉那些旧轮。
+    this.roundIdsStore.set(
+      sessionId,
+      mergeRoundIds(this.roundIdsStore.get(sessionId) ?? [], incoming),
+    );
     // 更新元数据（roundIds 真源为 roundIdsStore，读时派生；计数随下一次属性写落盘）
     this.updateRoundBasedMessageCount(sessionId);
-    // 同步追加 journal：不整写、不需要锁（追加只写自己的行，多窗口并发不互相覆盖）
-    this.persistAppendedRoundIds(sessionId, fresh);
   }
 
   appendRoundId(sessionId: string, roundId: string): void {

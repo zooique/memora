@@ -322,6 +322,12 @@ function planRolePack(
   } catch {
     return { ok: false, reason: vscode.l10n.t('The role-pack manifest.json is not valid JSON') };
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      reason: vscode.l10n.t('The role-pack manifest must contain a JSON object'),
+    };
+  }
   // formatVersion 缺省补 1.0.0（与角色包 schema 默认同源；写入为让文件自描述）
   if (!parsed['formatVersion']) parsed['formatVersion'] = '1.0.0';
   const manifestText = `${JSON.stringify(parsed, null, 2)}\n`;

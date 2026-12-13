@@ -11,7 +11,21 @@
 import * as vscode from 'vscode';
 import type { Agent } from '@zooique/memora';
 import type { PendingLiveRound } from '../../shared/turnProjection.js';
-import type { ExtensionToWebviewMessage } from '../../shared/protocol.js';
+import type { RoundView, ExtensionToWebviewMessage } from '../../shared/protocol.js';
+import type { RoundHistoryLoadResult } from './historyLoad.js';
+
+type LegacyHistoryMessage = {
+  role: string;
+  content: string;
+  ts?: string;
+  roundId?: string;
+};
+
+/** 清屏前一次性读取的历史快照，避免预读与渲染双读。 */
+interface PreparedHistory {
+  rounds: RoundView[];
+  legacyMessages?: LegacyHistoryMessage[];
+}
 
 /** 回放依赖（字段读口 + 既有投影方法；面板只注入不做判断） */
 export interface SessionReplayDeps {
@@ -33,12 +47,17 @@ export interface SessionReplayDeps {
   hasRoundLoader: () => boolean;
   /** 该会话的 live 轮（未落盘的流式正文 + 过程事件），无则 undefined */
   liveRound: (sessionId: string) => PendingLiveRound | undefined;
-  /** 推一条整批重放的 turn_update（投递目标 = 该会话） */
-  postTurnUpdate: (sessionId: string, live: PendingLiveRound | undefined, replay: boolean) => void;
-  /** legacy 扁平历史（仅 user 消息；无 round loader 时的回退） */
-  legacyHistory: (
+  /** 严格读取整批历史；失败时不得发空成功快照清屏 */
+  readHistory: (sessionId: string) => RoundHistoryLoadResult;
+  /** 推一条整批重放的 turn_update（投递目标 = 该会话；history 为预读快照） */
+  postTurnUpdate: (
     sessionId: string,
-  ) => { role: string; content: string; ts?: string; roundId?: string }[];
+    live: PendingLiveRound | undefined,
+    replay: boolean,
+    history?: RoundView[],
+  ) => void;
+  /** legacy 扁平历史（仅 user 消息；无 round loader 时的回退） */
+  legacyHistory: (sessionId: string) => LegacyHistoryMessage[];
   /** 会话标题（读侧兜底） */
   titleFor: (sessionId: string) => string;
   /** 该会话实例（角色 / 徽章按它取；可能尚未装配） */
@@ -82,20 +101,30 @@ export function replaySessionInto(
   sessionId: string,
   focusRoundId?: string,
   focusText?: string,
-): void {
+): boolean {
   const isCurrent = deps.isCurrent(sessionId);
-  // 两个视图都没在显示这条会话 ⇒ 无事可做
-  if (!deps.mayShow(sessionId)) return;
+  // 两个视图都没在显示这条会话 ⇒ 无事可做（也不存在需要回滚的可见失败）
+  if (!deps.mayShow(sessionId)) return true;
   // 未发送草稿回填：只填框、不置 typing 态（旧草稿不是「用户此刻在打字」）
   deps.post(sessionId, deps.restoreDraft(sessionId));
   // 草稿态（webview 重载但面板对象存活）→ 重建草稿页，不读 store
   if (isCurrent && deps.isDraft()) {
     deps.replayDraft();
-    return;
+    return true;
+  }
+  // 先加载、后清屏：读取失败时保留现有消息，绝不能把异常投影成「空历史」。
+  const prepared = prepareReplayHistory(deps, sessionId);
+  if (!prepared) {
+    deps.post(sessionId, {
+      type: 'notice',
+      level: 'error',
+      message: vscode.l10n.t('Failed to load session history; try switching sessions and retry'),
+    });
+    return false;
   }
   // 清空消息区（切换会话时旧 DOM 必须先清）
   deps.post(sessionId, { type: 'clear_ok' });
-  replayHistoryInto(deps, sessionId);
+  replayHistoryInto(deps, sessionId, prepared);
   // 落点信号：无锚点 = 历史加载完成滚到底；带 text = 点 turn 卡定位派活那轮。
   // 两者互斥而非先后，避免「先到底再回跳」的双次滚动闪烁。
   // roundId 只随卡身份透传（兼容旧调用），跨会话定位只认 text（助手轮 id 在目标会话不存在）。
@@ -127,32 +156,53 @@ export function replaySessionInto(
   deps.pushSkillList(sessionId);
   deps.pushPinned(sessionId);
   // 以下两项是**侧栏投影**（读当前实例）：只在回放侧栏当前会话时补推
-  if (!isCurrent) return;
+  if (!isCurrent) return true;
   deps.postOccupancy();
   deps.postPlan();
+  return true;
+}
+
+/** 清屏前预读历史；失败返回 undefined，调用方不得继续 clear_ok。 */
+function prepareReplayHistory(
+  deps: SessionReplayDeps,
+  sessionId: string,
+): PreparedHistory | undefined {
+  if (!sessionId) return { rounds: [] };
+  deps.preloadImages(sessionId);
+  if (deps.hasRoundLoader()) {
+    const result = deps.readHistory(sessionId);
+    return result.ok ? { rounds: result.rounds } : undefined;
+  }
+  try {
+    return { rounds: [], legacyMessages: deps.legacyHistory(sessionId) };
+  } catch (err) {
+    console.warn('Memora failed to load session history', err);
+    return undefined;
+  }
 }
 
 /**
  * 回放某会话的历史（round-based 优先；无 loader 时走 legacy 扁平）
  *
- * @param deps 面板注入的窄依赖
- * @param sessionId 目标会话
+ * @param prepared 清屏前已读取的 round 历史；legacy / 无会话时为 []
  */
-export function replayHistoryInto(deps: SessionReplayDeps, sessionId: string): void {
+export function replayHistoryInto(
+  deps: SessionReplayDeps,
+  sessionId: string,
+  prepared: PreparedHistory = { rounds: [] },
+): void {
   // 无会话（初始空态）→ 清空消息区并返回
   if (!sessionId) {
     deps.post(sessionId, { type: 'clear_ok' });
     return;
   }
-  // 会话加载期预读（附件字节同步读盘填缓存，供格式化同步命中）
-  deps.preloadImages(sessionId);
   try {
     if (deps.hasRoundLoader()) {
       // 单条 turn_update 承载全量 rounds：live 未落盘内容并入同一条（原位替换半残快照）
-      deps.postTurnUpdate(sessionId, deps.liveRound(sessionId), true);
+      deps.postTurnUpdate(sessionId, deps.liveRound(sessionId), true, prepared.rounds);
       return;
     }
-    for (const m of deps.legacyHistory(sessionId)) {
+    for (const m of prepared.legacyMessages ?? []) {
       if (m.role !== 'user') continue;
       deps.post(sessionId, { type: 'user', text: m.content, ts: m.ts ?? '', roundId: m.roundId });
     }

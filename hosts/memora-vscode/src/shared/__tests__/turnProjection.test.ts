@@ -305,6 +305,85 @@ describe('mergeLiveRound', () => {
     expect(merged[0]!.changedFiles).toEqual(['src/a.ts', 'docs/b.md']);
   });
 
+  it('resume live 缺省字段不抹掉已落盘问答行、前序回答段与裁决证据', () => {
+    const interactiveInputs = [
+      {
+        id: 'input-1',
+        role: 'user' as const,
+        content: '选 A',
+        timestamp: 'ts',
+        kind: 'question-answer' as const,
+      },
+    ];
+    const assistantLog = [
+      { id: 'assistant-old', role: 'assistant' as const, content: '前序回答', timestamp: 'ts' },
+    ];
+    const evidence: RoundView['evidence'] = [
+      {
+        type: 'empty_response',
+        ts: 'ts',
+        meetingRound: false,
+        payload: { iteration: 1, thinkingChars: 0, attempts: 1 },
+      },
+    ];
+    const history = [
+      historyRound('round-1', {
+        status: 'pending',
+        interactiveInputs,
+        assistantLog,
+        completedAt: 'done-at',
+        evidence,
+        assistantMessage: assistantLog[0],
+      }),
+    ];
+
+    const merged = mergeLiveRound(history, { roundId: 'round-1', streamingText: '续跑正文' });
+
+    expect(merged[0]!.interactiveInputs).toEqual(interactiveInputs);
+    expect(merged[0]!.assistantLog).toEqual(assistantLog);
+    expect(merged[0]!.completedAt).toBe('done-at');
+    expect(merged[0]!.evidence).toEqual(evidence);
+    expect(merged[0]!.assistantMessage?.content).toBe('续跑正文');
+  });
+
+  it('live 显式交互输入按 id 合并，新回答追加且旧回答不丢', () => {
+    const oldInput = {
+      id: 'input-1',
+      role: 'user' as const,
+      content: '第一次回答',
+      timestamp: 'ts-1',
+      kind: 'question-answer' as const,
+    };
+    const newInput = {
+      id: 'input-2',
+      role: 'user' as const,
+      content: '补充',
+      timestamp: 'ts-2',
+      kind: 'supplement' as const,
+    };
+    const merged = mergeLiveRound([historyRound('round-1', { interactiveInputs: [oldInput] })], {
+      roundId: 'round-1',
+      interactiveInputs: [oldInput, newInput],
+    });
+    expect(merged[0]!.interactiveInputs?.map((input) => input.id)).toEqual(['input-1', 'input-2']);
+  });
+
+  it('本流 streamingText=undefined 保留盘上末段；空串才显式清空', () => {
+    const oldAssistant = {
+      id: 'assistant-old',
+      role: 'assistant' as const,
+      content: '已落盘回答',
+      timestamp: 'ts',
+    };
+    const history = [historyRound('round-1', { assistantMessage: oldAssistant })];
+    expect(mergeLiveRound(history, { roundId: 'round-1' })[0]!.assistantMessage).toEqual(
+      oldAssistant,
+    );
+    expect(
+      mergeLiveRound(history, { roundId: 'round-1', streamingText: '' })[0]!.assistantMessage,
+    ).toBeUndefined();
+  });
+
   it('盘上无 changedFiles 时合并结果也不多出该键（形状断言不被 undefined 污染）', () => {
     const history = [historyRound('round-1')];
     const merged = mergeLiveRound(history, { roundId: 'round-1', userMessage: userMsg });

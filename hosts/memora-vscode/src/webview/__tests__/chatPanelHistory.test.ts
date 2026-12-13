@@ -731,6 +731,31 @@ describe('chatPanel 会话管理（2026-08-17 重构：标题条按钮 + 历史�
     expect(title[0]?.title).toBe('会话A');
   });
 
+  it('历史投影失败 → 不发 clear_ok / 空 turn_update，返回失败并提示（不得静默清空）', () => {
+    const { store, roundStore, provider, posted } = setup();
+    const loader = new WorkspaceSessionViewLoader(roundStore, store);
+    provider.setViewLoader(loader);
+    provider.setRoundStore(roundStore);
+    const sid = '2026-08-15-s1';
+    (provider as unknown as { _currentSessionId: string })._currentSessionId = sid;
+    seedSession(store, roundStore, sid, [
+      { role: 'user', content: '问题A', ts: 't1' },
+      { role: 'assistant', content: '回答A', ts: 't2' },
+    ]);
+    vi.spyOn(loader, 'loadView').mockImplementation(() => {
+      throw new Error('malformed round shape');
+    });
+    const mark = posted.length;
+
+    const ok = (provider as unknown as { replaySession(): boolean }).replaySession();
+
+    expect(ok).toBe(false);
+    const after = posted.slice(mark) as { type: string; level?: string }[];
+    expect(after.some((m) => m.type === 'clear_ok')).toBe(false);
+    expect(after.some((m) => m.type === 'turn_update')).toBe(false);
+    expect(after.some((m) => m.type === 'notice' && m.level === 'error')).toBe(true);
+  });
+
   it('切换会话带 turn 锚点 → 回放落点发 focus_round，不再发 history_loaded（DISPATCH-CARD-TURN-1）', async () => {
     const { store, roundStore, provider, posted } = setup();
     const { agent } = agentStub();
@@ -892,20 +917,26 @@ describe('chatPanel 会话管理（2026-08-17 重构：标题条按钮 + 历史�
     (agent as unknown as { getEffectiveMaxTokens: () => number }).getEffectiveMaxTokens = () =>
       4096;
 
+    (provider as unknown as { _activeProviderDisplayName: string })._activeProviderDisplayName =
+      '显示标签';
     const meta = (
       provider as unknown as {
         buildRoundMeta: (
           c: unknown,
           a?: unknown,
         ) => {
+          llm?: string;
+          model?: string;
           contextWindow?: number;
           maxTokens?: number;
           reasoningEffort?: string;
           providerKind?: string;
         };
       }
-    ).buildRoundMeta({ contextWindow: 600000, maxTokens: 64000 }, agent);
+    ).buildRoundMeta({ model: 'actual-model-id', contextWindow: 600000, maxTokens: 64000 }, agent);
 
+    expect(meta.llm).toBe('显示标签');
+    expect(meta.model).toBe('actual-model-id');
     expect(meta.contextWindow).toBe(600000);
     // 输入配置面给的是 64K，但生效值是内核裁决后的 4096 → 取证面取后者
     expect(meta.maxTokens).toBe(4096);

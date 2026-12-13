@@ -202,7 +202,7 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 本存储不持有会话，无法自行判定「是否仍被引用」；未注入时 `listOrphaned` 返回空
    * （宁可不回收，也不按过期引用信息误删用户数据）。
    */
-  private referencedIdsProvider: (() => ReadonlySet<string>) | null = null;
+  private referencedIdsProvider: (() => ReadonlySet<string> | null) | null = null;
   /**
    * 「可续跑轮」提供者（历史只读写入闸的真源，由 `WorkspaceSessionStore` 注入）
    *
@@ -226,7 +226,7 @@ export class WorkspaceRoundStore implements IRoundStore {
    *
    * @param provider - 返回当前被任意会话引用的 Round ID 集合
    */
-  setReferencedIdsProvider(provider: () => ReadonlySet<string>): void {
+  setReferencedIdsProvider(provider: () => ReadonlySet<string> | null): void {
     this.referencedIdsProvider = provider;
   }
 
@@ -576,31 +576,29 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 批量获取问答闭环
    */
   getByIds(roundIds: string[]): Round[] {
-    const results: Round[] = [];
-    const missingIds: string[] = [];
+    const loaded = new Map<string, Round>();
 
-    // 先查缓存
+    // 缓存与磁盘只负责取值；最终必须按输入 ID 顺序组装。
+    // 先收集缓存会让较后轮跑到会话历史头部（部分缓存命中时 replay 错序）。
     for (const id of roundIds) {
       const cached = this.cache.get(id);
       if (cached) {
-        results.push({ ...cached });
-      } else {
-        missingIds.push(id);
+        loaded.set(id, { ...cached });
+        continue;
       }
-    }
-
-    // 从文件加载缺失的
-    for (const id of missingIds) {
       if (!this.index.has(id)) continue;
 
       const round = this.loadRoundFromFile(id);
       if (round) {
         this.cache.set(id, round);
-        results.push({ ...round });
+        loaded.set(id, { ...round });
       }
     }
 
-    return results;
+    return roundIds.flatMap((id) => {
+      const round = loaded.get(id);
+      return round ? [round] : [];
+    });
   }
 
   /**
@@ -650,8 +648,8 @@ export class WorkspaceRoundStore implements IRoundStore {
 
     // 引用真源现场派生（与 listOrphaned 同一 provider）
     const referenced = this.referencedIdsProvider?.();
-    if (referenced?.has(roundId)) {
-      logger.warn({ roundId }, '拒绝删除：该轮仍被会话引用（后台动作不得删历史）');
+    if (referenced === null || referenced?.has(roundId)) {
+      logger.warn({ roundId }, '拒绝删除：引用集合不完整或该轮仍被会话引用');
       return false;
     }
 
@@ -779,11 +777,11 @@ export class WorkspaceRoundStore implements IRoundStore {
    */
   sweepOrphans(minAgeMs: number = DEFAULT_SWEEP_MIN_AGE_MS): string[] {
     const orphans = this.listOrphaned(minAgeMs);
-    // 先收集后删：返回值即清扫产物（Round ID），调用方据此做「对称的另一半」联动——
-    // 被清扫轮的 round-summary 需同步软删，否则成为可召回却溯源不到的悬空记忆。
-    const sweptIds = orphans.map((round) => round.id);
+    // 返回值只含**实际删除成功**的 ID：delete 可能因新增引用而拒删，也可能因文件占用
+    // 改名失败返回 false。把失败项交给摘要联动会在原文仍在时软删其记忆。
+    const sweptIds: string[] = [];
     for (const round of orphans) {
-      this.delete(round.id);
+      if (this.delete(round.id)) sweptIds.push(round.id);
     }
     return sweptIds;
   }

@@ -70,8 +70,9 @@ export class WorkspaceStorage implements IMemoryStorage {
    * 读一次即完成数据层清洗，后续 save() 写回的 JSON 自动不含退役字段。
    * 单条损坏只跳过该条并告警——不因一条脏数据清空整个记忆库（整库清空会让用户静默丢记忆）。
    */
-  load(): void {
-    if (!existsSync(this.filePath)) return;
+  /** @returns false = 整档不可读 / JSON 损坏 / 顶层结构非法；单条坏数据跳过仍返回 true */
+  load(): boolean {
+    if (!existsSync(this.filePath)) return true;
     let raw: string;
     try {
       raw = readFileSync(this.filePath, 'utf8');
@@ -79,7 +80,7 @@ export class WorkspaceStorage implements IMemoryStorage {
       // 记忆文件不可读时降级为空库（不阻塞插件启动），避免静默吞错（记日志由上层处理）
       console.warn('Memora 记忆文件读取失败，降级为空库', err);
       this.store.clear();
-      return;
+      return false;
     }
 
     let parsed: unknown;
@@ -88,13 +89,13 @@ export class WorkspaceStorage implements IMemoryStorage {
     } catch (err) {
       console.warn('Memora 记忆文件 JSON 解析失败，降级为空库', err);
       this.store.clear();
-      return;
+      return false;
     }
 
     if (!Array.isArray(parsed)) {
       console.warn('Memora 记忆文件格式非法（顶层非数组），降级为空库');
       this.store.clear();
-      return;
+      return false;
     }
 
     this.store.clear();
@@ -107,6 +108,7 @@ export class WorkspaceStorage implements IMemoryStorage {
         console.warn('Memora 跳过一条无法解析的记忆', err);
       }
     }
+    return true;
   }
 
   /** 将当前内存原子写回文件（先写 .tmp 再 rename，防崩溃损坏） */

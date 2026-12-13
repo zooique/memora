@@ -117,8 +117,17 @@ export function createHostMemoryStorage(
     return legacy;
   }
 
-  // SQLite 可用：执行一次性迁移（幂等；无旧档零动作）
-  const result = migrateLegacyJsonToSqlite(projectPath, sqlite);
+  // SQLite 可用：执行一次性迁移（幂等；无旧档零动作）。
+  // 旧档整体损坏时保留原文件并跳过迁移，不能让插件装配失败，也不能伪装成空迁移成功。
+  let result: MigrationResult;
+  try {
+    result = migrateLegacyJsonToSqlite(projectPath, sqlite);
+  } catch (err) {
+    logger?.error(
+      `[Memora] 旧 memories.json 未迁移，原档已保留：${err instanceof Error ? err.message : String(err)}`,
+    );
+    return sqlite;
+  }
   if (result.migrated) {
     logger?.info(
       `Memora memory store migrated to SQLite: ${result.count} rows → ${MEMORY_DB_FILENAME}` +
@@ -144,7 +153,11 @@ function migrateLegacyJsonToSqlite(projectPath: string, sqlite: IMemoryStorage):
   const legacy = new WorkspaceStorage(projectPath);
   if (!existsSync(legacy.path)) return { migrated: false, count: 0 };
 
-  legacy.load();
+  if (!legacy.load()) {
+    // 整体损坏 / 结构非法时不能把「空集合」当迁移成功：保留原档，中止改名，
+    // 让用户修复或恢复后重试；SQLite 库维持现状，避免伪造一次空迁移。
+    throw new Error(`旧记忆文件无法完整读取，已中止迁移并保留原档：${legacy.path}`);
+  }
   legacy.migrateRetiredSettingSources();
   const rows = legacy.all();
   // 逐条 upsert：整对象覆盖、重跑收敛（不需显式事务；中途失败留旧档，下次重跑补齐）

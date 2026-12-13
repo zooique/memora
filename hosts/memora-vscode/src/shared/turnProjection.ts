@@ -161,6 +161,26 @@ export type PendingLiveRound = Omit<LiveRoundState, 'userMessage'> & {
   userMessage?: RoundView['userMessage'];
 };
 
+/** 问答输入按稳定 id 合并：保留盘上顺序，同 id 以 live 的较新快照原位更新。 */
+function mergeInteractiveInputs(
+  prior: RoundView['interactiveInputs'],
+  incoming: NonNullable<RoundView['interactiveInputs']>,
+): RoundView['interactiveInputs'] {
+  if (!prior?.length) return incoming;
+  const merged = [...prior];
+  const indices = new Map(prior.map((input, index) => [input.id, index]));
+  for (const input of incoming) {
+    const index = indices.get(input.id);
+    if (index === undefined) {
+      indices.set(input.id, merged.length);
+      merged.push(input);
+    } else {
+      merged[index] = input;
+    }
+  }
+  return merged;
+}
+
 /**
  * 把运行时当前轮并入落盘历史
  *
@@ -196,9 +216,29 @@ export function mergeLiveRound(history: RoundView[], live?: PendingLiveRound): R
     },
     existing?.status ?? 'pending',
   );
-  if (existing?.changedFiles) {
-    // 条件展开：缺省时不多出 undefined 键（与 toRoundView 的 origin 同款，供形状断言）
-    view = { ...view, changedFiles: existing.changedFiles };
+  if (existing) {
+    // toRoundView 只表达运行时增量；live 未携带的持久字段不能用 undefined 覆盖 existing。
+    // 典型：ask 回答已落盘后续跑，replay+live 重建若丢掉 interactiveInputs，问答行即时消失。
+    view = {
+      ...view,
+      createdAt: existing.createdAt,
+      // undefined = 本流没带事件，保留盘上；数组（含空数组）= 调用方已构造完整投影，按 live 替换。
+      processEvents: live.processEvents ?? existing.processEvents,
+      interactiveInputs:
+        live.interactiveInputs === undefined
+          ? existing.interactiveInputs
+          : mergeInteractiveInputs(existing.interactiveInputs, live.interactiveInputs),
+      // 仅 undefined 表示「本流尚无正文」；空串是显式撤回/清空，不得复活旧 assistantMessage。
+      assistantMessage:
+        live.streamingText === undefined ? existing.assistantMessage : view.assistantMessage,
+    };
+    if (existing.assistantLog !== undefined) view.assistantLog = existing.assistantLog;
+    if (existing.completedAt !== undefined) view.completedAt = existing.completedAt;
+    if (existing.evidence !== undefined) view.evidence = existing.evidence;
+    if (existing.changedFiles) {
+      // 条件展开：缺省时不多出 undefined 键（与 toRoundView 的 origin 同款，供形状断言）
+      view.changedFiles = existing.changedFiles;
+    }
   }
   if (idx < 0) return [...history, view];
   const next = [...history];

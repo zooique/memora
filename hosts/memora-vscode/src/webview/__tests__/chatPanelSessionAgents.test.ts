@@ -509,6 +509,70 @@ describe('E4 批 2 · 切换 = 换绑显示源（不换实例、不关闭旧实�
     expect(provider.getCurrentAgent()).toBe(agentA);
     expect(factory).toHaveBeenCalledTimes(2);
   });
+
+  it('快速切换：晚完成的旧导航不得覆盖新导航的绑定与回放', async () => {
+    const currentId = '2026-11-06-current';
+    const agentCurrent = sessionAgent(currentId);
+    const agentA = sessionAgent('2026-11-06-a');
+    const agentB = sessionAgent('2026-11-06-b');
+    const { provider, cast } = setupPanel({ [currentId]: agentCurrent }, [currentId]);
+    let resolveA!: (agent: Agent) => void;
+    let resolveB!: (agent: Agent) => void;
+    const gateA = new Promise<Agent>((resolve) => (resolveA = resolve));
+    const gateB = new Promise<Agent>((resolve) => (resolveB = resolve));
+    const factory = vi.fn(async (_path: string, sid: string) =>
+      sid === '2026-11-06-a' ? gateA : gateB,
+    );
+    provider.setAgentFactory(factory);
+    const replay = vi.fn(() => true);
+    (provider as unknown as { replaySession: typeof replay }).replaySession = replay;
+
+    const first = provider.switchToSession('2026-11-06-a');
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledWith('/mock/workspace', '2026-11-06-a'));
+    const second = provider.switchToSession('2026-11-06-b');
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledWith('/mock/workspace', '2026-11-06-b'));
+
+    resolveB(agentB);
+    await second;
+    expect(cast._currentSessionId).toBe('2026-11-06-b');
+    expect(provider.getCurrentAgent()).toBe(agentB);
+
+    resolveA(agentA);
+    await first;
+    expect(cast._currentSessionId).toBe('2026-11-06-b');
+    expect(provider.getCurrentAgent()).toBe(agentB);
+    expect(replay).toHaveBeenCalledTimes(1);
+  });
+
+  it('新导航失败后旧导航才成功：不得把失败请求回滚到待装配的 A，也不得让 A 迟到提交', async () => {
+    const currentId = '2026-11-06-current';
+    const agentCurrent = sessionAgent(currentId);
+    const agentA = sessionAgent('2026-11-06-a');
+    const { provider, cast } = setupPanel({ [currentId]: agentCurrent }, [currentId]);
+    let resolveA!: (agent: Agent) => void;
+    let rejectB!: (err: Error) => void;
+    const gateA = new Promise<Agent>((resolve) => (resolveA = resolve));
+    const gateB = new Promise<Agent>((_resolve, reject) => (rejectB = reject));
+    const factory = vi.fn(async (_path: string, sid: string) =>
+      sid === '2026-11-06-a' ? gateA : gateB,
+    );
+    provider.setAgentFactory(factory);
+
+    const first = provider.switchToSession('2026-11-06-a');
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledWith('/mock/workspace', '2026-11-06-a'));
+    const second = provider.switchToSession('2026-11-06-b');
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledWith('/mock/workspace', '2026-11-06-b'));
+
+    rejectB(new Error('assembly failed'));
+    await second;
+    expect(cast._currentSessionId).toBe(currentId);
+    expect(provider.getCurrentAgent()).toBe(agentCurrent);
+
+    resolveA(agentA);
+    await first;
+    expect(cast._currentSessionId).toBe(currentId);
+    expect(provider.getCurrentAgent()).toBe(agentCurrent);
+  });
 });
 
 describe('E4 批 3 · 后台任务条随切换会话重投影（BGTASK-SWITCH-REPUSH-1）', () => {

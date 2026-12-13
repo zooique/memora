@@ -32,6 +32,11 @@ export interface HostedSeatDeps {
   assembleAgent: (sessionId: string) => Promise<void>;
   /** 回放指定会话到绑定它的视图 */
   replaySession: (sessionId: string) => void;
+  /** 输入框润色（角色风格读取与结果投递均固定助手会话） */
+  polishInput: (
+    msg: Extract<WebviewToExtensionMessage, { type: 'polish_input' }>,
+    sessionId: string,
+  ) => Promise<void>;
   /** 同一条输入判据链（目标 = 助手会话） */
   handleInput: (
     msg: Extract<WebviewToExtensionMessage, { type: 'input' }>,
@@ -179,6 +184,12 @@ export function createHostedSeat(deps: HostedSeatDeps): HostedSeat {
     if (msg.type === 'clear_pending_queue' || msg.type === 'remove_pending_item') {
       // 助手窗是气泡级取景，不渲染待发送插话区 ⇒ 这两类上行无承载对象，显式忽略
       // （若将来渲染，须按助手会话投递，不能转给 forward——那会作用到侧栏会话）
+      return;
+    }
+    if (msg.type === 'polish_input') {
+      // 润色的角色风格与回执都必须取助手会话；forward 会读侧栏当前会话（串窗）。
+      const sid = resolveSessionId();
+      if (sid) return deps.polishInput(msg, sid);
       return;
     }
     if (msg.type === 'image_pick_request' || msg.type === 'image_ingest') {

@@ -359,6 +359,23 @@ describe('6.0.0 步 2 验收：会话清单拆文件', () => {
     expect(store.getRoundIds(sessionId)).toEqual(['r1', 'r2', 'r4']);
   }, 20_000);
 
+  it('⑥b 新鲜未封口尾行：拒绝追加且不污染内存/磁盘，等待静置后可恢复', () => {
+    const sessionId = '2026-11-17-torn-busy';
+    mkdirSync(join(memoraDir(ws), 'sessions'), { recursive: true });
+    writeFileSync(
+      sessionFile(ws, sessionId),
+      JSON.stringify({ sessionId, meta: { sessionId, updatedAt: '2026-11-17T00:00:00.000Z' } }),
+      'utf8',
+    );
+    const journal = roundsFile(ws, sessionId);
+    writeFileSync(journal, 'r1\nr2\nr3-hal', 'utf8');
+    const store = reopen(ws);
+
+    expect(() => store.appendRoundId(sessionId, 'r4')).toThrow(/未封口尾行/);
+    expect(readFileSync(journal, 'utf8')).toBe('r1\nr2\nr3-hal');
+    expect(store.getRoundIds(sessionId)).toEqual(['r1', 'r2']);
+  });
+
   it('⑦ 只有 journal 没有 JSON ⇒ 追加时补出会话实体，否则这些轮在扫描面永不出现', () => {
     const sessionId = '2026-11-17-journal-only';
     mkdirSync(join(memoraDir(ws), 'sessions'), { recursive: true });

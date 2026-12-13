@@ -18,7 +18,7 @@ vi.mock('vscode', () => ({
   },
 }));
 
-import { configProblem, resolveTransportMode } from '../mcp/mcpConfigGuard.js';
+import { configProblem, indexValidConfigs, resolveTransportMode } from '../mcp/mcpConfigGuard.js';
 import type { McpServerConfig } from '../mcp/connectionManager.js';
 
 /**
@@ -30,6 +30,37 @@ import type { McpServerConfig } from '../mcp/connectionManager.js';
 function config(patch: Partial<McpServerConfig>): McpServerConfig {
   return { name: 'srv', ...patch };
 }
+
+describe('indexValidConfigs 日志脱敏', () => {
+  it('非法 HTTP / stdio 配置不把 Authorization 与 env 密钥写进日志', () => {
+    const warn = vi.fn();
+    const logger = { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    indexValidConfigs(
+      [
+        {
+          name: 'bad-http',
+          transport: 'http',
+          url: 'https://example.com/mcp',
+          command: 'node',
+          headers: { Authorization: 'Bearer SUPER-SECRET-TOKEN' },
+        } as McpServerConfig,
+        {
+          name: 'bad-stdio',
+          env: { API_KEY: 'ENV-SECRET-TOKEN' },
+        } as McpServerConfig,
+      ],
+      logger,
+    );
+
+    const output = warn.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(output).toContain('bad-http');
+    expect(output).toContain('bad-stdio');
+    expect(output).not.toContain('SUPER-SECRET-TOKEN');
+    expect(output).not.toContain('ENV-SECRET-TOKEN');
+    expect(output).not.toContain('Authorization');
+    expect(output).not.toContain('API_KEY');
+  });
+});
 
 describe('resolveTransportMode（缺省值单点）', () => {
   it('缺省 / null ⇒ stdio（老配置零迁移）', () => {

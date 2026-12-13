@@ -687,7 +687,9 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // （2026-11-27，与安全页卡片同款既有令牌，未新造颜色；机械实测同步）。
     // 104：每轮文件改动清单（chatStyles 的 .round-changed-files）顶部各分隔线引
     // var(--line-dashed) +1（2026-11-29，与既有分隔线同款令牌，未新造颜色；机械实测同步）。
-    'line-': 104, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
+    // 103：删除已无 DOM 消费的旧 clarify 平铺输入行样式，其中一条 var(--line-solid)
+    // 随死代码退役（2026-12-12，ask_user 统一内联多题卡；机械实测同步）。
+    'line-': 103, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
     //             var(--line-solid) +1 ⇒ 79→80（UI-STATUS-DIVIDE-1，与
     //             `.context-ring__injection` 同一既有令牌，未新造颜色）；
     //             实数经 scripts/count-token-refs.mjs 实锤同步。

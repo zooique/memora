@@ -20,10 +20,16 @@ import { createHostedSeat, type HostedSeatDeps } from '../hostedSeat.js';
 /** 替身：只记录调用目标，不碰真实会话 / webview */
 function makeDeps(assistantSid: string | undefined = 'assistant-1'): {
   deps: HostedSeatDeps;
-  calls: { attach: unknown[][]; forward: unknown[][]; refreshActivity: number };
+  calls: {
+    attach: unknown[][];
+    polish: unknown[][];
+    forward: unknown[][];
+    refreshActivity: number;
+  };
 } {
   const calls = {
     attach: [] as unknown[][],
+    polish: [] as unknown[][],
     forward: [] as unknown[][],
     refreshActivity: 0,
   };
@@ -34,6 +40,9 @@ function makeDeps(assistantSid: string | undefined = 'assistant-1'): {
     createAssistantSession: async () => true,
     assembleAgent: async () => {},
     replaySession: () => {},
+    polishInput: async (msg, sid) => {
+      calls.polish.push([msg, sid]);
+    },
     handleInput: async () => {},
     attachImagesFrom: (msg, sid) => calls.attach.push([msg, sid]),
     forward: (msg) => calls.forward.push([msg]),
@@ -78,6 +87,19 @@ describe('DISPATCH-CARD-HOSTED-READY-1 · 助手窗 ready 必 force 补推首份
     const seat = createHostedSeat(deps);
     await seat.handleReady();
     expect(calls.refreshActivity).toBe(1);
+  });
+});
+
+describe('HOSTED-POLISH-TARGET-1 · 助手窗润色按来源会话定向', () => {
+  it('polish_input → polishInput(助手会话)，不读取侧栏当前会话、不 forward', () => {
+    const { deps, calls } = makeDeps();
+    const seat = createHostedSeat(deps);
+    const msg = { type: 'polish_input', text: '润色这段', requestId: 'view-1' } as const;
+
+    void seat.handleMessage(msg);
+
+    expect(calls.polish).toEqual([[msg, 'assistant-1']]);
+    expect(calls.forward).toEqual([]);
   });
 });
 
