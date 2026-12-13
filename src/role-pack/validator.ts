@@ -624,7 +624,7 @@ function validateManifestTools(toolsNode: unknown, issues: RolePackValidationIss
       });
     }
 
-    // ── parameters：object + properties 非空 + required ⊂ properties ──
+    // ── parameters：type=object + properties 是对象（允许 `{}`）+ required ⊂ properties ──
     const parameters = record['parameters'];
     if (typeof parameters !== 'object' || parameters === null || Array.isArray(parameters)) {
       issues.push({
