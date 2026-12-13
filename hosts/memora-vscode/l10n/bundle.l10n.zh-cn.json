@@ -1015,6 +1015,7 @@
   "{0} blocked": "含拦截 {0}",
   "Search source: {0}": "搜索来源：{0}",
   "Results: {0}": "结果条数：{0}",
+  "Search failed (no results produced)": "搜索失败（未产出结果）",
   "Process trace": "过程轨迹",
   "Memories added": "已沉淀",
   "Background wrap-up": "后台任务收尾",

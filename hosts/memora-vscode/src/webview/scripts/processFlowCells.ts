@@ -841,6 +841,11 @@ export function createProcessFlowCells(deps: ProcessFlowCellsDeps): ProcessFlowC
    * 纯文本构建（textContent，防注入）：端点 / 条数 / 命中标题各占一行，标题行前导圆点。
    * 标题**不做可点链接**——内核证据面只留净化后的标题文本，无 URL 可锚。
    * 零结果（count=0）照渲染——「没搜到」与「搜到了但不对」同为归因现场。
+   *
+   * 失败（`degraded`）时**不渲染条数行**：内核已把降级记录排除出 `count`/`titles`
+   * （失败通知不是搜索结果），故 `count = 0` 在这里的含义是「没有可用结果」，
+   * 若照旧渲染成 `Results: 0` 会被读成「搜到了 0 条」= 把失败说成真零命中。
+   * 两者结论相反，必须用不同行区分（`K4-OBS-1 ②` 载体拍板）。
    */
   function renderSearchEvidenceBlock(ev: WebSearchEvidence): HTMLElement {
     const box = document.createElement('div');
@@ -851,7 +856,8 @@ export function createProcessFlowCells(deps: ProcessFlowCellsDeps): ProcessFlowC
       box.appendChild(d);
     };
     if (ev.payload.endpoint) addLine(l10n.t('Search source: {0}', ev.payload.endpoint));
-    addLine(l10n.t('Results: {0}', String(ev.payload.count)));
+    if (ev.payload.degraded) addLine(l10n.t('Search failed (no results produced)'));
+    else addLine(l10n.t('Results: {0}', String(ev.payload.count)));
     for (const title of ev.payload.titles) addLine(`· ${title}`);
     return box;
   }

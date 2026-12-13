@@ -14300,6 +14300,60 @@ describe('web_search 裁决证据（evidence 随 RoundView / 收场消息透传�
     expect(document.querySelector('.round-block__search-evidence')).toBeNull();
   });
 
+  it('失败证据（degraded）不渲染条数行：失败不得被读成「搜到 0 条」（K4-OBS-1 ② 载体拍板）', () => {
+    mountChatView();
+    dispatchReplay(
+      makeRound({
+        id: 'round-degraded',
+        user: { content: '搜索失败', ts: 't1' },
+        assistantMessage: { content: '搜索未完成', ts: 't9' },
+        processEvents: wsEvents('w1', 'A', '（网络搜索暂不可用）', 2),
+        evidence: [
+          {
+            type: 'web_search_result',
+            ts: 't2',
+            meetingRound: false,
+            // 内核失败形态：降级记录不进 count/titles，另置 degraded（count=0 单看会被读成真零命中）
+            payload: { toolCallId: 'w1', query: 'A', count: 0, titles: [], degraded: true },
+          },
+        ],
+      }),
+    );
+    const block = document
+      .querySelector<HTMLElement>('.round-block__tool[data-tool-call-id="w1"]')
+      ?.querySelector<HTMLElement>('.round-block__search-evidence');
+    expect(block).not.toBeNull();
+    expect(block!.textContent).toContain('Search failed (no results produced)');
+    // 关键断言：失败与「真零命中」在归因里结论相反，不得渲染成同一个条数行
+    expect(block!.textContent).not.toContain('Results:');
+  });
+
+  it('真零命中证据照渲染条数行（无 degraded = 没搜到，与失败不同形）', () => {
+    mountChatView();
+    dispatchReplay(
+      makeRound({
+        id: 'round-zero',
+        user: { content: '冷门查询', ts: 't1' },
+        assistantMessage: { content: '没搜到', ts: 't9' },
+        processEvents: wsEvents('w1', 'A', '（未找到）', 2),
+        evidence: [
+          {
+            type: 'web_search_result',
+            ts: 't2',
+            meetingRound: false,
+            payload: { toolCallId: 'w1', query: 'A', count: 0, titles: [] },
+          },
+        ],
+      }),
+    );
+    const block = document
+      .querySelector<HTMLElement>('.round-block__tool[data-tool-call-id="w1"]')
+      ?.querySelector<HTMLElement>('.round-block__search-evidence');
+    expect(block).not.toBeNull();
+    expect(block!.textContent).toContain('Results: 0');
+    expect(block!.textContent).not.toContain('Search failed');
+  });
+
   it('旧轮（证据无 toolCallId）回退 query 游标：同一 query 多次搜索按行序一一配对（不后者覆盖前者）', () => {
     mountChatView();
     dispatchReplay(

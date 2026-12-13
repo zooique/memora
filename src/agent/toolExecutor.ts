@@ -49,7 +49,7 @@ import type { AgentEventMap } from '@/utils/eventEmitter.js';
 import type { RegisterWorkReason } from '@/agent/managers/workProjection.js';
 import type { MemoryInspector } from '@/agent/managers/memoryInspector.js';
 import type { IWebSearchProvider } from '@/web-search/types.js';
-import { safeSearch } from '@/web-search/webSearchProvider.js';
+import { WEB_SEARCH_DEGRADED_TITLE, safeSearch } from '@/web-search/webSearchProvider.js';
 import type { IFetchProvider } from '@/web-fetch/types.js';
 import { safeFetch } from '@/web-fetch/webFetchProvider.js';
 import { isLoginWallPage } from '@/web-fetch/loginWall.js';
@@ -116,6 +116,16 @@ export interface WebSearchExecInfo {
   count: number;
   /** 结果标题（净化 + 截断后，最多 WEB_SEARCH_EVIDENCE_MAX_TITLES 条） */
   titles: string[];
+  /**
+   * 本次搜索**失败**（`safeSearch` 降级记录承载），值恒 `true` 且单向
+   *
+   * 与 `count` / `titles` 的分工：降级记录是失败通知、不是结果，故置位时 `count` 归 `0`、
+   * `titles` 归空——`count` 只回答「搜到几条真结果」，失败原因不占条数位（否则 UI 上的
+   * `Results: N` 会把失败渲染成命中）。
+   * **可选且缺省不写**：旧持久化轮次的证据无此字段，消费方不得据此反推「当时成功」，
+   * 只能按「未标记」处理（保不带伤——历史轮不因新字段改变渲染）。
+   */
+  degraded?: true;
 }
 
 /**
@@ -1724,18 +1734,30 @@ export class ToolExecutor {
         // 搜索来源（降级透出 + 观测留痕同源）：同批次结果来自同一后端，取首条 endpoint
         const endpoint = results[0]?.endpoint;
         // 观测留痕（SEARCH-QUALITY-1 P1-1）：执行事实镜像给 loop 落裁决证据轨。
-        // 在空结果分支**之前**发射——零结果（count=0）是「没搜到」的归因现场，不静默跳过；
-        // safeSearch 降级页按原样记录（title 即「网络搜索暂不可用」）= 诚实镜像 LLM 实际所得。
+        // 在空结果分支**之前**发射——零结果（count=0）是「没搜到」的归因现场，不静默跳过。
+        //
+        // 失败分流（`K4-OBS-1 ②` 载体拍板：模型面走降级行、证据面走结构化标记）：
+        // `safeSearch` 失败时返回**单条降级记录**，title 恒为 `WEB_SEARCH_DEGRADED_TITLE`。
+        // 它是失败通知、不是搜索结果 ⇒ **不计入 count/titles**——`count` 在证据面是
+        // 「搜到几条」的结构化语义，宿主据此渲染 `Results: N`，把降级记录计作 1 条等于
+        // 在 UI 上把「搜索失败」渲染成「搜到 1 条」（与 `K4-SEARCH-FAIL-AS-EMPTY-1` 同族的
+        // 谎报，位点在宿主证据面而非模型面）。故降级时 count 归 0、titles 归空，失败另以
+        // `degraded` 表达；判据只认常量（唯一真源），不比对中文散文的其他片段。
+        // 模型可见面不受本分流影响：results 原样走下方渲染，降级文案照达模型。
         // query 与 titles 同净化标准（stripControlChars 剥控制字符——落盘证据面不进原始
         // 控制字符；长度已由 WEB_SEARCH_QUERY_MAX_LEN 校验管，不重复钳制）
+        const degraded = results[0]?.title === WEB_SEARCH_DEGRADED_TITLE;
         this.searchResultObserver?.({
           toolCallId,
           query: stripControlChars(query),
           endpoint,
-          count: results.length,
-          titles: results
-            .slice(0, WEB_SEARCH_EVIDENCE_MAX_TITLES)
-            .map((r) => sanitizeExternalText(r.title, WEB_SEARCH_RESULT_MAX_LEN)),
+          count: degraded ? 0 : results.length,
+          titles: degraded
+            ? []
+            : results
+                .slice(0, WEB_SEARCH_EVIDENCE_MAX_TITLES)
+                .map((r) => sanitizeExternalText(r.title, WEB_SEARCH_RESULT_MAX_LEN)),
+          ...(degraded ? { degraded: true as const } : {}),
         });
         if (results.length === 0) {
           return `（未找到与 "${query}" 相关的搜索结果）`;

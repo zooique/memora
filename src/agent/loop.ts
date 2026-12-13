@@ -3667,6 +3667,9 @@ export class AgentLoop {
         endpoint: info.endpoint,
         count: info.count,
         titles: info.titles,
+        // 失败标记透传（可选 · 缺省不写字段 = 旧载荷形态逐字不变）：降级时 count 已归 0、
+        // titles 已空，本字段是「这个 0 是失败、不是真零命中」的唯一判据
+        ...(info.degraded ? { degraded: true as const } : {}),
       },
     });
   }

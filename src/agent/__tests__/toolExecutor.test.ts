@@ -1457,9 +1457,11 @@ describe('工具执行器（6 个工具）', () => {
       expect(seen[0]).toMatchObject({ query: '冷门词', count: 0, titles: [] });
       // 空数组无首条 → endpoint 缺省（零结果时提供方不打标，与 provider 形状一致）
       expect(seen[0]!.endpoint).toBeUndefined();
+      // 真零命中**不带** degraded：否则「没搜到」与「搜索坏了」又被压成同形（② 载体拍板的反向侧）
+      expect(seen[0]!.degraded).toBeUndefined();
     });
 
-    it('safeSearch 降级页按原样记录（失败也留痕 = 诚实镜像 LLM 实际所得）', async () => {
+    it('失败不占条数位：降级记录不计入 count/titles，另以 degraded 标记（失败 ≠ 搜到 1 条）', async () => {
       const failing: IWebSearchProvider = {
         search: vi.fn().mockRejectedValue(new Error('ENOTFOUND')),
       };
@@ -1467,12 +1469,15 @@ describe('工具执行器（6 个工具）', () => {
       const seen: WebSearchExecInfo[] = [];
       exec.setSearchResultObserver((info) => seen.push(info));
 
-      await exec.execute('web_search', JSON.stringify({ query: 'Q' }));
+      const out = await exec.execute('web_search', JSON.stringify({ query: 'Q' }));
 
-      // 降级页 title「网络搜索暂不可用」原样入 titles（不粉饰为「无结果」）
+      // 模型可见面不变：降级文案照达模型，且不得冒充「未找到」（K4-SEARCH-FAIL-AS-EMPTY-1 已封口）
+      expect(out).toContain('网络搜索暂不可用');
+      expect(out).not.toContain('未找到');
+      // 证据面：count 的语义是「搜到几条真结果」。降级记录是失败通知，计 1 条会让宿主
+      // 渲染 `Results: 1` = 在 UI 上把失败说成命中；故 count 归 0、titles 归空、另置 degraded
       expect(seen).toHaveLength(1);
-      expect(seen[0]).toMatchObject({ query: 'Q', count: 1 });
-      expect(seen[0]!.titles[0]).toContain('网络搜索暂不可用');
+      expect(seen[0]).toMatchObject({ query: 'Q', count: 0, titles: [], degraded: true });
     });
 
     it('未注入 provider：NOT_AVAILABLE 路径不发射（无执行即无事实）', async () => {

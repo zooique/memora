@@ -258,6 +258,27 @@ describe('AgentLoop · 裁决证据写点', () => {
     expect(payload?.endpoint).toBeUndefined();
     // toolCallId 缺省 = 调用方未透传（旧轮/纯单测）→ 证据不带 ID，宿主回退 query 启发式（保不带伤）
     expect(payload?.toolCallId).toBeUndefined();
+    // degraded 缺省 = 真零命中（不是失败）→ 载荷形态与旧版逐字一致，不为「没标记」另造 false
+    expect(payload?.degraded).toBeUndefined();
+    expect('degraded' in (payload ?? {})).toBe(false);
+  });
+
+  it('web_search 留痕：失败搜索透传 degraded 且不占条数位（count=0 + degraded 单向标记）', () => {
+    const collected: RoundEvidenceEvent[] = [];
+    const loop = new AgentLoop({
+      provider: mockMultiTurnProvider([[]]),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn().mockResolvedValue('ok'),
+    });
+    loop.appendRoundEvidence = (ev) => collected.push(ev);
+
+    loop.recordWebSearchEvidence({ query: 'Q', count: 0, titles: [], degraded: true });
+
+    const first = collected[0];
+    const payload = first?.type === 'web_search_result' ? first.payload : undefined;
+    // 失败 = count 0 + degraded true。二者缺一即为另一格语义（单 count=0 会被读成真零命中）
+    expect(payload).toMatchObject({ query: 'Q', count: 0, titles: [], degraded: true });
+    expect(payload?.endpoint).toBeUndefined();
   });
 
   it('记忆命中留痕：recordMemoryHitsEvidence 产 memory_hits 证据（重放可重建的落盘副本，MEM-EVENT-3）', () => {
