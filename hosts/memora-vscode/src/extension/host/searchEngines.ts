@@ -186,44 +186,56 @@ export async function probeSearchEngine(
   cfg: CustomSearchEngineConfig,
   query: string = PROBE_QUERY,
 ): Promise<SearchEngineTestResult> {
+  // 主策略的失败**先存后用**，不当作致命终点（见下方差分段的两条理由）
+  let primaryError: Error | null = null;
+  let results: SearchResult[] = [];
   try {
-    const results = await probeWithStrategy(cfg, cfg.parseStrategy, query);
-    if (results.length > 0) {
-      return {
-        engineName: cfg.name,
-        ok: true,
-        count: results.length,
-        sample: results
-          .slice(0, 3)
-          .map((r) => ({ title: r.title, url: r.url, snippet: r.snippet })),
-      };
-    }
-    // 0 命中差分：换其余宿主策略复探同一 URL，能解析出 ⇒ 策略错配（拦）
-    for (const alt of HOST_PARSE_STRATEGIES.filter((s) => s !== cfg.parseStrategy)) {
-      const altResults = await probeWithStrategy(cfg, alt, query);
-      if (altResults.length > 0) {
-        return {
-          engineName: cfg.name,
-          ok: false,
-          count: 0,
-          error: vscode.l10n.t(
-            'Strategy "{0}" parsed no results, but "{1}" did — please switch the parse strategy',
-            cfg.parseStrategy,
-            alt,
-          ),
-        };
-      }
-    }
-    // 所有策略都 0 命中：管线可达、内容层无命中 ⇒ 放行（count=0 由 UI 明示）
-    return { engineName: cfg.name, ok: true, count: 0, sample: [] };
+    results = await probeWithStrategy(cfg, cfg.parseStrategy, query);
   } catch (err) {
+    primaryError = err instanceof Error ? err : new Error(String(err));
+  }
+  if (results.length > 0) {
     return {
       engineName: cfg.name,
-      ok: false,
-      count: 0,
-      error: err instanceof Error ? err.message : String(err),
+      ok: true,
+      count: results.length,
+      sample: results.slice(0, 3).map((r) => ({ title: r.title, url: r.url, snippet: r.snippet })),
     };
   }
+  // 0 命中差分：换其余宿主策略复探同一 URL，能解析出 ⇒ 策略错配（拦）
+  //
+  // 两条纪律（2026-12-13 补，`HOST-PROBE-ABORT-1`）：
+  //   ① **主策略抛错也要进差分**：内核在「所有端点失败」时抛聚合错误（`K4-SEARCH-FAIL-AS-EMPTY-1`），
+  //      而策略错配的现场恰恰就是「主策略解析不出来」——把它当终点会把「配错策略」误诊成
+  //      「所有端点都失败」，用户拿到的是一句不可行动的报错。
+  //   ② **差分的每一次复探都必须吞掉自身异常**：某个候选策略解析不了（JSON 体喂 RSS 解析器等）
+  //      是这一策略的结论，不是整个探测的结论。
+  for (const alt of HOST_PARSE_STRATEGIES.filter((s) => s !== cfg.parseStrategy)) {
+    let altResults: SearchResult[] = [];
+    try {
+      altResults = await probeWithStrategy(cfg, alt, query);
+    } catch {
+      continue; // 该策略对这份响应解析不出来 ⇒ 换下一个，不是探测失败
+    }
+    if (altResults.length > 0) {
+      return {
+        engineName: cfg.name,
+        ok: false,
+        count: 0,
+        error: vscode.l10n.t(
+          'Strategy "{0}" parsed no results, but "{1}" did — please switch the parse strategy',
+          cfg.parseStrategy,
+          alt,
+        ),
+      };
+    }
+  }
+  // 所有策略都 0 命中：主策略是**真失败**（抛错且差分也救不回）⇒ 如实报失败；
+  // 否则管线可达、内容层无命中 ⇒ 放行（count=0 由 UI 明示）
+  if (primaryError !== null) {
+    return { engineName: cfg.name, ok: false, count: 0, error: primaryError.message };
+  }
+  return { engineName: cfg.name, ok: true, count: 0, sample: [] };
 }
 
 // ─── 结构化结果解析（与内核 HTML 解析零重叠）───
