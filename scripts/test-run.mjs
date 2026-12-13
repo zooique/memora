@@ -43,6 +43,7 @@ import {
   describeHolder,
   probe,
 } from './lib/gateLock.mjs';
+import { STEP_TIMEOUT_MS, waitForChild } from './lib/stepTimeout.mjs';
 
 /** vitest 入口（直接跑 mjs，不依赖 PATH 解析，避免 shell 层差异） */
 const VITEST = join(REPO_ROOT, 'node_modules', 'vitest', 'vitest.mjs');
@@ -99,6 +100,15 @@ const allowConcurrent =
 /**
  * 启动真实 vitest（stdio 继承：输出与旧脚本逐字一致）
  *
+ * **超时必结算**（`GATE-STEP-TIMEOUT-NO-SETTLE-1`）：旧实现只听 `exit`，从不设上限——
+ * vitest 若挂死（本机实锤：一棵 `test-run host` 树在 CPU 归零后挂了 2 小时+），
+ * 本包装进程随之永不退出，而它持有的锁心跳照刷 ⇒ 锁永不过期 ⇒ 之后所有门禁与
+ * `npm test` 被永久拒绝，拒绝文案还写着「正在运行」。现与门禁共用
+ * `scripts/lib/stepTimeout.mjs` 的同一条语义与同一个阈值（判据不分叉）。
+ *
+ * 超时**不是**用例红：退出码非零（不得冒充绿），但文案必须说清「没跑完」，
+ * 免得被读成「代码坏了」而喂出「红了先重跑」的习惯。
+ *
  * @returns {void}
  */
 function runVitest() {
@@ -111,13 +121,27 @@ function runVitest() {
     stdio: 'inherit',
     env: process.env,
   });
-  child.on('exit', (code, signal) => {
+  waitForChild(child, {
+    timeoutMs: STEP_TIMEOUT_MS,
+    onTimeout: () => {
+      console.error(
+        `\n[test-run] ⏱ 超时（>${Math.round(STEP_TIMEOUT_MS / 1000)}s 未跑完），已强制终止整棵进程树。` +
+          '\n[test-run] 这是「没跑完」，不是用例红——结论不可用。重跑前先查它卡在哪个文件，' +
+          '以及有无脱离进程树的残留 vitest 仍在占 CPU。',
+      );
+    },
+  }).then((outcome) => {
+    if (outcome.timedOut === true) {
+      process.exitCode = 1;
+      return;
+    }
+    if (outcome.error) {
+      console.error(`[test-run] 启动 vitest 失败：${outcome.error.message}`);
+      process.exitCode = 1;
+      return;
+    }
     // 被信号终止时 code 为 null：按失败处理（不把「没跑完」伪装成绿）
-    process.exitCode = code ?? (signal ? 1 : 0);
-  });
-  child.on('error', (err) => {
-    console.error(`[test-run] 启动 vitest 失败：${err.message}`);
-    process.exitCode = 1;
+    process.exitCode = outcome.code ?? (outcome.signal ? 1 : 0);
   });
 }
 

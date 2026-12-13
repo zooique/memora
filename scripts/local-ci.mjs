@@ -73,6 +73,7 @@ import {
   describeHolder,
   probe as probeGateLock,
 } from './lib/gateLock.mjs';
+import { STEP_TIMEOUT_MS, waitForChild } from './lib/stepTimeout.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -111,7 +112,8 @@ const argOf = (key) => {
   return hit ? hit.slice(key.length + 3) : undefined;
 };
 
-const STEP_TIMEOUT_MS = 15 * 60 * 1000; // 单步 15 分钟上限，防挂死
+// 单步超时值来自 `scripts/lib/stepTimeout.mjs`（唯一真源，与 `test-run` 共用同一个阈值与
+// 同一个「超时必须结算」语义）。此处**不**再本地定义——两处各写一个阈值就是判据分叉。
 
 /**
  * 步骤定义 —— **全库唯一定义处**（钩子只传 `--preset`，不得在别处复制这份清单）
@@ -187,6 +189,19 @@ const ALL_STEPS = [
     name: '测试互斥锁矩阵自检（令牌继承 / 双泄漏接管 / 单文件豁免 / 豁免口子反例）',
     holdsTestLock: false,
     cmd: 'node scripts/verify-test-lock.mjs',
+    cwd: ROOT,
+    required: true,
+    presets: ['fast', 'full'],
+  },
+  // 步骤超时自检（`GATE-STEP-TIMEOUT-NO-SETTLE-1`）：钉住「超时必须自己结算」——
+  // 旧实现超时只杀树不结算，`close` 不到即永挂，锁心跳照刷 ⇒ 锁永不过期（实锤 133 分钟）。
+  // 三条：超时必结算且必杀树 / 正常退出不误判 / **exit 先到而 close 不到也必须结算**
+  // （第三条是实锤现场的形状：孙进程被重生父后握着管道，`taskkill /T` 够不到它）。
+  {
+    id: 'step-timeout:verify',
+    name: '步骤超时自检（超时必结算 / 正常退出不误判 / 管道被占也必须结算）',
+    holdsTestLock: false,
+    cmd: 'node scripts/verify-step-timeout.mjs',
     cwd: ROOT,
     required: true,
     presets: ['fast', 'full'],
@@ -760,85 +775,78 @@ function extractStats(text) {
 }
 
 /**
- * 杀**整棵进程树**，而非只杀 shell。
+ * 跑单个步骤 —— **必定结算**（`GATE-STEP-TIMEOUT-NO-SETTLE-1`）
  *
- * 为什么不能只 `child.kill()`：本脚本以 `shell: true` 启动，`child.pid` 是 shell 的 pid；
- * shell 被杀后，它拉起的 `npm` / `vitest` **孙进程仍活着**（孤儿/僵尸，继续吃 CPU 与端口）。
- * 平台分派：
- *   - Windows：`taskkill /PID <pid> /T /F`（/T 杀树、/F 强制）
- *   - POSIX：spawn 时 `detached: true` 建立独立进程组，再 `process.kill(-pid)` 打整组
+ * 旧实现只在 `close` / `error` 上 `resolve`，超时处理器只杀树不结算 ⇒ 一种必然的挂死：
+ * 子进程退出但管道被「被重生父的孙进程」握着时 `close` 永不到来 ⇒ 该步永挂 ⇒ 门禁永不退出
+ * ⇒ 锁心跳照刷 ⇒ 锁永不过期（现场：`pid 23448` 挂 133 分钟、CPU 1.28s、零后代）。
+ * 现改为委托 `scripts/lib/stepTimeout.mjs`（与 `test-run` 共用同一语义），三件事由它保证：
+ * 超时必结算、`exit` 先到也结算、杀树只是副作用。
+ *
+ * 结论口径（不带伤）：`timedOut` 的步骤**既不是 PASS 也不是「用例红」**——它是「没跑完」，
+ * 故判定为失败（required ⇒ exit 1）但**文案必须说清是超时**，不让它冒充红，也不让它冒充绿。
  */
-function killTree(child) {
-  if (child.pid === undefined) return;
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-  } else {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      // 进程组已消失（子进程先退）——退化为杀 shell 本身
-    }
-  }
-  try {
-    child.kill('SIGKILL');
-  } catch {
-    // 已退出
-  }
-}
-
-function runStep(step, index, total) {
-  return new Promise((resolve) => {
-    const started = Date.now();
-    const chunks = [];
-    const child = spawn(step.cmd, {
-      cwd: step.cwd,
-      shell: true,
-      // 非 Windows：建独立进程组，供 killTree 打整组（Windows 走 taskkill /T，无需此位）
-      detached: process.platform !== 'win32',
-      // 令牌注入**在 spawn 单点做**，覆盖全部步骤（含二级宿主自动生成的步骤）——
-      // 遍历步骤再逐个拼 env 需要人记得加，漏配的后果是门禁自己的测试步骤被锁拒绝（新假红）。
-      // 放在最后：覆盖调用方环境里可能存在的陈旧令牌。
-      env: {
-        ...process.env,
-        FORCE_COLOR: '0',
-        NO_COLOR: '1',
-        ...(step.env ?? {}),
-        [TOKEN_ENV]: gateToken,
-      },
-    });
-    const timer = setTimeout(() => {
-      killTree(child);
-      chunks.push(`\n[local-ci] 步骤超时（>${STEP_TIMEOUT_MS / 1000}s），已强制终止整棵进程树`);
-    }, STEP_TIMEOUT_MS);
-
-    child.stdout.on('data', (d) => chunks.push(d.toString()));
-    child.stderr.on('data', (d) => chunks.push(d.toString()));
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      const ms = Date.now() - started;
-      const text = chunks.join('');
-      const ok = code === 0;
-      const stats = extractStats(text);
-      const label = `[${index}/${total}] ${step.name}`;
-      const dots = '.'.repeat(Math.max(2, 46 - label.length));
-      const verdict = ok ? '✅ PASS' : step.required ? '❌ FAIL' : '⚠️  WARN';
-      console.log(
-        `${label} ${dots} ${verdict} ${(ms / 1000).toFixed(1)}s${stats ? `  (${stats})` : ''}`,
-      );
-      resolve({ ...step, ok, code, ms, text, stats });
-    });
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({
-        ...step,
-        ok: false,
-        code: -1,
-        ms: Date.now() - started,
-        text: String(err),
-        stats: '',
-      });
-    });
+async function runStep(step, index, total) {
+  const started = Date.now();
+  const chunks = [];
+  const child = spawn(step.cmd, {
+    cwd: step.cwd,
+    shell: true,
+    // 非 Windows：建独立进程组，供 killTree 打整组（Windows 走 taskkill /T，无需此位）
+    detached: process.platform !== 'win32',
+    // 令牌注入**在 spawn 单点做**，覆盖全部步骤（含二级宿主自动生成的步骤）——
+    // 遍历步骤再逐个拼 env 需要人记得加，漏配的后果是门禁自己的测试步骤被锁拒绝（新假红）。
+    // 放在最后：覆盖调用方环境里可能存在的陈旧令牌。
+    env: {
+      ...process.env,
+      FORCE_COLOR: '0',
+      NO_COLOR: '1',
+      ...(step.env ?? {}),
+      [TOKEN_ENV]: gateToken,
+    },
   });
+
+  child.stdout.on('data', (d) => chunks.push(d.toString()));
+  child.stderr.on('data', (d) => chunks.push(d.toString()));
+
+  const outcome = await waitForChild(child, {
+    timeoutMs: STEP_TIMEOUT_MS,
+    onTimeout: () => {
+      chunks.push(
+        `\n[local-ci] ⏱ 步骤超时（>${Math.round(STEP_TIMEOUT_MS / 1000)}s），已强制终止整棵进程树——` +
+          '如实记为「超时（未跑完）」，不是用例红。若仍有被重生父的孙进程存活，' +
+          '它会继续占 CPU（`taskkill /T` 按父 PID 走树，够不到已脱离树的进程）。',
+      );
+    },
+  });
+
+  const ms = Date.now() - started;
+  const text = chunks.join('');
+  const timedOut = outcome.timedOut === true;
+  const ok = !timedOut && outcome.code === 0;
+  const stats = extractStats(text);
+  const label = `[${index}/${total}] ${step.name}`;
+  const dots = '.'.repeat(Math.max(2, 46 - label.length));
+  const verdict = timedOut ? '⏱  TIMEOUT' : ok ? '✅ PASS' : step.required ? '❌ FAIL' : '⚠️  WARN';
+  console.log(
+    `${label} ${dots} ${verdict} ${(ms / 1000).toFixed(1)}s${stats ? `  (${stats})` : ''}`,
+  );
+  if (outcome.pipeStuck === true) {
+    // 子进程已退出但管道没关：按退出码结算，并如实说明为什么没等到 `close`
+    console.log(
+      `[local-ci] ⚠️ ${step.id}：子进程已退出但 stdio 未关闭（孙进程被重生父后仍持有管道），` +
+        `已按 exit=${outcome.code} 结算，不再空等 close。`,
+    );
+  }
+  return {
+    ...step,
+    ok,
+    code: timedOut ? null : outcome.code,
+    ms,
+    text,
+    stats,
+    timedOut,
+  };
 }
 
 /** 只读 git 取值（门禁收据用）。取不到时返回 null —— 收据降级为 unknown，绝不因此中断门禁 */
@@ -999,7 +1007,7 @@ async function main() {
   const logBody = `${formatReceipt(receipt)}\n\n${results
     .map(
       (r) =>
-        `===== ${r.id} | ${r.cmd} | exit=${r.code} | ${(r.ms / 1000).toFixed(1)}s =====\n${r.text}`,
+        `===== ${r.id} | ${r.cmd} | exit=${r.timedOut === true ? 'TIMEOUT' : r.code} | ${(r.ms / 1000).toFixed(1)}s =====\n${r.text}`,
     )
     .join('\n\n')}`;
   writeFileSync(logPath, logBody, 'utf8');
@@ -1009,8 +1017,11 @@ async function main() {
 
   console.log('\n──────── 汇总 ────────');
   for (const r of results) {
+    // 超时的步骤退出码是「没有退出码」——写 TIMEOUT 而不是 null，避免被读成「正常退出」
+    const exitCell = r.timedOut === true ? 'TIMEOUT' : String(r.code);
+    const mark = r.ok ? '✅' : r.timedOut === true ? '⏱ ' : r.required ? '❌' : '⚠️ ';
     console.log(
-      `${r.ok ? '✅' : r.required ? '❌' : '⚠️ '} ${r.id.padEnd(18)} exit=${String(r.code).padStart(3)}  ${(r.ms / 1000).toFixed(1)}s  ${r.stats}`,
+      `${mark} ${r.id.padEnd(18)} exit=${exitCell.padStart(7)}  ${(r.ms / 1000).toFixed(1)}s  ${r.stats}`,
     );
   }
   const totalMs = results.reduce((a, r) => a + r.ms, 0);
@@ -1022,8 +1033,16 @@ async function main() {
   if (failed.length) {
     console.log('\n──────── 失败步骤尾部输出 ────────');
     for (const r of failed) {
-      console.log(`\n### ${r.id} (exit=${r.code})`);
+      console.log(`\n### ${r.id} (exit=${r.timedOut === true ? 'TIMEOUT' : r.code})`);
       console.log(r.text.split(/\r?\n/).slice(-40).join('\n'));
+    }
+    const timedOutIds = failed.filter((r) => r.timedOut === true).map((r) => r.id);
+    if (timedOutIds.length > 0) {
+      // 超时被记成 FAIL，但**不是**用例红：把差别说出来，别喂出「红了先重跑」的习惯
+      console.log(
+        `\n[local-ci] ⏱ 其中 ${timedOutIds.join(', ')} 属**超时（未跑完）**，不是用例红——` +
+          '先查它卡在哪一步、有无脱离进程树的残留进程，再决定重跑。',
+      );
     }
     console.log(`\n[local-ci] 门禁未通过：${failed.map((r) => r.id).join(', ')}`);
     process.exit(1);
