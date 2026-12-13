@@ -790,10 +790,9 @@ export class AgentLoop {
     roundId?: string,
     attachments?: readonly ImageRef[],
   ): AsyncGenerator<AgentChunk, void, unknown> {
-    // 分配当前轮次 ID（优先采用调用方传入的 roundId，保证 appendUser/appendAssistant/摘要同源同值；未传自生成）
-    this.currentRoundId = roundId ?? this.allocRoundId();
-    // 新轮 = step 序号重新起数（轮归属随 roundId 分配重置；续跑入口 continueAfterPause 不动它）
-    this.roundStepIndex = 0;
+    // 轮身份出生 + 轮内 step 计数归零必须同进同出：判据是「roundId 变了」，
+    // 不能挂在「进了某个入口函数」上——任何开新轮的入口都必须走 beginRound。
+    this.beginRound(roundId);
 
     // 清空 Provider 路由缓存（单轮内复用，跨轮重置）
     this.providerRouteCache.clear();
@@ -3689,7 +3688,25 @@ export class AgentLoop {
     });
   }
 
-  /** 设置当前轮次 ID（appendUser 在 processUserInput 之前调用，故需提前生成供 RoundSummaryGenerator 使用） */
+  /**
+   * 一轮的开始：轮身份出生 + 轮内 step 计数归零（二者一次原子切换）。
+   *
+   * 不变量：`roundStepIndex` 的语义是「roundId 切换时归零」，判据与实现必须同源——
+   * 不得把重置挂在「进了某个入口函数」上。任何开新轮的入口都走这里，否则 step 编号会跨轮续号。
+   * 不含轮级资源清理（providerRouteCache / executionTemp），那属另一维度。
+   */
+  private beginRound(roundId?: string): void {
+    // 优先采用调用方传入的 id（保证 appendUser/appendAssistant/摘要同源同值）；未传自生成
+    this.currentRoundId = roundId ?? this.allocRoundId();
+    this.roundStepIndex = 0;
+  }
+
+  /**
+   * 设置当前轮次 ID（appendUser 在 processUserInput 之前调用，故需提前生成供 RoundSummaryGenerator 使用）。
+   *
+   * ⚠️ 这是装配 / 交互期的「预置 id」通道，**不是轮开始**：续跑与气口插话也用同一个 id 调它
+   * （`orchestrator` 交互输入归属），在那里重置 step 计数会打断跨续跑段的续号。
+   */
   setCurrentRoundId(roundId: string): void {
     this.currentRoundId = roundId;
   }
