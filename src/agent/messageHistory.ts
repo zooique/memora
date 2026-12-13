@@ -28,7 +28,8 @@ import { nowIso, todayDate } from '@/utils/time.js';
  * - `'ok'`：未触发 fail-closed 拒绝（含既有降级路径：无 roundStore、同 ID 轮已存在、存储写入失败仅记日志）。
  * - `'round-missing'`：**交互归属被拒绝**——目标轮在 RoundStore / pendingRounds 均不存在，
  *   未建轮、未落盘任何内容（含 `ASK_TIMEOUT_NOTICE` 等系统文案）。
- *   调用方须据此给出用户可见后果（当前唯一消费面 = `SeedOrchestrator.runResume` 的 error chunk）。
+ *   调用方须据此给出用户可见后果（消费面两处：`SeedOrchestrator.runResume` 的 error chunk、
+ *   `Agent.interject` 把 `round-missing` 转成 `queued-unpersisted` 上报宿主；两者语义各自独立）。
  */
 export type AppendUserOutcome = 'ok' | 'round-missing';
 

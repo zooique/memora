@@ -744,7 +744,10 @@ export interface AgentOptions {
    *
    * 白名单（`toolWhitelist`）只能加不能减，要把「已经可见」的工具拿掉只能靠 deny：
    * 命中的工具既不出现在提示词工具清单 / `chatOpts.tools`，执行闸也会拒绝硬点名调用。
-   * 判定唯一落点 = `ToolExecutor.isToolExposed` 第一行（必须早于自定义工具恒暴露分支）。
+   * 判定唯一落点 = `ToolExecutor.isToolExposed`（必须早于自定义工具恒暴露分支）。注意此处
+   * **不是全方法第一行**：`allowOnlyTools` 是更靠前的第零层排他轴、组面禁用表还更前（两者与
+   * deny 互斥，守卫见 `setToolAllowOnly`）——旧注释写「第一行」会诱导后来者在排他轴之前插判据，
+   * 反而破坏封闭面（2026-12-13 与 `toolExecutor.ts` 同源订正）。
    *
    * 子会话 v1 只允许传 `SUBAGENT_DENIED_TOOLS` 常量清单（`toolExecutor.ts`），
    * 禁止调用方随手拼字符串数组——新增工具时那张表才会被看见并被追问。
