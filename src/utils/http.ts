@@ -14,7 +14,7 @@ export interface FetchDeadline {
 
 /**
  * 带正文 deadline 的 fetch：内部超时覆盖响应头与 body，调用方读完后必须 dispose。
- * 外部 signal 与内部控制器联动；获取响应失败时自动清理。
+ * 外部 signal 与内部控制器联动；获取响应失败时清理内部控制器与定时器。
  */
 export async function fetchWithDeadline(
   url: string,
