@@ -165,6 +165,29 @@ export interface UnregisterWorkResult {
 }
 
 /**
+ * `registerWork` 的结果码（词表与 `UnregisterWorkReason` 同源，只增不另造近义词）
+ *
+ * 为什么需要（不是「多加一层」）：原返回面是 `Entry | null`——越界 / 索引损坏 / 落盘失败
+ * **三种成因塌缩成一个 null**，调用方无从区分「模型换个路径就能救」与「须用户手工修文件」，
+ * 只能给所有失败贴同一句无码文案；而 `toolRunner` 的兜底是「未 emit outcome ⇒ ok」，
+ * 于是登记失败在结构面上**成了成功**（K3-OUTCOME-CODE-2）。
+ */
+export type RegisterWorkReason =
+  /** 已写入清单（成功） */
+  | 'registered'
+  /** source 路径越界（未触碰磁盘；换项目内相对路径可救） */
+  | 'path-denied'
+  /** 清单文件格式错误（fail-safe，绝不覆盖原索引；须用户手工修文件） */
+  | 'list-malformed'
+  /** 落盘失败（原子写抛错；原文件可能未被改动） */
+  | 'write-failed';
+
+/** `registerWork` 返回面（判别联合：`registered` 必带条目；判定走 `reason`，不设 `ok` 布尔） */
+export type RegisterWorkResult =
+  | { reason: 'registered'; entry: WorkProjectionEntry }
+  | { reason: 'path-denied' | 'list-malformed' | 'write-failed' };
+
+/**
  * 管理面条目快照：`resident` 已按 SSOT 判据（`isResidentEntry`）归一为布尔
  *
  * 宿主 QuickPick / 右键状态只许读这个字段，**不得**自行判 `entry.resident === true`
@@ -248,13 +271,13 @@ export class WorkProjectionManager {
    *
    * @param sourcePath 源文件路径（相对项目根）
    * @param description 作品的一句话说明
-   * @returns 登记成功的投影条目（含保留的既有字段）；失败返回 null
+   * @returns 四态结果（`registered` 带落盘条目；失败带原因码，不靠 null 兼表三种成因）
    */
-  async registerWork(sourcePath: string, description: string): Promise<WorkProjectionEntry | null> {
+  async registerWork(sourcePath: string, description: string): Promise<RegisterWorkResult> {
     // 路径穿越防御：验证 sourcePath 不越界（纯校验，不触碰磁盘，放在临界区外）
     if (this.projectDir && resolveSafePath(this.projectDir, sourcePath) === null) {
       logger.warn({ sourcePath }, '作品投影登记失败：source 路径越界');
-      return null;
+      return { reason: 'path-denied' };
     }
 
     // 提取作品名（文件名去扩展名；getBaseName 返回带扩展名末段，故需补一次去扩展名）
@@ -280,7 +303,7 @@ export class WorkProjectionManager {
             { file: this.filePath },
             '作品投影登记中止：预存文件格式错误，已跳过以免覆盖原索引；请修正为顶层 JSON 数组后重试',
           );
-          return null;
+          return { reason: 'list-malformed' };
         }
 
         // upsert：命中同 source 时只覆盖 name/description，保留既有条目的未知字段
@@ -307,11 +330,11 @@ export class WorkProjectionManager {
         logger.info({ file: sourcePath, name: saved.name }, '作品投影已登记');
         this.onGenerated?.(sourcePath, saved.description);
 
-        return saved;
+        return { reason: 'registered', entry: saved };
       });
     } catch (err) {
       logger.warn({ err, file: sourcePath }, '作品投影登记失败');
-      return null;
+      return { reason: 'write-failed' };
     }
   }
 

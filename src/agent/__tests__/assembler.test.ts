@@ -450,7 +450,7 @@ describe('assembleComponents', () => {
           'run_skill_script',
           JSON.stringify({ skill_name: 'resolve-probe', script_path: 'missing.mjs' }),
         );
-        expect(result).toContain('SCRIPT_NOT_FOUND');
+        expect(result).toContain('[ERR:TOOL:NOT_FOUND]');
       } finally {
         await rm(home, { recursive: true, force: true });
       }

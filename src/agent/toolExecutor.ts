@@ -44,6 +44,9 @@ import type { DelegateTaskReceipt, ImageReadPort } from '@/agent/types.js';
 import type { BackgroundTaskRegistry } from '@/agent/backgroundTasks.js';
 import type { BackgroundTaskScheduler } from '@/utils/backgroundTask.js';
 import type { AgentEventMap } from '@/utils/eventEmitter.js';
+// type-only：只借原因词表（`RegisterWorkReason`），不引运行时 —— 仍是「回调注入解耦」，
+// 不构成 ToolExecutor 对 WorkProjectionManager 的依赖
+import type { RegisterWorkReason } from '@/agent/managers/workProjection.js';
 import type { MemoryInspector } from '@/agent/managers/memoryInspector.js';
 import type { IWebSearchProvider } from '@/web-search/types.js';
 import { safeSearch } from '@/web-search/webSearchProvider.js';
@@ -495,6 +498,17 @@ export interface ToolContext {
  * 自定义工具如需访问文件系统，应调用 ctx.guardPath(path) 校验路径。
  */
 export type ToolHandler = (args: Record<string, unknown>, ctx: ToolContext) => Promise<string>;
+
+/**
+ * `register_work` 回调返回面：成功给**已渲染文案**、失败给**原因码**。
+ *
+ * 为什么不再是裸字符串：失败曾靠 `'[ERR:REGISTER_FAILED] …'` 前缀表达，而 `toolRunner`
+ * 的兜底是「未 emit outcome ⇒ ok」且明令「兜底不扫文本前缀」——于是登记失败在结构面上
+ * **被记成成功**（`onToolExecuted` 拿到 ok=true，outbox 幂等也据此记账）。
+ * 原因词表不在此复写：失败原因由 `RegisterWorkReason` 单点定义（`registered` 除外）。
+ */
+export type RegisterWorkCallbackResult =
+  { reason: 'registered'; text: string } | { reason: Exclude<RegisterWorkReason, 'registered'> };
 
 /**
  * 自定义工具注册条目
@@ -974,8 +988,10 @@ export class ToolExecutor {
    * 为项目级 JSON 索引，写 <memoraDir>/work-projections.json（纯元数据指针）。
    * 委托装配层注入的回调，避免 ToolExecutor 与 WorkProjectionManager 强耦合
    * （与 read_skill 同款注入模式）。未注入时 register_work 返回不可用提示。
+   *
+   * 返回面见 `RegisterWorkCallbackResult`：成功给**已渲染文案**、失败给**原因码**。
    */
-  registerWork?: (sourcePath: string, description: string) => Promise<string>;
+  registerWork?: (sourcePath: string, description: string) => Promise<RegisterWorkCallbackResult>;
 
   /**
    * run_team_meeting 评估/评审型会议回调（由 agent 装配时注入，处理 run_team_meeting）
@@ -2152,10 +2168,13 @@ export class ToolExecutor {
         }
         const content = await this.readSkill(strArg('name'));
         if (content === null) {
-          // 技能未找到 = 执行失败事实 → 显式 emit failed
-          const notFoundText = `[ERR:SKILL_NOT_FOUND] 未找到技能 "${strArg('name')}"（角色包 skills/ 与全局技能池均无此名，或技能正文读取失败）`;
-          emitOutcome?.(failedOutcome(notFoundText));
-          return notFoundText;
+          // 技能未找到 = 集合查找失败（可重试：模型可先 list_skills 重查真名再换名）
+          const notFoundOutcome = failedOutcomeWithCode(
+            'NOT_FOUND',
+            `未找到技能 "${strArg('name')}"（角色包 skills/ 与全局技能池均无此名，或技能正文读取失败）`,
+          );
+          emitOutcome?.(notFoundOutcome);
+          return notFoundOutcome.text;
         }
         // 返回净化：技能正文当外部内容去控制字符 + 长度上限（防超长技能正文撑爆上下文）
         return sanitizeExternalText(content, SKILL_CONTENT_MAX_LEN);
@@ -2176,10 +2195,13 @@ export class ToolExecutor {
         const resourcePath = strArg('resource_path');
         const resourceContent = await this.readResource(skillName, resourcePath);
         if (resourceContent === null) {
-          // 资源未找到 = 执行失败事实 → 显式 emit failed
-          const notFoundText = `[ERR:RESOURCE_NOT_FOUND] 未找到资源 "${resourcePath}"（技能 "${skillName}" 无此资源，或资源读取失败）`;
-          emitOutcome?.(failedOutcome(notFoundText));
-          return notFoundText;
+          // 资源未找到 = 集合查找失败（可重试：模型可先 list_resources 查真路径）
+          const notFoundOutcome = failedOutcomeWithCode(
+            'NOT_FOUND',
+            `未找到资源 "${resourcePath}"（技能 "${skillName}" 无此资源，或资源读取失败）`,
+          );
+          emitOutcome?.(notFoundOutcome);
+          return notFoundOutcome.text;
         }
         // 返回净化：资源正文当外部内容去控制字符 + 长度上限（防超长资源撑爆上下文）
         return sanitizeExternalText(resourceContent, RESOURCE_CONTENT_MAX_LEN);
@@ -2211,7 +2233,7 @@ export class ToolExecutor {
         //
         // fail-closed 分级（无「读不动就放行」的口子）：
         //   解析不到（resolver 返 null）= 不传正文——执行点同一解析必返 null，
-        //     走既有 [ERR:SCRIPT_NOT_FOUND]，不造第二语义；
+        //     走下方 NOT_FOUND 出口，不造第二语义；
         //   读失败 / 超 SCRIPT_READ_MAX_LEN = decline（blocked，不执行）。
         let skillScriptContent: string | undefined;
         if (this.resolveSkillScript) {
@@ -2258,10 +2280,13 @@ export class ToolExecutor {
         }
         const result = await this.runSkillScript(skillName, scriptPath, scriptArgs, signal);
         if (result === null) {
-          // 脚本不存在/无法执行 = 执行事实失败（区别于权限拒绝）
-          const notFoundText = `[ERR:SCRIPT_NOT_FOUND] 未找到脚本 "${scriptPath}"（技能 "${skillName}" 无此脚本，或执行失败）`;
-          emitOutcome?.(failedOutcome(notFoundText));
-          return notFoundText;
+          // 脚本不在技能脚本清单里 = 集合查找失败（区别于权限拒绝；模型可换脚本名重试）
+          const notFoundOutcome = failedOutcomeWithCode(
+            'NOT_FOUND',
+            `未找到脚本 "${scriptPath}"（技能 "${skillName}" 无此脚本，或执行失败）`,
+          );
+          emitOutcome?.(notFoundOutcome);
+          return notFoundOutcome.text;
         }
         // 格式化在本点单点收口（B2-a：回调只返结构化事实）；再经净化防刷屏撑爆上下文
         const formattedText = sanitizeExternalText(
@@ -2483,12 +2508,15 @@ export class ToolExecutor {
         const outcome = this.backgroundTasks.kill(taskId);
         // 不静默成功：不存在与已终态是两种语义，必须让 LLM 知道（命令执行能力方案 §13.6 未决二定案）
         if (!outcome) {
-          const notFoundText =
-            `[ERR:TASK_NOT_FOUND] 未找到后台任务 "${taskId}"。` +
-            '任务跨轮保留、可在后续轮次 kill；该 id 可能本就有误，或来自扩展重启前的会话' +
-            '（注册表不跨重启保留）——本轮不会终止任何进程。';
-          emitOutcome?.(failedOutcome(notFoundText));
-          return notFoundText;
+          // 后台任务注册表里查不到该 id = 集合查找失败（可重试：换 run_command 返回的真 id）
+          const notFoundOutcome = failedOutcomeWithCode(
+            'NOT_FOUND',
+            `未找到后台任务 "${taskId}"。` +
+              '任务跨轮保留、可在后续轮次 kill；该 id 可能本就有误，或来自扩展重启前的会话' +
+              '（注册表不跨重启保留）——本轮不会终止任何进程。',
+          );
+          emitOutcome?.(notFoundOutcome);
+          return notFoundOutcome.text;
         }
         const task = this.backgroundTasks.get(taskId);
         if (!outcome.result) {
@@ -2580,7 +2608,31 @@ export class ToolExecutor {
           emitOutcome?.(invalidArgOutcome);
           return invalidArgOutcome.text;
         }
-        return await this.registerWork(path, description);
+        const registered = await this.registerWork(path, description);
+        if (registered.reason === 'registered') return registered.text;
+        // 失败按原因分出口——三种原因的**模型可行动作不同轴**，合并成一句无码文案就把
+        // 「换个路径能救」与「须用户修文件」抹平了：
+        //   path-denied   → PATH_NOT_ALLOWED（白名单不是模型能改的，故不可重试）
+        //   list-malformed→ 索引文件损坏，fail-safe 未写盘（须用户手工修，模型无动作）
+        //   write-failed  → 原子写失败（环境态，同上）
+        const registerFail =
+          registered.reason === 'path-denied'
+            ? failedOutcomeWithCode(
+                'PATH_NOT_ALLOWED',
+                `path "${path}" 越出项目根，未登记任何条目（请给项目内相对路径）`,
+              )
+            : registered.reason === 'list-malformed'
+              ? failedOutcomeWithCode(
+                  'UNKNOWN',
+                  '作品索引文件格式错误（非顶层 JSON 数组），已跳过写入以免覆盖原索引；' +
+                    '须用户手工修正该文件后重试',
+                )
+              : failedOutcomeWithCode(
+                  'UNKNOWN',
+                  '作品索引落盘失败（原子写失败；原文件可能未被改动）',
+                );
+        emitOutcome?.(registerFail);
+        return registerFail.text;
       }
       case 'run_team_meeting': {
         // 评估/评审型小组会议（runTeamMeeting 回调由 agent 装配注入；工具内嵌一次 LLM 调用）

@@ -32,10 +32,11 @@ describe('WorkProjectionManager (JSON 单文件)', () => {
       manager = new WorkProjectionManager(memoraDir, undefined, projectDir);
       const result = await manager.registerWork('docs/architecture.md', '系统分层设计');
 
-      expect(result).not.toBeNull();
-      expect(result!.name).toBe('architecture');
-      expect(result!.description).toBe('系统分层设计');
-      expect(result!.source).toBe('docs/architecture.md');
+      expect(result.reason).toBe('registered');
+      const entry = result.reason === 'registered' ? result.entry : null;
+      expect(entry?.name).toBe('architecture');
+      expect(entry?.description).toBe('系统分层设计');
+      expect(entry?.source).toBe('docs/architecture.md');
     });
 
     it('登记后触发 onGenerated 回调', async () => {
@@ -74,7 +75,9 @@ describe('WorkProjectionManager (JSON 单文件)', () => {
       manager = new WorkProjectionManager(memoraDir, undefined, projectDir);
       const result = await manager.registerWork('test.md', '第一行\n第二行');
 
-      expect(result!.description).toBe('第一行 第二行');
+      expect(result.reason).toBe('registered');
+      const entry = result.reason === 'registered' ? result.entry : null;
+      expect(entry?.description).toBe('第一行 第二行');
     });
 
     it('过长描述被截断到上限并加省略号（防 system prompt 膨胀）', async () => {
@@ -82,19 +85,21 @@ describe('WorkProjectionManager (JSON 单文件)', () => {
       const longDesc = '关'.repeat(150); // 远超 100 字上限
       const result = await manager.registerWork('long.md', longDesc);
 
-      expect(result!.description.length).toBe(101); // 100 字 + '…'
-      expect(result!.description.endsWith('…')).toBe(true);
+      expect(result.reason).toBe('registered');
+      const entry = result.reason === 'registered' ? result.entry : null;
+      expect(entry?.description.length).toBe(101); // 100 字 + '…'
+      expect(entry?.description.endsWith('…')).toBe(true);
       // 截断后不应再包含超长原文尾部特征
-      expect(result!.description).not.toBe(longDesc);
+      expect(entry?.description).not.toBe(longDesc);
     });
   });
 
   describe('路径穿越防御', () => {
-    it('source 指向项目外时返回 null', async () => {
+    it('source 指向项目外时返回 path-denied（未触盘）', async () => {
       manager = new WorkProjectionManager(memoraDir, undefined, projectDir);
       const result = await manager.registerWork('../../../etc/passwd', '恶意路径');
 
-      expect(result).toBeNull();
+      expect(result.reason).toBe('path-denied');
 
       // 验证没有被保存
       const list = await manager.listWorks();
@@ -122,7 +127,7 @@ describe('WorkProjectionManager (JSON 单文件)', () => {
       );
 
       const result = await manager.registerWork('docs/architecture.md', '新描述');
-      expect(result).not.toBeNull();
+      expect(result.reason).toBe('registered');
 
       // 断言落盘真相（raw JSON），而非仅看内存对象
       const raw = JSON.parse(await fs.readFile(filePath, 'utf-8')) as Array<
@@ -317,7 +322,7 @@ describe('WorkProjectionManager (JSON 单文件)', () => {
   });
 
   describe('registerWork 写路径容错（防覆盖丢失）', () => {
-    it('预存 {"entries":[...]} 错形态时 registerWork 不覆盖原文件且返回 null', async () => {
+    it('预存 {"entries":[...]} 错形态时 registerWork 不覆盖原文件且回 list-malformed', async () => {
       manager = new WorkProjectionManager(memoraDir, undefined, projectDir);
       const fs = await import('node:fs/promises');
       const filePath = join(memoraDir, 'work-projections.json');
@@ -327,7 +332,7 @@ describe('WorkProjectionManager (JSON 单文件)', () => {
       const warnSpy = vi.spyOn(logger, 'warn');
       const result = await manager.registerWork('new.md', '新描述');
 
-      expect(result).toBeNull(); // fail-safe 中止，不写盘
+      expect(result.reason).toBe('list-malformed'); // fail-safe 中止，不写盘
       expect(warnSpy).toHaveBeenCalled();
       // 原文件未被覆盖
       const after = JSON.parse(await fs.readFile(filePath, 'utf-8'));
@@ -343,7 +348,7 @@ describe('WorkProjectionManager (JSON 单文件)', () => {
 
       const result = await manager.registerWork('new.md', '新描述');
 
-      expect(result).toBeNull();
+      expect(result.reason).toBe('list-malformed');
       const after = await fs.readFile(filePath, 'utf-8');
       expect(after).toBe(original); // 原损坏内容保留，不擅自改写
     });

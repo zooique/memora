@@ -66,10 +66,10 @@ describe('MemoraError · 错误信息友好化', () => {
 // ─── ToolErrorCode 错误码值定义 ──────────────────────
 
 describe('ToolErrorCode · 错误码值定义', () => {
-  it('应定义 10 种错误码', () => {
-    // 验证 ToolErrorCode 对象包含 10 个键（新增 NOT_AVAILABLE：能力未装配/未注入回调）
+  it('应定义 11 种错误码', () => {
+    // 验证 ToolErrorCode 对象包含 11 个键（NOT_FOUND：集合查找失败，K3-OUTCOME-CODE-2 新增）
     const codes = Object.keys(ToolErrorCode);
-    expect(codes).toHaveLength(10);
+    expect(codes).toHaveLength(11);
   });
 
   it('每种错误码的键与值相同（as const 语义）', () => {
@@ -82,6 +82,8 @@ describe('ToolErrorCode · 错误码值定义', () => {
     expect(ToolErrorCode.DIR_NOT_FOUND).toBe('DIR_NOT_FOUND');
     expect(ToolErrorCode.UNKNOWN_TOOL).toBe('UNKNOWN_TOOL');
     expect(ToolErrorCode.CUSTOM_TOOL_FAILED).toBe('CUSTOM_TOOL_FAILED');
+    expect(ToolErrorCode.NOT_AVAILABLE).toBe('NOT_AVAILABLE');
+    expect(ToolErrorCode.NOT_FOUND).toBe('NOT_FOUND');
     expect(ToolErrorCode.UNKNOWN).toBe('UNKNOWN');
   });
 });
@@ -125,14 +127,20 @@ describe('isRetryableErrorCode · AgentLoop Reflection 核心', () => {
     expect(isRetryableErrorCode(ToolErrorCode.UNKNOWN)).toBe(false);
   });
 
-  it('4 个 retryable + 6 个 non-retryable 边界完整覆盖', () => {
-    // 统计验证：10 个错误码中恰好 4 个可重试 + 6 个不可重试
-    // 注：TOOL_TIMEOUT 删除后 retryable 从 5 → 4；新增 NOT_AVAILABLE（不可重试）后 non-retryable 5 → 6
+  it('5 个 retryable + 6 个 non-retryable 边界完整覆盖', () => {
+    // 统计验证：11 个错误码中恰好 5 个可重试 + 6 个不可重试
+    // 注：TOOL_TIMEOUT 删除后 retryable 5 → 4；NOT_AVAILABLE（不可重试）non-retryable 5 → 6；
+    //     NOT_FOUND（集合查找失败，可先列举再换标识）retryable 4 → 5
     const allCodes = Object.values(ToolErrorCode);
     const retryable = allCodes.filter((c) => isRetryableErrorCode(c));
     const nonRetryable = allCodes.filter((c) => !isRetryableErrorCode(c));
-    expect(retryable).toHaveLength(4);
+    expect(retryable).toHaveLength(5);
     expect(nonRetryable).toHaveLength(6);
+  });
+
+  it('NOT_FOUND 可重试（集合查找失败：先 list_skills / list_resources 再换标识）', () => {
+    // 与 FILE_NOT_FOUND 的分野：后者是路径经白名单解析后文件系统不存在，本码是池内标识查不到
+    expect(isRetryableErrorCode(ToolErrorCode.NOT_FOUND)).toBe(true);
   });
 
   it('NOT_AVAILABLE 不可重试（能力未装配，重试无意义）', () => {

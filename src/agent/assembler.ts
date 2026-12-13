@@ -1657,10 +1657,16 @@ export async function assembleComponents(
   // 作品投影登记：注入 register_work 工具回调（用户主动触发，写 JSON 索引）
   // 复用 read_skill 的注入回调模式——ToolExecutor 不持有 WorkProjectionManager，装配层解耦时序
   toolExec.registerWork = async (sourcePath: string, description: string) => {
-    const entry = await workProjection.registerWork(sourcePath, description);
-    return entry
-      ? `✅ 已登记作品索引：${entry.name}（${entry.description}）\n源文件：${entry.source}`
-      : '[ERR:REGISTER_FAILED] 作品索引登记失败';
+    const result = await workProjection.registerWork(sourcePath, description);
+    // 成功文案在装配层拼（工具结果的渲染面）；失败只回**原因码**，由 toolExecutor 按码
+    // 分出口——不再用 '[ERR:...]' 前缀表达失败（runOne 已明令「兜底不扫文本前缀」，
+    // 前缀判失败会让失败在结构面被吞成 ok，见 K3-OUTCOME-CODE-2）
+    return result.reason === 'registered'
+      ? {
+          reason: 'registered' as const,
+          text: `✅ 已登记作品索引：${result.entry.name}（${result.entry.description}）\n源文件：${result.entry.source}`,
+        }
+      : { reason: result.reason };
   };
 
   // ── AgentLoop + 其直接依赖 ──

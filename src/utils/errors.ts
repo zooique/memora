@@ -38,6 +38,21 @@ export const ToolErrorCode = {
   WRITE_REJECTED: 'WRITE_REJECTED',
   /** 目录不存在（可重试） */
   DIR_NOT_FOUND: 'DIR_NOT_FOUND',
+  /**
+   * 给定**标识**在目标集合中不存在（可重试）。
+   *
+   * 边界（与上一行的 `*_NOT_FOUND` 不可互替，混用即第二套判据）：
+   * · 本码 = **集合查找**失败——技能池（`read_skill`）/ 技能资源清单（`read_resource`）/
+   *   技能脚本清单（`run_skill_script`）/ 后台任务注册表（`kill_command`）里查不到该名字或 id，
+   *   判定发生在池数据结构上，未做任何文件系统 stat（`resolveSkillScriptTarget` 只按池数据
+   *   拼路径，不判存在性）。
+   * · `FILE_NOT_FOUND` / `DIR_NOT_FOUND` = **路径**经 `resolveSafePath` 白名单解析后
+   *   在文件系统层面不存在。
+   *
+   * 为何可重试：模型的动作不是原样重试，而是「先用 `list_skills` / `list_resources`
+   * 重查真名，或换目标」——与 `ARGUMENT_ERROR`（参数格式不合法，换值即可）不同轴。
+   */
+  NOT_FOUND: 'NOT_FOUND',
   /** 未知工具（不可重试） */
   UNKNOWN_TOOL: 'UNKNOWN_TOOL',
   /** 自定义工具执行失败（可重试） */
@@ -62,6 +77,8 @@ const RETRYABLE_ERROR_CODES = new Set<ToolErrorCodeValue>([
   ToolErrorCode.FILE_NOT_FOUND,
   ToolErrorCode.ARGUMENT_ERROR,
   ToolErrorCode.DIR_NOT_FOUND,
+  // 集合查找失败：模型可先列举（list_skills / list_resources）再换标识，属可自纠
+  ToolErrorCode.NOT_FOUND,
   ToolErrorCode.CUSTOM_TOOL_FAILED,
 ]);
 

@@ -1178,6 +1178,7 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'DIR_NOT_FOUND',
       'FILE_NOT_FOUND',
       'NOT_AVAILABLE',
+      'NOT_FOUND',
       'PATH_NOT_ALLOWED',
       'PERMISSION_DENIED',
       'UNKNOWN',

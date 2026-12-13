@@ -13,7 +13,7 @@
  * run_skill_script 的正文来源 = 内核 assembler 注入的 `resolveSkillScript` 回调
  * （与执行回调同一个解析函数——路径解析与执行本就在内核，2026-10-25 探口实证推翻
  * 「宿主回调执行、内核拿不到正文」的旧前提）；解析不到 = 不传正文（维持
- * [ERR:SCRIPT_NOT_FOUND] 语义），读失败 / 超 SCRIPT_READ_MAX_LEN = fail-closed decline。
+ * `NOT_FOUND` 语义——脚本不在技能清单里），读失败 / 超 SCRIPT_READ_MAX_LEN = fail-closed decline。
  *
  * 本表的价值不因补洞而消失：它仍然是「每个执行面走哪个确认入口」的唯一真源，且 script 面
  * 的语义现在是「档位判据 + 可选内容裁决」，与 command 面「内容裁决 + 档位判据」仍不同构。

@@ -26,6 +26,8 @@ import type { WebSearchExecInfo } from '@/agent/toolExecutor.js';
 // resolveWriteCapability：写盘判定的唯一派生点（写盘全集守卫不再按 readonly 标记猜）
 import { ALL_BUILTIN_TOOL_DEFS, resolveWriteCapability } from '@/agent/builtinTools.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
+// 重试分类的唯一判据（本文件用它锚「失败码 → 是否可重试」的结论，不自行复写集合）
+import { isRetryableToolError } from '@/agent/managers/toolCallHelpers.js';
 import { estimateTokensText } from '@/agent/contextManager.js';
 import {
   SecurityGuard,
@@ -767,10 +769,19 @@ describe('工具执行器（6 个工具）', () => {
       expect(result.endsWith('…')).toBe(true);
     });
 
-    it('技能不存在时返回 SKILL_NOT_FOUND', async () => {
+    it('技能不存在时返回 NOT_FOUND（集合查找失败，可重试）', async () => {
       executor.readSkill = async () => null;
-      const result = await executor.execute('read_skill', JSON.stringify({ name: 'nope' }));
-      expect(result).toContain('SKILL_NOT_FOUND');
+      const outcomes: ToolOutcome[] = [];
+      const result = await executor.execute(
+        'read_skill',
+        JSON.stringify({ name: 'nope' }),
+        undefined,
+        (o) => outcomes.push(o),
+      );
+      expect(result).toContain('[ERR:TOOL:NOT_FOUND]');
+      // 结构化面与文本面同源：码在字段里，重试分类读得到（不再靠前缀是否匹配）
+      expect(outcomes[0]!.errorCode).toBe('NOT_FOUND');
+      expect(isRetryableToolError(outcomes[0]!)).toBe(true);
     });
 
     it('缺少 name 参数时应抛 MemoraError（必填参数校验）', async () => {
@@ -790,8 +801,10 @@ describe('工具执行器（6 个工具）', () => {
     });
 
     it('注入 registerWork 回调后返回登记结果', async () => {
-      executor.registerWork = async (path, description) =>
-        `✅ 已登记作品索引：${path}（${description}）`;
+      executor.registerWork = async (path, description) => ({
+        reason: 'registered' as const,
+        text: `✅ 已登记作品索引：${path}（${description}）`,
+      });
       const result = await executor.execute(
         'register_work',
         JSON.stringify({ path: 'docs/a.md', description: '说明' }),
@@ -800,8 +813,35 @@ describe('工具执行器（6 个工具）', () => {
       expect(result).toContain('docs/a.md');
     });
 
+    it('register_work 失败按原因分出口：三条都发有码 failed（不许被兜底成 ok）', async () => {
+      // 回归锚：原实现 `return '[ERR:REGISTER_FAILED] …'` 不 emit outcome，
+      // 而 runOne 的兜底是「未 emit ⇒ ok」且明令不扫文本前缀 ⇒ 登记失败在结构面成了成功。
+      const cases = [
+        { reason: 'path-denied' as const, code: 'PATH_NOT_ALLOWED' },
+        { reason: 'list-malformed' as const, code: 'UNKNOWN' },
+        { reason: 'write-failed' as const, code: 'UNKNOWN' },
+      ];
+      for (const c of cases) {
+        executor.registerWork = async () => ({ reason: c.reason });
+        const outcomes: ToolOutcome[] = [];
+        const out = await executor.execute(
+          'register_work',
+          JSON.stringify({ path: 'docs/a.md', description: '说明' }),
+          undefined,
+          (o) => outcomes.push(o),
+        );
+        expect(outcomes, `${c.reason} 必须 emit 一条 outcome`).toHaveLength(1);
+        expect(outcomes[0]!.status).toBe('failed');
+        expect(outcomes[0]!.errorCode).toBe(c.code);
+        expect(out.startsWith(`[ERR:TOOL:${c.code}]`)).toBe(true);
+        // 三种原因都不是模型能自纠的：白名单 / 索引文件损坏 / 原子写失败
+        expect(isRetryableToolError(outcomes[0]!)).toBe(false);
+      }
+      executor.registerWork = undefined;
+    });
+
     it('缺少必填参数（path/description）时应抛 MemoraError', async () => {
-      executor.registerWork = async () => 'ok';
+      executor.registerWork = async () => ({ reason: 'registered' as const, text: 'ok' });
       await expect(
         executor.execute('register_work', JSON.stringify({ path: 'docs/a.md' })),
       ).rejects.toThrow('工具参数缺失');
@@ -1044,7 +1084,7 @@ describe('工具执行器（6 个工具）', () => {
         'run_skill_script',
         JSON.stringify({ skill_name: 'write', script_path: 'ghost.mjs' }),
       );
-      expect(result).toContain('SCRIPT_NOT_FOUND');
+      expect(result).toContain('[ERR:TOOL:NOT_FOUND]');
       expect(executed).toBe(true);
     });
 
@@ -1223,7 +1263,7 @@ describe('工具执行器（6 个工具）', () => {
         sinkMissing.sink,
       );
       expect(sinkMissing.list[0]!.status).toBe('failed');
-      expect(missOut).toContain('SCRIPT_NOT_FOUND');
+      expect(missOut).toContain('[ERR:TOOL:NOT_FOUND]');
 
       // 拒绝执行 → blocked（permission_denied）
       const guestSecurity = new SecurityGuard(tmpProject, tmpData, [], false, 'guest');
@@ -3086,7 +3126,7 @@ describe('工具执行器（6 个工具）', () => {
     });
 
     it('register_work path 空串 → emit failed（required 只挡 undefined，空串穿到分支体）', async () => {
-      executor.registerWork = async () => 'ok';
+      executor.registerWork = async () => ({ reason: 'registered' as const, text: 'ok' });
       const { list, sink } = makeSink();
       const out = await executor.execute(
         'register_work',
@@ -4086,7 +4126,7 @@ describe('run_command / kill_command（命令执行工具层）', () => {
       return { list, sink: (o) => list.push(o) };
     }
 
-    it('不存在的 taskId → [ERR:TASK_NOT_FOUND] + status=failed（绝不静默成功）', async () => {
+    it('不存在的 taskId → NOT_FOUND + status=failed（绝不静默成功）', async () => {
       const exec = makeExecutor({ withBackground: true });
       const { list, sink } = makeSink();
       const out = await exec.execute(
@@ -4095,9 +4135,12 @@ describe('run_command / kill_command（命令执行工具层）', () => {
         undefined,
         sink,
       );
-      expect(out).toContain('[ERR:TASK_NOT_FOUND]');
+      expect(out).toContain('[ERR:TOOL:NOT_FOUND]');
       expect(list[0]!.status).toBe('failed');
       expect(list[0]!.text).toBe(out);
+      // 后台任务注册表查不到 id = 集合查找失败（换 run_command 返回的真 id 可救）
+      expect(list[0]!.errorCode).toBe('NOT_FOUND');
+      expect(isRetryableToolError(list[0]!)).toBe(true);
     });
 
     it('终止运行中的任务 → [KILLED]，且**不谎报**执行失败/退出码', async () => {

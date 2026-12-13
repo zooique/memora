@@ -112,7 +112,7 @@ describe('执行面确认入口登记表（CMD-1-BYPASS · 守卫）', () => {
   it('register_work 登记为 none（非确认入口）⇒ 内核侧不经任何确认方法', async () => {
     expect(requireConfirmEntry('register_work')).toBe('none');
     // 实锤行为：注入回调后直接执行，三个确认方法零调用
-    executor.registerWork = async () => 'ok';
+    executor.registerWork = async () => ({ reason: 'registered' as const, text: 'ok' });
     const commandSpy = vi.spyOn(security, 'confirmCommandRun');
     const scriptSpy = vi.spyOn(security, 'confirmScriptRun');
     const writeSpy = vi.spyOn(security, 'requestWriteConfirmation');

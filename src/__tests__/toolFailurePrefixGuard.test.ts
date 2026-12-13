@@ -39,15 +39,16 @@
  * 凡能自动对上的部分（`kind` 联合类型 / `ToolErrorCode` 值）一律**运行时从真源读取**，
  * 不在本文件里抄第二份（抄一份 = 假绿来源，见 testing_rules §5.6）。
  *
- * ## 扫描面（7 个 producer，逐个实证确认）
+ * ## 扫描面（下表所列 producer，逐个实证确认）
  *
- * 本文件不照抄任何人的清单，7 个producer 全部经`readFileSync` 实测确认产出工具结果首标签：
+ * 本文件不照抄任何人的清单，每个 producer 全部经`readFileSync` 实测确认产出工具结果首标签
+ * （**不写个数**：清单增删一次就要改三处数字，数字漂移后没人能判断是「漏改」还是「真少」）：
  *
  * | 文件 | 首标签 | 性质 |
  * | ---- | ------ | ---- |
- * | `agent/toolExecutor.ts` | 13 个（`ERR:*` 族 + 软降级 3 个） | 内置工具返回值（唯一内置工具执行面） |
- * | `agent/toolRunner.ts` | 5 个（`ERR:TOOL:*` + `SKIP:TOOL:IDEMPOTENT`） | 执行层包装（异常 / 只读 / 权限 / 幂等 / 中断） |
- * | `agent/assembler.ts` | `ERR:REGISTER_FAILED` | `register_work` 回调返回值 |
+ * | `agent/toolExecutor.ts` | `ERR:*` 族 + 软降级若干 | 内置工具返回值（唯一内置工具执行面） |
+ * | `agent/toolRunner.ts` | `ERR:TOOL:*` + `SKIP:TOOL:IDEMPOTENT` | 执行层包装（异常 / 只读 / 权限 / 幂等 / 中断） |
+ * | `agent/assembler.ts` | `[SUBAGENT:${status}]` 拼接位 | 子会话终态标签（原 `ERR:REGISTER_FAILED` 已随 K3-OUTCOME-CODE-2 退役） |
  * | `skill/skillScriptRunner.ts` | **2 个拼接位** | 三态格式化真理源（旧守卫扫不到） |
  * | `agent/backgroundTasks.ts` | 1 个**中文**拼接标签 | 后台任务回流通知（`formatBackgroundTaskNotice`） |
  * | `agent/builtinTools.ts` | `SKIP:TOOL:IDEMPOTENT` | outbox 幂等跳过的上轮结果回填 |
@@ -100,6 +101,8 @@ const SRC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PRODUCER_FILES = [
   'agent/toolExecutor.ts',
   'agent/toolRunner.ts',
+  // assembler 仍在表内，但产出面已收窄：`register_work` 回调不再返回 `[ERR:REGISTER_FAILED]`
+  // 文案（K3-OUTCOME-CODE-2 改为返原因码、由执行器分出口），仅余子会话终态拼接位
   'agent/assembler.ts',
   'skill/skillScriptRunner.ts',
   'agent/backgroundTasks.ts',
@@ -228,16 +231,14 @@ const TOOL_RESULT_TAGS: Readonly<Record<string, string>> = {
   // 注：参数非法 / 任务项寻址失败不再有专属标签——它们统一由 `failedOutcomeWithCode(
   // 'ARGUMENT_ERROR', …)` 产出 `[ERR:TOOL:ARGUMENT_ERROR]`（码与前缀同源），
   // 原手写的 `[ERR:INVALID_ARG]` / `[ERR:PLAN_ITEM_NOT_FOUND]` 已随 K3-OUTCOME-CODE-1 退役。
+  // 同理，集合查找失败（技能 / 资源 / 技能脚本 / 后台任务 id）与作品索引登记失败也已退役：
+  // 前四者走 `failedOutcomeWithCode('NOT_FOUND', …)`，最后一者改由回调返原因码、执行器分出口
+  // （原 `[ERR:REGISTER_FAILED]` 前缀根本不产 outcome ⇒ 失败在结构面被兜底成 ok）。
   ERR_SCRIPT_DECLINE: '代码执行未获确认（fail-closed，未执行）',
   ERR_COMMAND_DECLINE: '命令未获许可（未获执行许可：黑名单 / 用户拒绝 / 未注入确认回调）',
   ERR_TOOL_DECLINE:
     '自定义工具未获许可（confirmPolicy 过闸：用户拒绝 / 未注入确认回调 fail-closed）',
   ERR_PATH_DENIED: '路径越界（脚本路径超出项目根，安全护栏拦截）',
-  ERR_SKILL_NOT_FOUND: '技能不存在（角色包与全局池均无此名）',
-  ERR_RESOURCE_NOT_FOUND: '技能资源不存在（L3 资源读取失败）',
-  ERR_SCRIPT_NOT_FOUND: '技能脚本不存在（L3 脚本读取失败）',
-  ERR_TASK_NOT_FOUND: '后台任务不存在（taskId 无效或注册表不跨重启）',
-  ERR_REGISTER_FAILED: '作品索引登记失败（register_work 回调返回）',
   ERR_TOOL_ABORTED: '工具执行被中断（signal abort，走 emitOutcome 显式结算）',
   ERR_TOOL_NOT_AVAILABLE: '工具能力未装配（宿主未注入 provider / 回调）',
   ERR_TOOL_PERMISSION_DENIED: '宿主 preExecutionCheck 拒绝（权限闸拦截，未执行）',
@@ -884,9 +885,13 @@ describe('failedOutcome 调用点台账对账（裸失败构造点登记）', ()
     // 重试由父模型按首行标签自行决定）
     // −8（K3-OUTCOME-CODE-1，2026-12-13）：参数非法 / 任务项寻址失败的 8 个裸失败点改走
     // `failedOutcomeWithCode('ARGUMENT_ERROR', …)`（原手写 `[ERR:INVALID_ARG]` 前缀不再匹配
-    // 重试判据的解析式，同类错误与 throw 路径的可重试分类相反）。余下裸点均为「退出码非 0 /
-    // 对象不存在 / 派发终态」这类**执行事实**，给不出可自纠的错误码。
-    'agent/toolExecutor.ts': 9,
+    // 重试判据的解析式，同类错误与 throw 路径的可重试分类相反）。
+    // −4（K3-OUTCOME-CODE-2，2026-12-13）：**集合查找失败**（技能 / 资源 / 技能脚本 / 后台任务
+    // 注册表里查不到标识）改走 `failedOutcomeWithCode('NOT_FOUND', …)`——它们是「换个标识再试」
+    // 可自纠的错误，原本却因无码恒判不可重试。
+    // 余下 5 个裸点均为「退出码非 0 / 派发终态」这类**执行事实**：没有可自纠的动作，
+    // 也无从映射既有错误码（给码只会让 Reflection 学错自愈方向）。
+    'agent/toolExecutor.ts': 5,
     'agent/toolRunner.ts': 2,
     'agent/loop.ts': 2,
   };
