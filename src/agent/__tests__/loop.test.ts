@@ -7821,11 +7821,67 @@ describe('AgentLoop · 后台命令回流与 turn 终态脱管（§14 · 脱管�
       }
     }
 
-    // 首轮注入上限条；剩余的仍在队列（未进上下文 ⇒ 不会被截半丢弃）
-    const injectedCount = loop
+    // 全部 enqueue 的回流都须交付：首轮 cap 条 + 中途追加 cap 条 + 首轮超量 2 条留队续投。
+    // 旧断言 = cap*2（6）编码了「超量 2 条被丢弃」的缺陷（K0-BG-RESULT-1），修复后应为 8。
+    // 同时断言唯一：防「不丢弃」被用「重复注入」错误实现。
+    const ids = loop
       .getMessages()
-      .filter((m) => m.content.includes('后台命令完成')).length;
-    expect(injectedCount).toBe(LOOP_CONSTANTS.MAX_PENDING_COMMAND_RESULTS * 2);
+      .filter((m) => m.content.includes('后台命令完成'))
+      .map((m) => m.content.match(/taskId=(bg-\d+)/)?.[1]);
+    expect(ids.length).toBe(total + LOOP_CONSTANTS.MAX_PENDING_COMMAND_RESULTS);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('K0-BG-RESULT-1/A：单轮无中途追加时超量回流不丢失（step 边界不截半丢弃）', async () => {
+    // 变异靶标：删除 _handleInterrupt 里 command-result 放回队列 → 超量随 reqs 丢弃，本例红。
+    const loop = new AgentLoop({
+      provider: mockMultiTurnProvider([[{ content: '收尾' }], [{ content: '收尾' }]]),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn(),
+    });
+    const total = LOOP_CONSTANTS.MAX_PENDING_COMMAND_RESULTS + 2;
+    for (let i = 1; i <= total; i++) {
+      loop.enqueueCommandResult(`[后台命令完成] taskId=bg-a-${i} · 结果`);
+    }
+    for await (const _ of loop.processUserInput('你好')) {
+      void _;
+    }
+    const ids = loop
+      .getMessages()
+      .filter((m) => m.content.includes('后台命令完成'))
+      .map((m) => m.content.match(/taskId=(bg-a-\d+)/)?.[1]);
+    // cap 条走 step 边界注入，done 分支消费其余；最终全部交付且无丢失。
+    expect(ids.length).toBe(total);
+    expect(new Set(ids).size).toBe(total);
+  });
+
+  it('K0-BG-RESULT-1/B：LLM 收尾期间回流不被下一 step 边界重复注入', async () => {
+    // 变异靶标：done 分支改回「只删 interject、不删已注入 command-result」→ 本例出现 dup 各 2 次而红。
+    let firstCall = true;
+    // 用 holder 持有 loop：provider 闭包在 loop 构造完成前声明，不能先声明 const 后赋值
+    // （let + definite assignment 会被 prefer-const 误判为可 const）。
+    const holder: { loop?: AgentLoop } = {};
+    const provider = {
+      name: 'mock',
+      async *chat() {
+        if (firstCall) {
+          firstCall = false;
+          holder.loop?.enqueueCommandResult('[后台命令完成] taskId=bg-b-1 · 结果');
+          holder.loop?.enqueueCommandResult('[后台命令完成] taskId=bg-b-2 · 结果');
+        }
+        yield { content: '收尾' };
+      },
+    } as unknown as LlmProvider;
+    holder.loop = new AgentLoop({ provider, bootstrapMemories: [], toolExecutor: vi.fn() });
+    for await (const _ of holder.loop.processUserInput('你好')) {
+      void _;
+    }
+    const ids = holder.loop
+      .getMessages()
+      .filter((m) => m.content.includes('后台命令完成'))
+      .map((m) => m.content.match(/taskId=(bg-b-\d+)/)?.[1]);
+    expect(ids.length).toBe(2);
+    expect(new Set(ids).size).toBe(2);
   });
 });
 

@@ -1305,11 +1305,12 @@ export class AgentLoop {
     // ——LLM 会带着「任务大概在跑」的**错误信念交付答案**（进程虽已脱管继续跑，但结果永远不回流）。
     // 故有后台结果就再跑一轮，让它看到。
     const consumedCount = this._consumeInterjects(this.interruptQueue);
-    const consumedResults = this._consumeCommandResults(this.interruptQueue);
-    // ⚠️ 只清 interject：**不清 command-result** —— 限量注入（MAX_PENDING_COMMAND_RESULTS）
-    // 意味着本轮可能只投了前 N 条，剩下的必须**留队**等下个 step 边界续投；这里一并清掉
-    // 就等于「限量」退化成「截半丢弃」。turn 终态**也不再清**（脱管定案，见
-    // `finalizeBackgroundTasksOnTurnEnd`）——跨 turn 留存是刻意语义，不是遗漏。
+    // 唯一实现自管删除：已注入的 command-result 按引用出队、超量留队续投。本处不再自行
+    // filter command-result——那会与 step 边界形成第二套删除语义（已注入项留队 → 下轮重复注入）。
+    const consumedResults = this._consumeCommandResults();
+    // interject 全量注入后清空（插话无留队语义）；command-result 的删除已由上方方法内聚完成。
+    // turn 终态**不清超量 command-result**（脱管定案，见 `finalizeBackgroundTasksOnTurnEnd`）
+    // ——跨 turn 留存是刻意语义，不是遗漏。
     this.interruptQueue = this.interruptQueue.filter((r) => r.kind !== 'interject');
     return consumedCount > 0 || consumedResults > 0;
   }
@@ -1394,20 +1395,31 @@ export class AgentLoop {
    * 只能限量。每步只注入 N 条，其余留队列等下个 step 边界——避免 N 个后台任务同时完成时
    * 一次性灌爆上下文。
    *
+   * **消费 + 删除内聚于此（唯一实现）**：直接操作 `this.interruptQueue`——注入前 N 条
+   * 并**按引用移除已注入的**，超量原样留队。step 边界与 done 分支共用本方法，禁止调用方
+   * 各自维护删除语义：曾有两处各写一份，一处 `splice(0)` 全取走致超量丢弃、一处只删
+   * interject 致已注入项留队被下轮重复注入（K0-BG-RESULT-1 双形态）。按引用（非内容）
+   * 移除是必要的——同内容的两条回流须逐条消费，不得因文本相同被一次清空。
+   *
    * `executionTemp: true` —— 回流是**本轮执行期事件**（进程已结束、结果已交付），
    * 下一轮闭环入口由 `cleanExecutionTemporary` 清掉，不进历史上下文。
    *
-   * @param reqs 待消费的申请列表（只读遍历，不修改）
-   * @returns 消费的条目数
+   * @returns 本步实际注入的条目数
    */
-  private _consumeCommandResults(reqs: readonly InterruptRequest[]): number {
+  private _consumeCommandResults(): number {
     const cap = LOOP_CONSTANTS.MAX_PENDING_COMMAND_RESULTS;
     let count = 0;
-    for (const req of reqs) {
+    const consumed: InterruptRequest[] = [];
+    for (const req of this.interruptQueue) {
       if (req.kind !== 'command-result') continue;
       if (count >= cap) break; // 超量留队，下个 step 边界续投
       this.appendSystemMessage(req.content, { executionTemp: true });
+      consumed.push(req); // 按引用记账，待统一移除
       count++;
+    }
+    if (consumed.length > 0) {
+      const consumedSet = new Set(consumed);
+      this.interruptQueue = this.interruptQueue.filter((r) => !consumedSet.has(r));
     }
     return count;
   }
@@ -1433,9 +1445,15 @@ export class AgentLoop {
     const reqs = this.interruptQueue.splice(0);
 
     // ① 先处理注入型气口（interject → appendUserMessage；command-result → appendSystemMessage）
-    //    ——不暂停 loop，让补充输入 / 后台结果立刻进入下一轮 step
+    //    ——不暂停 loop，让补充输入 / 后台结果立刻进入下一轮 step。
+    // interject：本边界全量注入（插话无「限量留队」语义）。
     this._consumeInterjects(reqs);
-    this._consumeCommandResults(reqs);
+    // command-result：把本边界取出的回流**原样放回队首**，再交唯一实现按 cap 限量消费+
+    // 按引用删除已注入项（超量留队续投）。不可跳过放回——否则 splice 取出的超量项随局部
+    // reqs 丢弃（缺陷 A）；也不可在调用方自行 filter——那会与 done 分支形成第二套删除语义（缺陷 B）。
+    const commandResults = reqs.filter((r) => r.kind === 'command-result');
+    if (commandResults.length > 0) this.interruptQueue.unshift(...commandResults);
+    this._consumeCommandResults();
 
     // ② 后处理挂起型气口（pause → yield paused）——如果队列里有 pause 申请，在 step 边界挂起
     // ⛔ 生命周期契约：yield paused 后本 generator 立即 return 结束，
