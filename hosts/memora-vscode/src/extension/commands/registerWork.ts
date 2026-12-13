@@ -167,14 +167,21 @@ export async function registerWorkCommand(
     }
 
     // 登记投影
+    // 判据 = 内核四态判别联合的 `registered`。旧形态 `if (result)` 是 **truthy 判成功**：
+    // `path-denied` / `list-malformed` / `write-failed` 三种失败同样返回对象（truthy）
+    // ⇒ 弹「已登记」并回推刷新，把失败报成成功（谎报位点），且 `result.name` 在该联合上
+    // 根本不存在（成功条目名在 `entry.name`）。该伤被宿主长跑的陈旧内核 dist 掩盖，
+    // 内核重建 dist 后由 tsc 暴露（台账 `HOST-REGISTER-RESULT-1`）。
     const result = await agent.works.registerWork(relativePath, description);
-    if (result) {
+    if (result.reason === 'registered') {
       vscode.window.showInformationMessage(
-        vscode.l10n.t('Work registered: {0} | {1}', result.name, description),
+        vscode.l10n.t('Work registered: {0} | {1}', result.entry.name, description),
       );
       // 只有真落盘成功才回推刷新（失败路径保持旧视图，不让用户以为多了一条）
       onRegistered?.();
     } else {
+      // 失败因由进输出通道（toast 文案沿用既有键，不为多带一个占位而改双语文案面）
+      output.appendLine(`[作品投影] 登记未成功：reason=${result.reason} path=${relativePath}`);
       vscode.window.showErrorMessage(
         vscode.l10n.t(
           'Work registration failed; the path may be outside the allowed roots or another error occurred',
