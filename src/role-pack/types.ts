@@ -148,7 +148,7 @@ export interface GlobalStrategy {
  * 诚实化声明：本集合当前 **20 键全部被内核消费**（无预留键）；键集真源 =
  * `strategyKeys.ts` 的 `STRATEGY_KEY_RULES`——validator 校验与宿主 UI 键面（`describeStrategyKeys`
  * 派生、经 `keyface` 下发给 webview）由它派生；**resolver 解析不派生自该表**（逐字段手写，
- * 读取的是同文件的枚举/区间常量），故键集单源、解析逻辑单写，加键须两处同批。
+ * 读取的是同文件的枚举/区间常量）。
  * 此处不再复写键名清单——新增键必须同批落地消费链，否则回退为"预留键非承诺"纪律。
  * 边界纪律：无 understandingConfirm 开放键（并入 askOn['confirm']/ask_user，见文件头注）；无 costBudget 键（内核无定价能力、宿主无执行者，无消费者的策略键不保留，遵循"预留键非承诺"纪律）。
  */
