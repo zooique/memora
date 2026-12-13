@@ -744,10 +744,11 @@ export interface AgentOptions {
    *
    * 白名单（`toolWhitelist`）只能加不能减，要把「已经可见」的工具拿掉只能靠 deny：
    * 命中的工具既不出现在提示词工具清单 / `chatOpts.tools`，执行闸也会拒绝硬点名调用。
-   * 判定唯一落点 = `ToolExecutor.isToolExposed`（必须早于自定义工具恒暴露分支）。注意此处
-   * **不是全方法第一行**：`allowOnlyTools` 是更靠前的第零层排他轴、组面禁用表还更前（两者与
-   * deny 互斥，守卫见 `setToolAllowOnly`）——旧注释写「第一行」会诱导后来者在排他轴之前插判据，
-   * 反而破坏封闭面（2026-12-13 与 `toolExecutor.ts` 同源订正）。
+   * 判定唯一落点 = `ToolExecutor.isToolExposed` 的 deny 分支，必须早于 `customTools` /
+   * `projectSearchProvider` / `DEFAULT_EXPOSED_TOOLS` 恒暴露分支。注意此处**不是全方法第一行**：
+   * `toolGroupSurface` 前置否决更前，`allowOnlyTools` 是第零层排他轴且与 deny 互斥
+   * （守卫见 `setToolAllowOnly`）；组面与 deny 不互斥，两者取交集。旧注释写「第一行」会诱导
+   * 后来者在排他轴之前插判据，反而破坏封闭面（2026-12-13 与 `toolExecutor.ts` 同源订正）。
    *
    * 子会话 v1 只允许传 `SUBAGENT_DENIED_TOOLS` 常量清单（`toolExecutor.ts`），
    * 禁止调用方随手拼字符串数组——新增工具时那张表才会被看见并被追问。
@@ -763,7 +764,9 @@ export interface AgentOptions {
    *
    * `undefined` = 不启用；数组（含 `[]`）= 启用，`[]` 是「一个都不给」的显式形态，
    * 不是默认值。与 `denyTools` 语义互斥，两者同时给出时装配期抛错（fail-closed，
-   * 避免同一工具两处裁决）。唯一判定落点 = `ToolExecutor.isToolExposed` 首行。
+   * 避免同一工具两处裁决）。唯一判定落点 = `ToolExecutor.isToolExposed` 的 allow-only 分支：
+   * 组面前置否决更前且只挡不放行，allow-only 是第零层排他轴，先于 `customTools` /
+   * `projectSearchProvider` / `DEFAULT_EXPOSED_TOOLS` / deny。
    */
   allowOnlyTools?: readonly string[];
   /**

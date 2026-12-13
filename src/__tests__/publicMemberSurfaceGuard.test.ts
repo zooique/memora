@@ -491,12 +491,14 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'dataDir',
       // 2026-11-11 新增（子 agent v1 第一刀 · deny 轴，非 Breaking）：
       // 定性 = 真能力（非 no-op 谎报）：工具面第二根轴（减法）的装配入参，唯一消费点
-      // ToolExecutor.isToolExposed 第一行；默认 undefined/[] ⇒ 父会话行为零变化。
+      // ToolExecutor.isToolExposed 的 deny 分支（组面/allow-only 更前，先于 customTools/常驻集）；
+      // 默认 undefined/[] ⇒ 父会话行为零变化。
       // 子会话只允许传 SUBAGENT_DENIED_TOOLS 常量清单（禁止调用方随手拼）。
       'denyTools',
       // 2026-11-18 新增（KERNEL-TOOL-ALLOW-ONLY-1 · 工具面排他轴，非 Breaking）：
       // 定性 = 真能力（非 no-op 谎报）：唯一可表达「封闭工具面」的装配入参，判定在
-      // ToolExecutor.isToolExposed 首行；与 denyTools 语义互斥，空数组 = 显式一个都不给。
+      // ToolExecutor.isToolExposed 的 allow-only 分支（组面更前且只挡不放行，先于 customTools/常驻集）；
+      // 与 denyTools 语义互斥，空数组 = 显式一个都不给。
       // 默认 undefined ⇒ 现有消费者逐字不变。
       'allowOnlyTools',
       // 2026-11-23 新增（HAND-BACK-UNREACHABLE-1 · 越界交回规则，非 Breaking）：

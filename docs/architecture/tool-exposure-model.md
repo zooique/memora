@@ -66,7 +66,7 @@ LLM 现写、无轨迹的任意代码 → 特权（角色启动 + 需宿主注�
 
 前两档解决「给不给」，deny 解决「已经可见也必须拿掉」。完整形态与工具清单只写在 [loop-design.md](./loop-design.md) §5.3，本节只记三条边界，不复制正文：
 
-1. **顺序**：deny 必须排在 `isToolExposed` 第一行，且在 `customTools.has(name)` 之前；否则 MCP / 自定义工具先命中恒暴露，绕过 deny。
+1. **顺序**：deny 必须排在 `isToolExposed` 的 deny 分支，且在 `customTools` / `projectSearchProvider` / `DEFAULT_EXPOSED_TOOLS` 恒暴露分支之前；组面前置否决与 allow-only 排他轴更前，allow-only 与 deny 互斥。否则 MCP / 自定义工具先命中恒暴露，绕过 deny。
 2. **两道不同保证**：deny 管「看不见」（从模型可见面移除），`toolReadonly` 管「跑不动」（执行时拒绝）。只做后者会留下工具可见、模型反复尝试的白烧 step。
 3. **只能加减法**：角色的 `capabilities` 只能加特权、不能减常驻，所以「把某个已经可见的工具拿掉」只能靠 deny，白名单做不到。
 

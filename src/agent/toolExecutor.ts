@@ -791,7 +791,8 @@ export class ToolExecutor {
    * 工具 deny 集（工具面第二根轴 · 减法，默认空 ⇒ 父会话行为零变化）
    *
    * 白名单只能加不能减，deny 是唯一能把「已经可见」的工具拿掉的通道。
-   * 判定位置见 `isToolExposed` 第一行（必须早于 `customTools.has(name)`）。
+   * 判定位置见 `isToolExposed` 的 deny 分支（必须早于 `customTools` / `projectSearchProvider` /
+   * `DEFAULT_EXPOSED_TOOLS` 恒暴露分支；组面前置否决与 allow-only 排他轴更前）。
    * 子会话 v1 由装配层在 `createSubagentToolExecutor` 里直接 `setDenyTools(SUBAGENT_DENIED_TOOLS)`。
    */
   private denyTools: ReadonlySet<string> = new Set();
@@ -801,7 +802,8 @@ export class ToolExecutor {
    *
    * deny 是「全集减名单」，allow-only 是「全集即名单」——后者能把 `customTools` 与
    * `DEFAULT_EXPOSED_TOOLS` 一并收口，是封闭工具面唯一可表达的形态。判据位置见
-   * `isToolExposed` 首行（必须早于自定义工具与常驻集，否则写工具漏进来）。
+   * `isToolExposed` 的 allow-only 分支：组面前置否决更前且只挡不放行；本轴先于
+   * `customTools` / `projectSearchProvider` / `DEFAULT_EXPOSED_TOOLS` / deny，否则写工具漏进来。
    *
    * 与 deny 语义互斥：同一 ToolExecutor 不得同时启用两套判据（避免同一工具两处裁决）。
    * 双向拒绝放在装配期 fail-closed，不靠调用方自觉。
@@ -1275,7 +1277,8 @@ export class ToolExecutor {
    *
    * `null`（默认）= 不启用，既有 deny / 白名单路径逐字不变；
    * 数组（含空数组）= 启用，只有名单内的工具可见且可执行——空数组是「一个都不给」的显式形态。
-   * 判定排 `isToolExposed` 首行，先于 `customTools` / `projectSearchProvider` / 常驻集。
+   * 判定在 `isToolExposed` 的 allow-only 分支（组面前置否决更前且只挡不放行），先于
+   * `customTools` / `projectSearchProvider` / `DEFAULT_EXPOSED_TOOLS` / deny。
    *
    * @param tools 允许暴露与执行的工具名；null = 退出排他模式
    */
@@ -1416,7 +1419,7 @@ export class ToolExecutor {
       //    必须仍然生效，否则助手包会绕过宿主的封闭面与包自身的能力声明（放宽 = fail-open）。
       if (surface.allowedGroups !== null && !surface.allowedGroups.has(group)) return false;
     }
-    // allow-only 排他轴：必须首行，先于自定义工具 / 常驻集——否则那两族恒真分支会漏工具
+    // allow-only 排他轴：组面前置否决之后的第一道放行判据，先于自定义工具 / 常驻集 / deny
     // （封闭工具面的危险方向是漏：新工具默认进去，而不是缺）。null = 未启用，落到既有判据链。
     if (this.allowOnlyTools !== null) return this.allowOnlyTools.has(name);
     // deny 是唯一减法：必须早于 `customTools` 恒暴露分支（否则 MCP / 自定义写工具绕过）。

@@ -163,7 +163,7 @@
 
 **deny 轴（工具面第二根轴）**
 
-- 判据必须放在 `isToolExposed` 第一行、**在 `customTools.has(name)` 之前**（`src/agent/toolExecutor.ts:1204-1215`，`customTools` 分支在 `:1208`），否则 MCP / 自定义工具会先命中「恒暴露」而绕过 deny。
+- 判据必须放在 `isToolExposed` 的 deny 分支、**在 `customTools` / `projectSearchProvider` / `DEFAULT_EXPOSED_TOOLS` 恒暴露分支之前**；组面前置否决与 allow-only 排他轴更前，allow-only 与 deny 互斥。否则 MCP / 自定义工具会先命中「恒暴露」而绕过 deny。
 - 按「副作用」枚举，不按工具名直觉：写盘 / 删文件 / 跑命令 / 杀命令 / 跑项目脚本 / 跑技能脚本 / `run_code` / `ask_user`，再加 `remember_intel` / `task_table_write` / `task_table_update` / `register_work`。`run_code` 不是与白名单重复的冗余：`code:execute` 属特权，空白名单只是「今天看不见」而非「结构上看不见」，它是第六条夹紧规则在工具层的兜底。**唯一按职责而非按副作用禁的例外是 `run_team_meeting`**（队长对外的评审端口，子 agent 单角色调用等于花一个 step 买一次无意义的多人自评，且成本不受派发端口并发额度 `act.subagentConcurrency` 约束）——新增工具时按副作用核一遍会漏掉它，必须单独按职责再核一遍。工具名全集真源 = `ALL_BUILTIN_TOOL_DEFS`（`src/agent/builtinTools.ts:1110-1118`；`DEFAULT_EXPOSED_TOOLS` 只是「常驻暴露集」，既不含 `run_code` 也不含 `run_team_meeting`，当不了全集）。**代价**：子 agent 不能贡献情报和任务项，由队长汇总——有意选择，不是遗漏。
 - deny **不能替代** `toolReadonly` 的理由只有三条（详见评估 §7.4 依据一的重写）：从模型可见面隐藏、`ask_user` 在 loop 层挂起、有副作用但不写盘的常驻工具。
 
@@ -188,7 +188,7 @@
 
 - 不复用父 loop 的两个回调：`onToolExecuted`（会写父检查点）、`onPendingQuestion`（会挂起父）。
 - 子 loop 用独立的 `ToolExecutor`，不复用父实例——父的 whitelist 是可变状态，共用会让子派发反过来改父的工具面。
-- **子执行器不注册宿主 `customTools`**（`createSubagentToolExecutor` 全新实例，`SubagentRuntimeParams` 根本不携带注册表）：MCP / 自定义写工具在结构上进不来，不靠 deny 名单逐个点名（点名必然漏，加不完）。`isToolExposed` 第一行的 deny 顺序保护仍保留作为兜底（`toolExecutor.test.ts` 有变异钉），但不再是这条保证的依赖。
+- **子执行器不注册宿主 `customTools`**（`createSubagentToolExecutor` 全新实例，`SubagentRuntimeParams` 根本不携带注册表）：MCP / 自定义写工具在结构上进不来，不靠 deny 名单逐个点名（点名必然漏，加不完）。`isToolExposed` 的 deny 分支顺序保护仍保留作为兜底（`toolExecutor.test.ts` 有变异钉），但不再是这条保证的依赖。
 
 **技能面（v1 定案：只留全局技能）**
 
