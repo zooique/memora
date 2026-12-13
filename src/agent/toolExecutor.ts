@@ -629,6 +629,11 @@ export const DEFAULT_EXPOSED_TOOLS: ReadonlySet<string> = new Set([
   // ⚠️ 暴露 ≠ 可调：装配层不注入端口时它根本不进 assembledTools——子会话的深度 1 靠这一点保证，
   // 与「是否在常驻集」是两条独立判定，改动时不要合并。
   'delegate_task',
+  // 小组会议（评估/评审型）：回调由装配期恒注入（`toolExec.runTeamMeeting`），工具只做串联、
+  // 一次内嵌 LLM 调用，不改盘也不越项目边界（判据 A）⇒ 归常驻而非特权。
+  // **无能力键**：若归特权，声明任意 capabilities 的包会静默失去它（且无键可解锁）——
+  // 能力位只做权限收窄，不做功能裁剪（2026-12-13 拍板）。
+  'run_team_meeting',
 ]);
 
 /**
@@ -1414,7 +1419,10 @@ export class ToolExecutor {
     // allow-only 排他轴：必须首行，先于自定义工具 / 常驻集——否则那两族恒真分支会漏工具
     // （封闭工具面的危险方向是漏：新工具默认进去，而不是缺）。null = 未启用，落到既有判据链。
     if (this.allowOnlyTools !== null) return this.allowOnlyTools.has(name);
-    // deny 是唯一减法：必须排第一行、必须先于自定义工具恒暴露分支（否则 MCP / 自定义写工具绕过）
+    // deny 是唯一减法：必须早于 `customTools` 恒暴露分支（否则 MCP / 自定义写工具绕过）。
+    // ⚠️ 这里**不是**「全方法第一行」：`allowOnlyTools` 是第零层排他轴，位置更前（两者互斥，
+    // 守卫见 setToolAllowOnly）——旧注释写「必须排第一行」，会诱导后来者在 allow-only 之前插判据，
+    // 反而破坏排他性（2026-12-13 订正）。
     if (this.denyTools.has(name)) return false;
     // 自定义工具（含 MCP 桥接注册）恒暴露：宿主注册属宿主能力面
     if (this.customTools.has(name)) return true;

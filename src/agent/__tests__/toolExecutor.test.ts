@@ -214,6 +214,13 @@ describe('工具执行器（6 个工具）', () => {
       expect(DEFAULT_EXPOSED_TOOLS.has('read_image')).toBe(true);
     });
 
+    it('DEFAULT_EXPOSED_TOOLS 必须含 run_team_meeting（无能力键 ⇒ 只能靠常驻暴露）', () => {
+      // 它没有任何 capabilities 映射键：一旦移出常驻集，声明了 capabilities 的角色包
+      // 会永久失去该工具且无键可解锁（静默功能裁剪）。这条断言钉住「能力位只管权限、
+      // 不管功能」的边界——删掉常驻集条目即红。
+      expect(DEFAULT_EXPOSED_TOOLS.has('run_team_meeting')).toBe(true);
+    });
+
     it('空白名单（[]）时：常驻工具仍暴露（含任务表——内核必要基建，非特权）', () => {
       executor.setToolWhitelist([]);
       const names = executor.list.map((t) => t.name);
@@ -259,11 +266,26 @@ describe('工具执行器（6 个工具）', () => {
 
     it('白名单收窄同步收口执行面（EXPOSURE-GATE-1）：未暴露工具硬点名 → blocked not_exposed', async () => {
       // 旧口径「暴露面控制 ≠ execute 拦截」已被本闸改写：收窄暴露面即收窄可执行面。
-      // run_team_meeting 是已装配的特权工具（不在常驻豁免集），空白名单下未暴露。
-      executor.setToolWhitelist([]);
+      // 样本用宿主动态注册工具 + allow-only 排他轴：2026-12-13 起全部内置工具都有暴露归属
+      //（常驻 / 能力键 / 条件注入），默认装配下已无「已装配但非常驻」的内置样本
+      //（G1 修复后 run_team_meeting 已归常驻）。用独立实例避免注册污染共享 executor。
+      const probeExec = new ToolExecutor(tmpProject, security, index);
+      probeExec.registerTool(
+        {
+          name: 'exposure_fixture_probe',
+          description: '测试夹具：验证未暴露工具的执行闸',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+        async () => 'ok',
+      );
+      // 自定义工具在 isToolExposed 里恒暴露，故用 allow-only 轴收窄（排他，先于 customTools）
+      probeExec.setToolAllowOnly(['read_file']);
       const outcomes: ToolOutcome[] = [];
-      const text = await executor.execute('run_team_meeting', JSON.stringify({}), undefined, (o) =>
-        outcomes.push(o),
+      const text = await probeExec.execute(
+        'exposure_fixture_probe',
+        JSON.stringify({}),
+        undefined,
+        (o) => outcomes.push(o),
       );
       expect(text).toContain('[ERR:TOOL:NOT_EXPOSED]');
       expect(outcomes[0]).toMatchObject({ status: 'blocked', blockedReason: 'not_exposed' });
@@ -3242,6 +3264,27 @@ describe('工具执行器（6 个工具）', () => {
       expect(names).toContain('read_file');
       expect(names).toContain('echo_tool');
       expect(defs.length).toBe(BUILTIN_TOOLS.length + 1);
+    });
+
+    it('handler 抛普通 Error → 包装为 CUSTOM_TOOL_FAILED（与内置失败同出口）', async () => {
+      // G3 对拍（三路失败语义）：三条执行路径在「失败」上同出口
+      // （throw → runner catch → failedOutcomeWithCode），但错误码来源不同——
+      // 内置工具自报 ARGUMENT_ERROR 等业务码，自定义非 MemoraError 统一包装为
+      // CUSTOM_TOOL_FAILED。删掉包装分支即红。
+      const boomExec = new ToolExecutor(tmpProject, security, index);
+      boomExec.registerTool(
+        {
+          name: 'boom_tool',
+          description: '抛错夹具',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+        async () => {
+          throw new Error('handler 内部炸了');
+        },
+      );
+      await expect(boomExec.execute('boom_tool', '{}')).rejects.toMatchObject({
+        errorCode: ToolErrorCode.CUSTOM_TOOL_FAILED,
+      });
     });
 
     it('execute 应路由到自定义工具 handler', async () => {

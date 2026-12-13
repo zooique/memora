@@ -7199,9 +7199,15 @@ describe('AgentLoop · 情报区（LLM 私有工作笔记，Step 2）', () => {
       bootstrapMemories: [],
       toolExecutor: vi.fn(),
     });
-    for await (const c of loop.processUserInput('收集')) void c;
+    // G3 对拍：旁路工具的参数非法落 blocked（未执行被挡），内置工具参数错误落 failed；
+    // 两种口径都有消费方依赖，此处把旁路口径钉住，统一语义须单独立项（台账 TOOL-RING-5）。
+    let rememberResult: { ok: boolean; blocked?: boolean } | undefined;
+    for await (const c of loop.processUserInput('收集')) {
+      if (c.type === 'tool_result' && c.name === 'remember_intel') rememberResult = c;
+    }
 
     expect(intelMsgs(loop)).toHaveLength(0);
+    expect(rememberResult).toMatchObject({ ok: false, blocked: true });
     expect(
       loop.getMessages().some((m) => typeof m.content === 'string' && m.content.includes('未写入')),
     ).toBe(true);
