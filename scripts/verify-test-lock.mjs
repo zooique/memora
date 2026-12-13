@@ -6,7 +6,8 @@
  *   「共用一把锁」是纪律，纪律靠不住——要靠**能红的断言**钉住。本脚本用临时锁目录跑
  *   矩阵（不碰真实门禁锁、不跑任何用例，秒级），任何一条行为被改坏都必红。
  *
- * 八条矩阵（对应方案里承诺的能力 + 两处「全量不得从豁免口子漏出锁外」的防线）：
+ * 十条矩阵（对应方案里承诺的能力 + 两处「全量不得从豁免口子漏出锁外」的防线
+ * + 「HEAD 漂移只归因不抢锁」与其兼容红线）：
  *   1. 活锁存在 ⇒ 全量被拒（exit 2）
  *   2. 令牌匹配 ⇒ 放行（门禁自锁死的防线）；另断言令牌不符的陈旧变量被拒
  *   3. pid 已死 ⇒ 自动接管
@@ -16,6 +17,10 @@
  *      复核手段不能被锁死，锚点：`docs/测试并发确定性与flake判定SOP.md` §7）
  *   7. 选项的**取值**不算位置参数（`--reporter verbose` 的 `verbose`）⇒ 必须 exit 2
  *   8. 位置参数**必须真实存在**（不存在的路径）⇒ 按全量处理，必须 exit 2
+ *   9. 锁主 `headAt` ≠ 当前 HEAD ⇒ **仍 exit 2**，拒绝文案附「锁主起点 HEAD=… ≠ 当前 HEAD=…」
+ *      归因，且**不**自动接管（`GATE-LOCK-STALE-HEAD-1`：抢锁 = 两份全量同跑）
+ *  10. 旧锁缺 `headAt`（本字段上线前写的）⇒ 仍按**活锁拒绝**，不得判损坏、不得接管
+ *      —— 这是加字段自身的红线：判据收紧会把一把活锁变成「可接管」，直接制造静默并发
  *
  * 变异验证（人工执行，不进自动化；2026-11-08 已执行并留痕）：
  *   - 把 `probe()` 判活改成恒 true ⇒ 用例 3/4/5 必红（实测 ✅ 已红）；
@@ -43,21 +48,23 @@ const LOCK_PATH = join(LOCK_DIR, 'local-ci.lock');
 /**
  * 写一个锁文件（直接写 JSON，故意不经 gateLock 的 acquire——自检要能构造任意病态状态）
  *
- * @param {{pid:number,token:string,kind?:string,hbOffsetMs?:number}} spec 持有者参数
+ * `headAt` **故意默认不写**：现存真实锁就是「没有该字段」的旧形态，用例 10 钉的正是它。
+ *
+ * @param {{pid:number,token:string,kind?:string,hbOffsetMs?:number,headAt?:string|null}} spec 持有者参数
  * @returns {void}
  */
 function writeLock(spec) {
   const now = Date.now();
-  writeFileSync(
-    LOCK_PATH,
-    JSON.stringify({
-      pid: spec.pid,
-      token: spec.token,
-      kind: spec.kind ?? 'gate',
-      startedAt: now,
-      heartbeatAt: now - (spec.hbOffsetMs ?? 0),
-    }),
-  );
+  /** @type {Record<string, unknown>} */
+  const payload = {
+    pid: spec.pid,
+    token: spec.token,
+    kind: spec.kind ?? 'gate',
+    startedAt: now,
+    heartbeatAt: now - (spec.hbOffsetMs ?? 0),
+  };
+  if (spec.headAt !== undefined) payload.headAt = spec.headAt;
+  writeFileSync(LOCK_PATH, JSON.stringify(payload));
 }
 
 /**
@@ -224,6 +231,36 @@ writeLock({ pid: process.pid, token: 'tok-ghost' });
   );
 }
 
+// ── 用例 9：锁主 HEAD 与当前 HEAD 不一致 ⇒ 仍拒绝，但文案必须归因（不得接管）
+clearLock();
+writeLock({ pid: process.pid, token: 'tok-head-drift', headAt: 'deadbeef0000' });
+{
+  const r = runWrapper();
+  check(
+    '锁主 HEAD 漂移 ⇒ 仍 exit 2，文案含「锁主起点 HEAD=… ≠ 当前 HEAD=…」且不接管',
+    r.code === 2 &&
+      r.out.includes('锁主起点 HEAD=deadbeef0000') &&
+      r.out.includes('当前 HEAD=') &&
+      !r.out.includes('接管死锁'),
+    `code=${r.code} out=${r.out.slice(0, 200)}`,
+  );
+}
+
+// ── 用例 10：旧锁缺 headAt ⇒ 仍按活锁拒绝（加字段不得把活锁判成可接管）
+clearLock();
+writeLock({ pid: process.pid, token: 'tok-legacy-no-head' });
+{
+  const r = runWrapper();
+  check(
+    '旧锁缺 headAt ⇒ 仍按活锁拒绝，不判损坏、不接管',
+    r.code === 2 &&
+      r.out.includes('另一份全量测试或门禁正在运行') &&
+      !r.out.includes('锁文件损坏') &&
+      !r.out.includes('接管死锁'),
+    `code=${r.code} out=${r.out.slice(0, 200)}`,
+  );
+}
+
 // ── 收尾：清临时目录（失败也要清，避免 temp 里堆垃圾）
 clearLock();
 rmSync(LOCK_DIR, { recursive: true, force: true });
@@ -233,5 +270,5 @@ if (failed > 0) {
   process.exit(1);
 }
 console.log(
-  '[lock:verify] ✅ 八条矩阵全部通过（含令牌继承 / 双泄漏接管 / 单文件豁免 / 豁免口子两条反例）',
+  '[lock:verify] ✅ 十条矩阵全部通过（含令牌继承 / 双泄漏接管 / 单文件豁免 / 豁免口子两条反例 / HEAD 漂移只归因 / 旧锁缺字段不得判损坏）',
 );

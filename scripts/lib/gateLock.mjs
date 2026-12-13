@@ -22,6 +22,7 @@
  *   会把这句话打给用户，不省略。
  */
 
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -38,6 +39,43 @@ export const LOCK_TTL_MS = 90_000;
 
 /** 令牌环境变量名：门禁取锁后向子步骤注入，子进程凭它证明「我是持有者的后代」 */
 export const TOKEN_ENV = 'MEMORA_GATE_TOKEN';
+
+/**
+ * 读取当前 HEAD 短哈希（锁里 `headAt` 字段的来源）
+ *
+ * 为什么锁要记这个：锁挡得住「同一时刻跑第二份全量」，挡不住「锁主跑的代码已经不是当前代码」。
+ * 一个在旧 HEAD 上启动的 gate 可以合法持锁几十分钟，其间提交推进若干笔——它的结论对当前 HEAD
+ * 没有参考价值，却照样把当前 HEAD 的全量拒之门外（`GATE-LOCK-STALE-HEAD-1`）。
+ *
+ * **记录不是判决**：本函数只为让拒绝文案说出「你等的那份结果属于哪个 HEAD」，不改任何拒绝 /
+ * 接管行为。为什么不顺手做成「HEAD 不一致即接管」：接管只保证新锁可获取，不保证旧进程已退出
+ * （见文件头「孤儿进程」），两个 gate 于是同时在跑——那正是本锁要治的病，方向反了。
+ *
+ * 为什么 spawn git 而不是读 `.git/HEAD`：后者只给出 `ref: refs/heads/xxx`，还得自行解析 loose
+ * ref 与 `packed-refs` 两条路——多写一个「看着像 git、实则会漏 packed 仓」的解析器，比直接问
+ * git 更容易错。代价是一次 spawn，取值有缓存，只在取锁 / 拼拒绝文案时各算一次。
+ *
+ * 失败一律退回 `null`（无 git / 超时 / 非仓库）：锁的核心职责是互斥，**不得**因为拿不到 HEAD
+ * 而崩，也不得据此改判锁的活死。
+ *
+ * @returns {string|null} 形如 `74c337d17` 的短哈希；取不到返回 null
+ */
+let headOnce;
+export function currentHead() {
+  if (headOnce !== undefined) return headOnce;
+  try {
+    const r = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 5_000,
+    });
+    const out = (r.stdout ?? '').trim();
+    headOnce = r.status === 0 && out !== '' ? out : null;
+  } catch {
+    headOnce = null;
+  }
+  return headOnce;
+}
 
 /**
  * 锁目录（默认 `.workbuddy/tmp`，已 gitignore）
@@ -83,7 +121,11 @@ function isPidAlive(pid) {
  * 兼容旧格式：旧锁文件只有一串 pid 数字 ⇒ JSON 解析必失败 ⇒ 按「损坏」处理并由调用方
  * 接管（升级当次不卡人，代价是一行接管告警）。
  *
- * @returns {{pid:number,token:string,kind:string,startedAt:number,heartbeatAt:number}|null} 解析成功返回持有者，失败返回 null
+ * `headAt`（锁主起点 HEAD）**必须可选**，缺字段一律当 `null`：本字段是纯增益信息，不得把
+ * 「旧锁没有它」升级成「锁坏了」。反例就是本改动自身的红线——现存门禁锁是在加字段**之前**
+ * 写的，若这里要求必填，一把**活着的**锁会被判 `corrupt` ⇒ 死锁接管 ⇒ 两份全量同跑。
+ *
+ * @returns {{pid:number,token:string,kind:string,startedAt:number,heartbeatAt:number,headAt:string|null}|null} 解析成功返回持有者，失败返回 null
  */
 function readHolder() {
   const file = lockFilePath();
@@ -97,12 +139,15 @@ function readHolder() {
     if (!Number.isInteger(pid) || pid <= 0) return null;
     if (typeof token !== 'string' || token === '') return null;
     if (!Number.isFinite(startedAt) || !Number.isFinite(heartbeatAt)) return null;
+    const headAt =
+      typeof parsed?.headAt === 'string' && parsed.headAt !== '' ? parsed.headAt : null;
     return {
       pid,
       token,
       kind: typeof parsed?.kind === 'string' ? parsed.kind : 'unknown',
       startedAt,
       heartbeatAt,
+      headAt,
     };
   } catch {
     // 读失败 / 非法 JSON / 旧格式纯 pid ⇒ 一律当损坏（下方按死锁接管）
@@ -230,6 +275,8 @@ function tryCreate(token, kind, now) {
     kind,
     startedAt: now,
     heartbeatAt: now,
+    // 锁主起点 HEAD：只供拒绝文案归因（见 currentHead 的说明），不参与判活、不参与接管
+    headAt: currentHead(),
   });
   try {
     writeFileSync(lockFilePath(), payload, { flag: 'wx' });
@@ -278,4 +325,29 @@ export function describeHolder(holder) {
   if (!holder) return '持有者信息不可读';
   const age = Math.max(0, Math.round((Date.now() - holder.startedAt) / 1000));
   return `${holder.kind} · pid=${holder.pid} · 已持续 ${age}s`;
+}
+
+/**
+ * 生成「锁主 HEAD 已过期」的告警句（两个入口共用一份判据与措辞，不许各自拼一句）
+ *
+ * 判据只有一条：**两侧都读到了 HEAD 且不相等**。任一侧读不到（旧锁无 `headAt` / 非 git /
+ * git 不可用）就返回空串——不知道就不说，靠猜的告警会训练出「忽略告警」的习惯。
+ *
+ * 措辞必须同时给出两件事，缺任一件都会误导：
+ *   ① 这份结论属于旧 HEAD（不能拿它判当前 HEAD 的绿 / 红）；
+ *   ② 它的 CPU 占用还在（所以是「等它结束 / 只复核单文件」，不是「接管」）。
+ * 只说 ① 会让人以为「那份结果没用 ⇒ 可以抢」，而抢 = 两份全量同跑 = 假红回归。
+ *
+ * @param {object|null} holder probe/acquire 返回的持有者
+ * @returns {string} 告警句；无漂移或无法判定时为空串
+ */
+export function describeHeadDrift(holder) {
+  const holderHead = holder?.headAt ?? null;
+  const here = currentHead();
+  if (!holderHead || !here || holderHead === here) return '';
+  return (
+    `锁主起点 HEAD=${holderHead} ≠ 当前 HEAD=${here}：它正在产出的结论属于旧代码，` +
+    '对当前 HEAD 没有参考价值；但它的 CPU 占用仍在，' +
+    '**不要**据此对当前 HEAD 判绿 / 红，也不要抢锁（等它结束，或只复核受影响的单个文件）'
+  );
 }

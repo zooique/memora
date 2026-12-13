@@ -17,7 +17,9 @@
  *      （凭令牌重入，解决「门禁父进程持锁、子进程再取锁 ⇒ 自锁死」）。
  *      令牌不一致（陈旧环境变量）⇒ 按未持锁处理，继续走获取。
  *   3. 逃生开关（`--concurrent` / `MEMORA_TEST_ALLOW_CONCURRENT=1`）⇒ 放行 + 醒目告警。
- *   4. 其余 = 取锁；被占用则拒绝（exit 2）并给出三条出路。
+ *   4. 其余 = 取锁；被占用则拒绝（exit 2）并给出三条出路。拒绝文案另附一行
+ *      「锁主起点 HEAD ≠ 当前 HEAD」归因（`describeHeadDrift`，台账 `GATE-LOCK-STALE-HEAD-1`）：
+ *      只说清「你等的这份结论属于旧代码、但仍不许抢」，不改拒绝行为、不提供接管。
  *
  * 覆盖面（如实声明）：只保证同仓同机互斥；不宣称跨 clone / 跨机器。
  * 禁区：不抬超时、不改用例超时、不 skip flaky、不关并发——本包装只做串行化，不碰判据。
@@ -33,7 +35,14 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { REPO_ROOT, TOKEN_ENV, acquire, describeHolder, probe } from './lib/gateLock.mjs';
+import {
+  REPO_ROOT,
+  TOKEN_ENV,
+  acquire,
+  describeHeadDrift,
+  describeHolder,
+  probe,
+} from './lib/gateLock.mjs';
 
 /** vitest 入口（直接跑 mjs，不依赖 PATH 解析，避免 shell 层差异） */
 const VITEST = join(REPO_ROOT, 'node_modules', 'vitest', 'vitest.mjs');
@@ -153,9 +162,12 @@ function main() {
   // ④ 取锁：被占用即拒绝，不排队（排队会让「等门禁」变成隐性长延时）
   const held = acquire({ kind: 'test' });
   if (!held.ok) {
+    // HEAD 漂移只影响「这份锁值不值得等」，不影响「能不能抢」——故仍拒绝，只补一行归因
+    const drift = describeHeadDrift(held.holder);
     console.error(
       `\n[test-run] ❌ 另一份全量测试或门禁正在运行（${describeHolder(held.holder)}），已拒绝并发执行。` +
         '\n[test-run] 原因：并发跑全量会抢 CPU ⇒ 超时类假红 ⇒ 结果不可信（不是代码坏了，是负载）。' +
+        (drift === '' ? '' : `\n[test-run] ⚠️ ${drift}`) +
         '\n[test-run] 出路：① 等它结束；② 只复核单个文件：npm test -- <文件>；' +
         '③ 明确自担风险：MEMORA_TEST_ALLOW_CONCURRENT=1（或 npm test -- --concurrent）',
     );

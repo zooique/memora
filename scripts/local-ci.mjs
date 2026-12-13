@@ -69,6 +69,7 @@ import { fileURLToPath } from 'node:url';
 import {
   TOKEN_ENV,
   acquire as acquireGateLock,
+  describeHeadDrift,
   describeHolder,
   probe as probeGateLock,
 } from './lib/gateLock.mjs';
@@ -954,9 +955,12 @@ async function main() {
     // 与其他门禁、以及手动全量测试（`npm test`）共用同一把锁（真源 gateLock.mjs）
     const lock = acquireGateLock({ kind: 'gate' });
     if (!lock.ok) {
+      // HEAD 漂移只补归因，不改拒绝（`GATE-LOCK-STALE-HEAD-1`：抢锁 = 两份全量同跑）
+      const drift = describeHeadDrift(lock.holder);
       console.error(
         `\n[local-ci] ❌ 另一份门禁或全量测试正在运行（${describeHolder(lock.holder)}），已拒绝并发执行——` +
           '并发会对撞 CPU / spawn 资源，测试成片假失败（2026-10-03 实锤）。' +
+          (drift === '' ? '' : `\n[local-ci] ⚠️ ${drift}`) +
           '\n[local-ci] 等待其结束或手动杀进程后重试。',
       );
       process.exit(2);
@@ -968,9 +972,11 @@ async function main() {
     // 有活锁时只告警一行——把「另一份全量正在跑」说清楚，不让它变成本次门禁的拒绝理由。
     const state = probeGateLock();
     if (state.alive) {
+      const drift = describeHeadDrift(state.holder);
       console.warn(
         `\n[local-ci] ⚠️ 另一份全量正在跑（${describeHolder(state.holder)}）——preset=${preset} 不含全量测试步骤，` +
-          '本次不取锁、不排队（锁只保护全量测试并发；静态步骤不写共享产物）。',
+          '本次不取锁、不排队（锁只保护全量测试并发；静态步骤不写共享产物）。' +
+          (drift === '' ? '' : `\n[local-ci] ⚠️ ${drift}`),
       );
     }
   }
