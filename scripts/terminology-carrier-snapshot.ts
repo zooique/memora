@@ -529,6 +529,9 @@ const BASELINE_CODE: readonly string[] = [
 const BASELINE_TEXT: readonly string[] = [
   'ALL_STEPS',
   'DEFAULT_MAX_ITERATIONS',
+  // loop.ts 现行方法名（触顶收尾消费点）：审查方案文档 §10.2 合法引用其「不消费 command-result」
+  // 语义以说明修复范围，属 text 层对现行符号的引用非误用，2026-12-13 补基线（code 层 468 行已在册）
+  'emitMaxIterationsReached',
   // 台账 IMG-2 第 4 子块④ 点名引用的改名前旧词（「ImageRejectStep 撞车 → ImageRejectStage」的历史
   // 事实陈述），属 text 层「引用历史」非误用，2026-10-28 补基线
   'ImageRejectStep',
