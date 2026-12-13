@@ -10,3 +10,7 @@
 # 须先另行加 .prettierignore，背景见 tasks/archive/completed-history.md 2026-09-27 节 FMT-PRETTIER-1）。
 *.ts text eol=lf
 *.json text eol=lf
+
+# format:check 的 glob 含 mjs（`**/*.{ts,mjs,md,json}`），属性面须同步圈定，
+# 否则 checkout 出 CRLF ⇒ 本机红、且 prettier 按字节判定 ⇒「红与内容无关」（2026-12-13 补）。
+*.mjs text eol=lf
