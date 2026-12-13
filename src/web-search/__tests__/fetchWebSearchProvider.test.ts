@@ -232,6 +232,68 @@ describe('FetchWebSearchProvider', () => {
       expect(results[0]!.url).toBe('https://example.com/redirected');
     });
 
+    it('DDG 错位防护：缺摘要的结果不得吞掉后一条摘要（块内配对）', async () => {
+      // 缺陷形态（与 Bing 侧 SEARCH-QUALITY-1 P2-2 同型）：旧实现全文收 titles[] 与
+      // snippets[] 两个数组再按 index 配对，而 snippets 只收**非空**摘要 ⇒ 中间某条缺
+      // result__snippet 时，其后所有摘要整体前移一位，产出「标题二 + 摘要一」错位组合。
+      // 构造：三条结果，中间一条只有 result__a、无 result__snippet（纯链接结果常见形态）。
+      const html =
+        '<html><body><div class="results">' +
+        '<div class="result"><a class="result__a" href="https://x.com/1">标题一</a>' +
+        '<a class="result__snippet">摘要一</a></div>' +
+        '<div class="result"><a class="result__a" href="https://x.com/2">标题二</a></div>' +
+        '<div class="result"><a class="result__a" href="https://x.com/3">标题三</a>' +
+        '<a class="result__snippet">摘要三</a></div>' +
+        '</div></body></html>';
+      globalThis.fetch = asFetch(
+        createUrlDispatchFetch(
+          () => htmlResponse(MOCK_EMPTY_HTML),
+          () => htmlResponse(html),
+        ),
+      );
+
+      const results = await provider.search('测试');
+
+      // 块内配对：缺摘要的那条是空串，不得借用相邻块的摘要
+      expect(results).toHaveLength(3);
+      expect(results[0]).toMatchObject({ title: '标题一', snippet: '摘要一' });
+      expect(results[1]).toMatchObject({ title: '标题二', snippet: '' });
+      expect(results[2]).toMatchObject({ title: '标题三', snippet: '摘要三' });
+    });
+
+    it('DDG 真实结果容器（嵌套 div + rel/target 属性）应块内成对提取', async () => {
+      // 夹具是简化的 `<div class="result">`，真实 html.duckduckgo.com 的结果容器长这样：
+      // 容器 class 是一串（含 web-result），内部还有 links_main / result__extras /
+      // result__extras__url 三层嵌套 div，锚点上夹着 rel 与 target。
+      // 本条守两件事：① 块边界必须取「下一个容器起点」，用 `</div>` 闭合会在
+      // result__extras 处截断、摘要落到块外（等于没修）；② 取 href 不得假设它紧跟 class。
+      const html =
+        '<html><body><div class="results">' +
+        '<div class="result results_links results_links_deep web-result ">' +
+        '<div class="links_main links_deep result__body">' +
+        '<h2 class="result__title">' +
+        '<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Freal.example%2Fa">真实标题一</a>' +
+        '</h2>' +
+        '<div class="result__extras"><div class="result__extras__url">real.example</div></div>' +
+        '<a class="result__snippet" href="https://real.example/a" target="_blank">真实摘要一</a>' +
+        '</div></div></div></body></html>';
+      globalThis.fetch = asFetch(
+        createUrlDispatchFetch(
+          () => htmlResponse(MOCK_EMPTY_HTML),
+          () => htmlResponse(html),
+        ),
+      );
+
+      const results = await provider.search('测试');
+
+      expect(results).toHaveLength(1);
+      expect(results[0]).toMatchObject({
+        title: '真实标题一',
+        url: 'https://real.example/a',
+        snippet: '真实摘要一',
+      });
+    });
+
     it('绝对地址形式的 DDG 跳转链接应剥净前缀（不产生 https:https:// 畸形 URL）', async () => {
       globalThis.fetch = asFetch(
         createUrlDispatchFetch(
@@ -341,6 +403,22 @@ describe('FetchWebSearchProvider', () => {
         .mockRejectedValue(new Error('ENOTFOUND')) as unknown as typeof globalThis.fetch;
 
       await expect(provider.search('测试')).rejects.toThrow('ENOTFOUND');
+    });
+
+    it('端点 HTTP 200 但正文读取失败时应抛聚合异常（不得报成「真零命中」）', async () => {
+      // 缺陷形态（K4-SEARCH-FAIL-AS-EMPTY-1）：置位点曾放在 `if (!response.ok)` 之后、
+      // readBoundedBody **之前** —— HTTP 头通了就算「成功响应」，于是读体中断（连接重置）
+      // 只往 errors 塞一条，置位仍为真 ⇒ search 返回 []，消费方渲染「（未找到…）」。
+      // 修法把置位条件改成「正文读取 + 解析都成功」，全部端点都没走到即抛聚合错误，
+      // 由 safeSearch 的既有降级行承载真因。
+      globalThis.fetch = asFetch(
+        createUrlDispatchFetch(
+          () => Promise.resolve({ ok: true, text: () => Promise.reject(new Error('ECONNRESET')) }),
+          () => Promise.resolve({ ok: true, text: () => Promise.reject(new Error('ECONNRESET')) }),
+        ),
+      );
+
+      await expect(provider.search('测试')).rejects.toThrow('ECONNRESET');
     });
 
     it('应携带超时信号防止端点挂起', async () => {

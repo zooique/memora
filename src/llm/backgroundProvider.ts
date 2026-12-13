@@ -84,10 +84,11 @@ class EscalatingProvider extends LlmProvider {
   /**
    * 流式对话：后台优先，未产出增量即失败时升级到前台重试一次。
    *
-   * 三种不重试情形（顺序即判定优先级）：
+   * 两种不重试情形（顺序即判定优先级）：
    * 1. 用户已取消（`signal.aborted`）——重试等于把已取消的请求再发一次；
-   * 2. 已产出增量（`yielded`）——重发会产生重复正文（脏数据）；
-   * 3. （无第三：其余失败一律升级一次，失败即如实抛出，不吞异常）
+   * 2. 已产出增量（`yielded`）——重发会产生重复正文（脏数据）。
+   *
+   * 其余失败一律升级一次（这是缺省分支，不属于「不重试情形」）；前台再失败即如实抛出，不吞异常。
    */
   async *chat(messages: Message[], opts?: ChatOptions): AsyncIterable<LlmChunk> {
     let yielded = false; // 是否已向调用方流出过增量（决定能否安全重试）

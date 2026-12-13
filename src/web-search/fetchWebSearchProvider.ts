@@ -54,41 +54,51 @@ function parseBingHtml(html: string, limit: number): SearchResult[] {
 }
 
 /**
- * 从 DuckDuckGo HTML 响应提取结果：标题/链接在 <a class="result__a">，摘要在 <a class="result__snippet">。
+ * 从 DuckDuckGo HTML 响应提取结果：结果条目 = `<div class="result…">` 块，
+ * 块内 `<a class="result__a">` 取标题+链接、块内 `<a class="result__snippet">` 取摘要。
+ *
+ * **块内配对**（而非全文两个正则数组按 index 配对，与 parseBingHtml 同一判据）：
+ * 标题与摘要必须在同一结果块内成对——全文先收 `result__a` 再收 `result__snippet`
+ * 两套数组后按 index 配对时，缺摘要的结果（纯链接条目常见）会让**其后所有摘要前移一位**，
+ * 产出「标题 N + 摘要 N-1」错位组合；块外摘要（侧栏/相关搜索）同样会串位。
+ * 块内无摘要 → 空串，不跨块借用。结构漂移（无结果容器）→ 零结果 → 降级链切下一端点
+ * = 诚实失败，不产错位垃圾。
+ *
+ * **块边界取「下一个结果容器起点」而非 `</div>`**：DDG 的结果容器内部还有嵌套 div
+ * （`links_main` / `result__extras` / `result__extras__url`），非贪婪闭合会在标题之后就
+ * 截断，真正的摘要被切到块外——用闭合标签当边界等于没修。
+ *
+ * ⚠️ 与 parseBingHtml 同一约定：匹配 `class=` 的正则内**不写引号**（字符串字面量提取器
+ * 会把正则内的引号配对成伪字面量）；`href="…"` 属属性值定界，沿用既有写法。
  */
 function parseDuckDuckGoHtml(html: string, limit: number): SearchResult[] {
   const results: SearchResult[] = [];
-  const resultRegex = /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
-  const snippetRegex = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
-
-  const titles: Array<{ url: string; title: string }> = [];
+  // 结果容器：`class` 里含独立的 `result` 词。`\b` 词边界恰好排除外层 `results`
+  // （后接 `s`）与内层 `result__body`（后接 `_`），故只命中真正的结果容器。
+  const blockRegex =
+    /<div[^>]*\sclass=[^>]*\bresult\b[^>]*>([\s\S]*?)(?=<div[^>]*\sclass=[^>]*\bresult\b[^>]*>|$)/gi;
   let match: RegExpExecArray | null;
-  while ((match = resultRegex.exec(html)) !== null && titles.length < limit) {
+  while ((match = blockRegex.exec(html)) !== null && results.length < limit) {
+    const block = match[1]!;
+    // 标题 + 链接：块内 result__a 锚点（块内无标题 = 非结果块，跳过不占结果位）。
+    // 分两步取：先定位锚点整段，再从锚点里取 href——不假设 class 与 href 的先后顺序
+    //（DDG 真实标记在两者之间还夹着 rel / target，位置会漂）。
+    const anchorMatch = /<a[^>]*class=[^>]*result__a[^>]*>([\s\S]*?)<\/a>/i.exec(block);
+    if (!anchorMatch) continue;
+    const hrefMatch = /href="([^"]*)"/i.exec(anchorMatch[0]!);
+    const title = anchorMatch[1]!.replace(/<[^>]*>/g, '').trim();
     // 剥 DDG 跳转前缀（协议相对 / https:// / http:// 三种形式），否则绝对地址会残留 scheme
-    const url = match[1]!.replace(/^(?:https?:)?\/\/duckduckgo\.com\/l\/\?uddg=/, '');
-    const title = match[2]!.replace(/<[^>]*>/g, '').trim();
-    if (title && url) {
-      titles.push({
-        url: decodeURIComponent(url),
-        title,
-      });
-    }
-  }
-
-  const snippets: string[] = [];
-  while ((match = snippetRegex.exec(html)) !== null && snippets.length < limit) {
-    const snippet = match[1]!.replace(/<[^>]*>/g, '').trim();
-    if (snippet) snippets.push(snippet);
-  }
-
-  for (let i = 0; i < Math.min(titles.length, limit); i++) {
+    const url = (hrefMatch?.[1] ?? '').replace(/^(?:https?:)?\/\/duckduckgo\.com\/l\/\?uddg=/, '');
+    if (!title || !url) continue;
+    // 摘要：块内 result__snippet 锚点（块内无摘要 → 空串）
+    const snipMatch = /<a[^>]*class=[^>]*result__snippet[^>]*>([\s\S]*?)<\/a>/i.exec(block);
+    const snippet = snipMatch?.[1]?.replace(/<[^>]*>/g, '').trim() ?? '';
     results.push({
-      title: titles[i]!.title,
-      url: titles[i]!.url,
-      snippet: snippets[i] ?? '',
+      url: decodeURIComponent(url),
+      title,
+      snippet,
     });
   }
-
   return results;
 }
 
@@ -196,13 +206,17 @@ export class FetchWebSearchProvider implements IWebSearchProvider {
 
   /**
    * 搜索互联网，返回结构化结果。依次尝试各端点，非空结果即成功；
-   * 若某个端点成功响应但无命中视为"无结果"，全部失败（网络/HTTP 错误）时抛聚合错误，由 safeSearch 降级。
+   * 若某个端点走完「正文读取 + 解析」但无命中视为「无结果」，全部失败时抛聚合错误，由 safeSearch 降级。
    */
   async search(query: string, options?: WebSearchOptions): Promise<SearchResult[]> {
     const limit = options?.limit ?? 5;
     const errors: string[] = [];
-    // 是否有端点成功响应（HTTP ok）——区分「无命中」与「全部失败」
-    let anyOk = false;
+    // 是否有端点走到「正文读取 + 解析都成功」——区分「无命中」与「全部失败」。
+    // 判据**不能**是「HTTP ok」：响应头通了但正文读取中断（连接重置）时搜索并未完成，
+    // 报成「无命中」会让消费方渲染「（未找到…）」——模型据此断言「互联网上没有」，
+    // 而事实是抓取失败（K4-SEARCH-FAIL-AS-EMPTY-1；同批 web-fetch / project-search
+    // 均已用结构化失败标记守住这条线）。
+    let parsedOk = false;
 
     for (const endpoint of this.endpoints) {
       try {
@@ -218,9 +232,10 @@ export class FetchWebSearchProvider implements IWebSearchProvider {
             continue;
           }
 
-          anyOk = true;
           const html = await readBoundedBody(response, MAX_HTML_BYTES);
           const results = endpoint.parse(html, limit);
+          // 走到这里才算「这次搜索真的完成了」：读体与解析任一抛错都不置位
+          parsedOk = true;
           if (results.length > 0) {
             // 打标实际服务的后端名称，供降级透出：同批次结果来自同一端点
             return results.map((r) => ({ ...r, endpoint: endpoint.name }));
@@ -233,8 +248,8 @@ export class FetchWebSearchProvider implements IWebSearchProvider {
       }
     }
 
-    // 至少一个端点成功响应但均无命中 → 搜索成功、无结果（非失败，safeSearch 不降级提示）
-    if (anyOk) {
+    // 至少一个端点完成搜索但均无命中 → 搜索成功、无结果（非失败，safeSearch 不降级提示）
+    if (parsedOk) {
       return [];
     }
     throw new Error(`所有搜索端点均失败：${errors.join('；')}`);

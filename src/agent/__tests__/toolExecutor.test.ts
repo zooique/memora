@@ -40,6 +40,8 @@ import type { IMemoryStorage } from '@/memory/storageInterface.js';
 import type { ICodeExecutionProvider } from '@/code-exec/types.js';
 import type { IProjectSearchProvider, ProjectTextSearchResult } from '@/project-search/types.js';
 import type { IWebSearchProvider, SearchResult } from '@/web-search/types.js';
+// 真实实现（非 mock）：失败语义的守卫必须打在生产代码路径上，mock 提供者测不出置位位次
+import { FetchWebSearchProvider } from '@/web-search/fetchWebSearchProvider.js';
 import type { IFetchProvider } from '@/web-fetch/types.js';
 import { MemoraError, toolError, ToolErrorCode } from '@/utils/errors.js';
 import { type ToolOutcome } from '@/agent/managers/toolCallHelpers.js';
@@ -1357,6 +1359,30 @@ describe('工具执行器（6 个工具）', () => {
       const exec = new ToolExecutor(tmpProject, security, index, mockProvider);
       const result = await exec.execute('web_search', JSON.stringify({ query: 'test' }));
       expect(result).toContain('（搜索来源：DuckDuckGo）');
+    });
+  });
+
+  // ─── 抓取失败不得报成零命中（K4-SEARCH-FAIL-AS-EMPTY-1 模型可见面守卫） ───
+  describe('web_search（失败不得报成零命中）', () => {
+    it('端点 HTTP 200 但正文读取失败 → 降级行承载真因，不出现「未找到」文案', async () => {
+      // 「搜索坏了」与「真没搜到」在模型可见层必须可区分：置位点若只看 HTTP ok，
+      // 读体中断就会被写成「（未找到与 … 相关的搜索结果）」——模型据此断言「没有资料」，
+      // 而事实是抓取失败。本用例压在真实 provider + 真实 safeSearch 降级行上。
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        text: () => Promise.reject(new Error('ECONNRESET')),
+      }) as unknown as typeof globalThis.fetch;
+      try {
+        const exec = new ToolExecutor(tmpProject, security, index, new FetchWebSearchProvider());
+        const result = await exec.execute('web_search', JSON.stringify({ query: '测试查询' }));
+
+        expect(result).not.toContain('未找到');
+        expect(result).toContain('网络搜索暂不可用');
+        expect(result).toContain('ECONNRESET');
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
     });
   });
 
