@@ -155,6 +155,29 @@ describe('validateManifest：键名合法性', () => {
     expect(issue[0]?.severity).toBe('warning');
   });
 
+  it('原型链同名键：不得取到 Object.prototype 成员（应比照未知键 warning）', () => {
+    // 阶段名/键名来自 manifest 自由文本（无正则门），`STRATEGY_KEY_RULES[stage]` 与
+    // `rules[key]` 直索引会命中 `Object.prototype` 成员：取到函数/对象 ⇒ `rule.kind` 为
+    // undefined ⇒ 落 `!rule.check(...)` 抛 `TypeError`，与「未知键 warning + 忽略」契约相悖。
+    for (const key of ['toString', 'constructor', 'hasOwnProperty']) {
+      const result = validate({ strategy: { act: { [key]: 'x' } } });
+      expect(result.valid).toBe(true);
+      expect(findByCode(result.issues, 'UNKNOWN_STRATEGY_KEY')).toHaveLength(1);
+    }
+    for (const stage of ['toString', 'constructor']) {
+      const result = validate({ strategy: { [stage]: { x: 1 } } });
+      expect(result.valid).toBe(true);
+      expect(findByCode(result.issues, 'UNKNOWN_STRATEGY_STAGE')).toHaveLength(1);
+    }
+    // `__proto__` 只能经 JSON 文本构造：对象字面量写 `__proto__` 改的是原型而非建自有键。
+    const protoKey = validateManifestText('{"name":"p","strategy":{"act":{"__proto__":"x"}}}');
+    expect(protoKey.valid).toBe(true);
+    expect(findByCode(protoKey.issues, 'UNKNOWN_STRATEGY_KEY')).toHaveLength(1);
+    const protoStage = validateManifestText('{"name":"p","strategy":{"__proto__":{"x":1}}}');
+    expect(protoStage.valid).toBe(true);
+    expect(findByCode(protoStage.issues, 'UNKNOWN_STRATEGY_STAGE')).toHaveLength(1);
+  });
+
   it('strategy 非对象 → INVALID_STRATEGY error', () => {
     const result = validate({ strategy: 'hybrid' });
     expect(findByCode(result.issues, 'INVALID_STRATEGY')).toHaveLength(1);

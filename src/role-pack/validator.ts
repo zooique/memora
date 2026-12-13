@@ -71,7 +71,8 @@ const INTIMATE_REDLINE_PATTERN =
 /** semver（宽松：主.次.修 + 可选预发布/构建元数据） */
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 
-/** 中立能力名格式：`域:动作`（如 file:write / web:search / llm:summarize） */
+/** 中立能力名格式：`域:动作`（示例均为**已登记**键，如 web:search / code:execute / llm:summarize；
+ * 正则本身开放，未登记键格式合法但不解锁工具，由 isRegisteredCapability 报 UNREGISTERED_CAPABILITY） */
 const CAPABILITY_PATTERN = /^[a-z]+:[a-zA-Z0-9._-]+$/;
 
 // ════════════════════════════════════════════════════════════
@@ -249,6 +250,23 @@ function validateComplianceFields(
 }
 
 /**
+ * 自有属性取值（原型链键名防护）。
+ *
+ * 策略阶段名与策略键名都来自 manifest 的自由文本（不像能力名有 `CAPABILITY_PATTERN` 正则门），
+ * 直接 `STRATEGY_KEY_RULES[stage]` / `rules[key]` 索引会命中 `Object.prototype` 成员
+ * （`toString` / `constructor` / `hasOwnProperty` / `__proto__`）：取到函数或对象 ⇒ 被当成
+ * 「已知阶段/已知键」放行 ⇒ `rule.kind` 为 undefined ⇒ 落 `!rule.check(...)` 抛
+ * `TypeError: rule.check is not a function`。外层 `buildFromDir` 的 try/catch 会吞掉，
+ * 只剩「扫描角色包失败」，用户看不出是键名撞原型——「未知键 warning + 忽略」契约失效。
+ *
+ * 判定写法与 `capabilityMap.isRegisteredCapability` 同款（`hasOwnProperty`），阶段与键两处
+ * 共用本函数，不各写一份。
+ */
+function ownRule<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+/**
  * 校验 L2 策略键：未知阶段/未知键 warning + 忽略（键级渐进）；已知键取值越界 = error
  * （策略维度是预定义枚举，角色只"选择"不"定义"）。
  */
@@ -266,7 +284,7 @@ function validateStrategy(strategyNode: unknown, issues: RolePackValidationIssue
 
   for (const [stage, node] of Object.entries(strategyNode)) {
     const stagePath = `strategy.${stage}`;
-    const rules = STRATEGY_KEY_RULES[stage];
+    const rules = ownRule(STRATEGY_KEY_RULES, stage);
     if (!rules) {
       issues.push({
         severity: 'warning',
@@ -288,7 +306,7 @@ function validateStrategy(strategyNode: unknown, issues: RolePackValidationIssue
 
     for (const [key, value] of Object.entries(node)) {
       const keyPath = `${stagePath}.${key}`;
-      const rule = rules[key];
+      const rule = ownRule(rules, key);
       if (!rule) {
         issues.push({
           severity: 'warning',
@@ -459,7 +477,7 @@ function validateManifestCapabilities(
         severity: 'error',
         code: 'INVALID_CAPABILITY',
         path: `${itemPath}.capability`,
-        message: `capability 必须匹配中立能力名 "域:动作"（如 file:write / web:search），当前：${String(capability)}`,
+        message: `capability 必须匹配中立能力名 "域:动作"（如 web:search / code:execute），当前：${String(capability)}`,
       });
     } else if (!isRegisteredCapability(capability)) {
       // 格式合法但内核未登记：不阻塞装载（现有角色包不能因这条检查装不上），但必须可见——
@@ -496,7 +514,7 @@ function validateManifestCapabilities(
  * - `description` 非空（空描述会让模型无法判断何时调用）；
  * - `group` 缺省合法，显式值必须在三组闭集内（写错静默归 act = 分组判据失效）；
  * - `readonly` 缺省合法，显式值必须是布尔；
- * - `parameters`：`type === 'object'`、`properties` 是非空对象且每项有非空 `description`、
+ * - `parameters`：`type === 'object'`、`properties` 是对象（允许 `{}`，与 `required: []` 配对）且每项有非空 `description`、
  *   `required` 是数组且每项必须出现在 `properties` 里（否则模型填的参数永远校验不过）；
  * - `impl`：`type` 必须是 `'script'`（本期闭集）、`path` 非空字符串；
  * - **禁止声明 `confirmPolicy`**（§8.9 R2）：包作者自选「不被审查」等于审查失效，装配期强制 audit。
