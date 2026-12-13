@@ -74,6 +74,7 @@ import {
   probe as probeGateLock,
 } from './lib/gateLock.mjs';
 import { STEP_TIMEOUT_MS, waitForChild } from './lib/stepTimeout.mjs';
+import { inspectGeneration } from './lib/kernel-generation.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -125,7 +126,7 @@ const argOf = (key) => {
  * `lint-staged` 只扫 **staged** 文件，未 stage 的越限文件提交时完全不被看见（行数闸实锤：
  * 提交时绿、推送时才被 full 档拦下 =「提交时以为干净」）。实测两侧 lint 合计 ≈17s，
  * fast 档总耗时约 50s，仍在「默认路径便宜」预算内 ⇒ 宁可提交时多 17s，不要推送时才发现。
- * @type {{id:string,name:string,cmd:string,cwd:string,required:boolean,presets:string[],holdsTestLock:boolean,phase?:number,optionalFlag?:string,env?:Record<string,string>}[]}
+ * @type {{id:string,name:string,cmd:string,cwd:string,required:boolean,presets:string[],holdsTestLock:boolean,readsKernelDist?:boolean,needsHostMirrors?:boolean,phase?:number,optionalFlag?:string,env?:Record<string,string>}[]}
  *
  * `holdsTestLock`（2026-11-11 增、同日改为**必填**）：本步会执行**全量测试套件** ⇒ 本次门禁必须取测试互斥锁。
  * 判据只看「这一步是否真的拉起全量」，不看档名——`selectSteps()` 之后用
@@ -137,6 +138,17 @@ const argOf = (key) => {
  * **为什么不用名字猜**（含 `test` / `coverage` 之类）：名字是描述不是判据——
  * `kernel:surface-guard` 名字不带 test 却真跑一个 vitest 文件（只是单文件、不取锁），
  * 而将来的全量步骤也未必叫 test；按名字分类两边都会错。
+ *
+ * `readsKernelDist`（2026-12-14 增）：本步会**读内核 dist**（类型 `.d.ts` 或打包内联的实现）。
+ * 这类步骤的结论只在「读到的 dist 与当前 src 同代」时才有意义——宿主 `tsc` 读的是
+ * `node_modules` 里的**拷贝**，内核 `build` 后不会自动更新（`file:` 依赖 + pnpm `.pnpm/` 拷贝）。
+ * 声明后由两道结构性守卫接线：
+ *   ① 选步时：档内含 `kernel:build` ⇒ 断言「build → host:sync → kernel:generation:verify →
+ *      任一 readsKernelDist 步骤」的顺序成立（`assertKernelDistConsumersOrdered`）；
+ *   ② 选步时：档内**不含** `kernel:build`（fast / `--skip-build`）⇒ 不重建就没有「刷新生效」
+ *      可证明，改为前置跑一次代号戳断言，不自洽就**拒绝出证**（fail-closed，不会给假绿）。
+ * 为什么必须显式表态：这个字段漏写不会让任何步骤变红——只会让宿主继续读旧 dist 而全绿
+ * （`KERNEL-GENERATION-GATE-1` 的成因）。故与 `holdsTestLock` 同规：**必填**，缺则启动即抛。
  */
 const ALL_STEPS = [
   // 工具链前置（ENV-PNPM-1）：`host:sync` 的 `pnpm` 解析哪个版本，取决于**宿主 cwd** 的
@@ -276,6 +288,10 @@ const ALL_STEPS = [
     id: 'host:sync',
     name: '宿主镜像刷新（pnpm install --offline）',
     holdsTestLock: false,
+    // phase 2 = 重建产物段：必须紧跟 `kernel:build`（2026-12-14 订正——此前本步无 phase ⇒
+    // 默认落在 phase 1，实际跑在 `kernel:build` **之前**，与本节注释「必须在 build 之后」
+    // 相反：刷的是上一代 dist，build 完镜像又变旧，宿主 typecheck/build/test 全读旧内核）。
+    phase: 2,
     cmd: 'pnpm install --offline',
     cwd: HOST,
     required: true,
@@ -288,10 +304,31 @@ const ALL_STEPS = [
     //（实测该模式下锁文件零变化、2.2s 幂等）。
     env: { CI: 'true' },
   },
+  // 代号戳断言：证明「上一行真的刷新生效了」。
+  // 为什么不能只靠 host:sync 的 exit=0：`pnpm install --offline` 成功 ≠ 镜像内容已换成当前
+  // dist（可复制但源不对 / 缓存命中旧 tarball / 被跳过）。判据只认内容哈希（三腿：src→dist、
+  // dist 自身、dist→各宿主镜像），实现与措辞同源于 `scripts/lib/kernel-generation.mjs`。
+  {
+    id: 'kernel:generation:verify',
+    name: '内核代号戳（src → dist → 宿主镜像 同代）',
+    holdsTestLock: false,
+    phase: 2,
+    cmd: 'node scripts/verify-kernel-generation.mjs',
+    cwd: ROOT,
+    required: true,
+    presets: ['full'],
+    optionalFlag: 'skip-build',
+    // 判据含「宿主镜像同代」⇒ `--kernel-only`（CI 原范围，不管宿主）时不适用
+    needsHostMirrors: true,
+  },
   {
     id: 'host:typecheck',
     name: '宿主 TypeScript 类型检查',
     holdsTestLock: false,
+    // phase 2 = 必须晚于 kernel:build 与 host:sync：宿主 tsc 读的是 node_modules 里的内核
+    // **拷贝**，放在 phase 1（默认）就等于拿上一代 .d.ts 判当前源码（KERNEL-GENERATION-GATE-1）
+    phase: 2,
+    readsKernelDist: true,
     cmd: 'npm run typecheck',
     cwd: HOST,
     required: true,
@@ -344,6 +381,8 @@ const ALL_STEPS = [
     presets: ['full'],
     // 全量测试套件 ⇒ 本次门禁必须取锁
     holdsTestLock: true,
+    // 主进程测试会 import 内核（镜像拷贝）⇒ 读 dist
+    readsKernelDist: true,
   },
   // 宿主构建：产出用户实际运行的单文件 bundle（内联内核 dist）。缺此步则「门禁绿 + bundle 陈旧」可并存。
   {
@@ -352,6 +391,8 @@ const ALL_STEPS = [
     // phase 2 = 重建产物段（dist 契约与包清单断言都依赖它）
     phase: 2,
     holdsTestLock: false,
+    // esbuild 内联内核 dist ⇒ 读 dist
+    readsKernelDist: true,
     cmd: 'npm run compile',
     cwd: HOST,
     required: true,
@@ -366,6 +407,7 @@ const ALL_STEPS = [
     // phase 2 = 紧贴构建段（1 秒级，且必须在覆盖率可能触碰产物之前判）
     phase: 2,
     holdsTestLock: false,
+    readsKernelDist: true,
     cmd: 'node scripts/verify-dist-contract.mjs',
     cwd: ROOT,
     required: true,
@@ -564,6 +606,9 @@ for (const hostDir of SECONDARY_HOSTS) {
     id: `host:${label}:typecheck`,
     name: `${label} TypeScript 类型检查`,
     holdsTestLock: false,
+    // 与 host:typecheck 同理：读内核 dist 的类型面，必须晚于产物段（phase 2）
+    phase: 2,
+    readsKernelDist: true,
     cmd: 'npm run typecheck',
     cwd: hostDir,
     required: true,
@@ -579,6 +624,7 @@ for (const hostDir of SECONDARY_HOSTS) {
       required: true,
       presets: ['full'],
       phase: 2,
+      readsKernelDist: true,
       optionalFlag: 'skip-build',
     });
   }
@@ -592,6 +638,7 @@ for (const hostDir of SECONDARY_HOSTS) {
       // phase 3 = 端到端冒烟属测试段
       phase: 3,
       holdsTestLock: false,
+      readsKernelDist: true,
       cmd: 'npm run smoke',
       cwd: hostDir,
       required: true,
@@ -664,6 +711,90 @@ function selfCheckStepLockGuard() {
 assertStepsDeclareTestLock(ALL_STEPS);
 selfCheckStepLockGuard();
 
+/**
+ * 「读内核 dist 的步骤」顺序守卫 —— 顺序不对即抛错
+ *
+ * 治的是**真实发生过的顺序漂移**（2026-12-14 `KERNEL-GENERATION-GATE-1`）：
+ * `host:sync` 与 `host:typecheck` 都没写 `phase` ⇒ 默认落在 phase 1，于是 full 档的实际
+ * 执行顺序是「先刷镜像、先类型检查，再重建内核」——刷的是上一代 dist，判的也是上一代
+ * `.d.ts`，而本节注释白纸黑字写着「必须在 kernel:build 之后」。**注释不是判据**：
+ * 没有任何机器检查过 phase 与数组位置拼出来的真实顺序，于是它错了很久、门禁一直绿。
+ *
+ * 判据（只在档内含 `kernel:build` 时适用；不含 build 的档由 main 的前置代号戳断言兜）：
+ *   build → host:sync → kernel:generation:verify → 每一个 `readsKernelDist` 步骤
+ *
+ * @param {Array<{id?:string, readsKernelDist?:boolean}>} steps 已按 phase 排好序的步骤
+ * @throws {Error} 顺序不成立时列出全部违序位置（不首个即停）
+ */
+function assertKernelDistConsumersOrdered(steps) {
+  const consumers = steps.filter((step) => step.readsKernelDist === true);
+  if (consumers.length === 0) return;
+  const indexOf = (id) => steps.findIndex((step) => step.id === id);
+  const buildIdx = indexOf('kernel:build');
+  if (buildIdx < 0) return; // 不重建的档：由前置代号戳断言负责，这里不假装校验
+
+  const syncIdx = indexOf('host:sync');
+  const genIdx = indexOf('kernel:generation:verify');
+  /** @type {string[]} */
+  const problems = [];
+  if (syncIdx < 0 || syncIdx < buildIdx) {
+    problems.push(`host:sync（${syncIdx}）必须在 kernel:build（${buildIdx}）之后`);
+  }
+  if (genIdx < 0 || genIdx < syncIdx) {
+    problems.push(`kernel:generation:verify（${genIdx}）必须在 host:sync（${syncIdx}）之后`);
+  }
+  for (const consumer of consumers) {
+    const at = indexOf(consumer.id);
+    if (genIdx < 0 || at < genIdx) {
+      problems.push(`${String(consumer.id)}（${at}）读内核 dist，必须晚于代号戳断言（${genIdx}）`);
+    }
+  }
+  if (problems.length === 0) return;
+  throw new Error(
+    `[local-ci] 步骤顺序破坏了「宿主读到的内核必须与当前 src 同代」：\n  - ${problems.join('\n  - ')}\n` +
+      '修法：给相关步骤标 phase（重建产物段 = 2），不要去改 stepTimeout / 判据实现——' +
+      '顺序错了，后面每一步的结论都不成立。',
+  );
+}
+
+/**
+ * 顺序守卫自检：证明「错序会红、对序不误伤」
+ *
+ * 两个方向都测：只测「错序会红」时，一个永远抛错的实现也能通过；只测「对序不误伤」时，
+ * 一个空实现也能通过。成对断言才能证明守卫真的在看顺序。
+ */
+function selfCheckKernelDistOrder() {
+  /** @type {Array<{id:string, readsKernelDist?:boolean}>} */
+  const good = [
+    { id: 'kernel:build' },
+    { id: 'host:sync' },
+    { id: 'kernel:generation:verify' },
+    { id: 'host:typecheck', readsKernelDist: true },
+  ];
+  /** @type {Array<{id:string, readsKernelDist?:boolean}>} */
+  const bad = [
+    { id: 'host:typecheck', readsKernelDist: true },
+    { id: 'kernel:build' },
+    { id: 'host:sync' },
+    { id: 'kernel:generation:verify' },
+  ];
+  assertKernelDistConsumersOrdered(good);
+  let rejected = false;
+  try {
+    assertKernelDistConsumersOrdered(bad);
+  } catch {
+    rejected = true;
+  }
+  if (!rejected) {
+    throw new Error(
+      '[local-ci] 自检失败：「读 dist 的步骤排在代号戳断言之前」未被拒绝——' +
+        '顺序守卫已失效，宿主会在旧 dist 上判类型且门禁全绿，禁止放行。',
+    );
+  }
+}
+
+selfCheckKernelDistOrder();
+
 function selectSteps() {
   const preset = argOf('preset') ?? 'full';
   // 治理档（governance）只含秒级静态守卫，用于 CI 远端复核——理由与「不含哪些步」见文件头同名段。
@@ -673,7 +804,11 @@ function selectSteps() {
     process.exit(2);
   }
   let steps = ALL_STEPS.filter((s) => s.presets.includes(preset));
-  if (has('--kernel-only')) steps = steps.filter((s) => s.id.startsWith('kernel:'));
+  if (has('--kernel-only')) {
+    // 内核范围 = CI 原范围：凡是结论依赖**宿主镜像**的步骤一并排除——否则 `--kernel-only`
+    // 会因为「没刷宿主镜像」而红，把「不在本次范围内」误报成「门禁不过」。
+    steps = steps.filter((s) => s.id.startsWith('kernel:') && s.needsHostMirrors !== true);
+  }
   if (has('--skip-build')) steps = steps.filter((s) => s.optionalFlag !== 'skip-build');
   if (has('--skip-cov')) steps = steps.filter((s) => s.optionalFlag !== 'skip-cov');
   // audit 默认关闭：需网络且 CI 本身 continue-on-error，不让它影响本地门禁稳定性
@@ -958,6 +1093,32 @@ async function main() {
   //   单锁不拆（两个互斥源 = 没有互斥）、不排队（full 实测 671.9s，排队会变成隐性长延时）。
   const preset = argOf('preset') ?? 'full';
   const steps = selectSteps();
+
+  // 顺序守卫：在真正跑任何一步之前，先证明「读 dist 的步骤都排在产物段之后」
+  assertKernelDistConsumersOrdered(steps);
+
+  // 不含 `kernel:build` 的档（fast / `--skip-build` / `--from`）：没有「重建 + 刷新」可依赖，
+  // 就只能证明**当下这一代是自洽的**，否则拒绝出证（fail-closed）。
+  // 为什么不改成「fast 也先 build + sync」（候选①，代价 +9s）：fast 挂在 pre-commit，可与另一
+  // 会话正在跑的 full 档同时发生，而 `kernel:build` 会 `rm -rf dist`——会把别人正在读 dist 的
+  // 测试步骤打成随机假红/假绿（与测试锁要治的是同一类并发伤害）。判据要的是「不许说谎」，
+  // 不是「偷偷替人修」：不自洽就红，并给出**一条**修复命令。
+  const readsKernelDist = steps.some((s) => s.readsKernelDist === true);
+  if (readsKernelDist && !steps.some((s) => s.id === 'kernel:build')) {
+    const verdict = inspectGeneration(ROOT);
+    if (!verdict.ok) {
+      console.error(
+        `\n[local-ci] ❌ 本次档位不重建内核，而代号戳不自洽（${verdict.code}）：${verdict.message}\n` +
+          `[local-ci] 修复：${verdict.fix}\n` +
+          '[local-ci] 为什么拒绝而不是照样跑：宿主 typecheck / test / build 读的是 ' +
+          'node_modules 里的内核**拷贝**，不同代时它们判的是上一代的类型与实现——' +
+          '那种「绿」不证明任何关于当前源码的事。',
+      );
+      process.exit(1);
+    }
+    console.log('[local-ci] 代号戳一致：本次不重建内核，已证明宿主读到的 dist 与当前 src 同代\n');
+  }
+
   const needsTestLock = steps.some((s) => s.holdsTestLock === true);
   if (needsTestLock) {
     // 与其他门禁、以及手动全量测试（`npm test`）共用同一把锁（真源 gateLock.mjs）

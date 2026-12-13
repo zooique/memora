@@ -50,6 +50,8 @@ import { fileURLToPath } from 'node:url';
 import { BUILTIN_FALLBACK_PACK } from '@zooique/memora';
 // 内核 dist 内容哈希：与 scripts/verify-dist-contract.mjs 共用**同一实现**（SSOT，勿各自重写）
 import { hashKernelDist } from '../../scripts/lib/dist-hash.mjs';
+// 代号戳判据（src→dist→镜像 三腿）：与门禁 `verify-kernel-generation` 共用同一实现（SSOT）
+import { inspectGeneration } from '../../scripts/lib/kernel-generation.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const KERNEL_ROOT = join(__dirname, '..', '..');
@@ -117,6 +119,20 @@ function copyGlobalSkills() {
 }
 
 async function main() {
+  // 0. 打包前先证明「要内联进来的内核 == 当前内核 dist」——否则后面写的构建戳会替一份
+  //    **没被打包进来**的 dist 背书（KERNEL-GENERATION-GATE-1 的第二种形状：戳取自内核
+  //    仓库的 dist，而 esbuild 实际读的是 node_modules 里的 file: 拷贝）。
+  //    判据与措辞全部来自 scripts/lib/kernel-generation.mjs，本处只做「不新鲜就拒绝打包」。
+  const generation = inspectGeneration(KERNEL_ROOT, [{ label: 'memora-vscode', dir: __dirname }]);
+  if (!generation.ok) {
+    console.error(
+      `❌ 拒绝打包：宿主将读到与当前内核源码不同代的产物（${generation.code}）\n` +
+        `   ${generation.message}\n` +
+        `   修复：${generation.fix}`,
+    );
+    process.exit(1);
+  }
+
   // 1. 复制内置角色包 + 全局技能（esbuild 不处理 .md/.json）
   copyRolePacks();
   copyGlobalSkills();
@@ -208,6 +224,8 @@ async function main() {
   console.log('✅ esbuild webview 打包完成：dist/webview/scripts/');
 
   // 4. 写构建戳：记录本次构建所基于的内核 dist 内容哈希（供 verify-dist-contract 判同代）
+  //    第 0 步已断言「镜像 dist == 内核 dist」，故这个哈希与被内联进来的内核是**同一个东西**
+  //    ——此前没有这一步断言，戳写的是内核 dist 的哈希，而 bundle 里可能是旧镜像（假绿）。
   const kernelDistHash = hashKernelDist(KERNEL_ROOT);
   writeFileSync(
     join(DIST, '.build-stamp.json'),

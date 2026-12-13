@@ -40,7 +40,7 @@
     "url": "https://github.com/zooique/memora/issues"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json && node scripts/write-kernel-generation.mjs",
     "build:clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && npm run build",
     "test": "node scripts/test-run.mjs kernel",
     "test:watch": "vitest",
@@ -50,6 +50,8 @@
     "lint:fix": "eslint . --fix",
     "ci:local": "node scripts/local-ci.mjs",
     "verify:dist-contract": "node scripts/verify-dist-contract.mjs",
+    "verify:kernel-generation": "node scripts/verify-kernel-generation.mjs",
+    "kernel:generation:sync": "npm run build:clean && node scripts/sync-kernel-mirrors.mjs",
     "verify:toolchain": "node scripts/verify-toolchain-pin.mjs",
     "verify:changelog": "node scripts/verify-changelog-version.mjs",
     "verify:publish-docs": "node scripts/verify-publish-docs.mjs",
