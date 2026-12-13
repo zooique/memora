@@ -21,12 +21,11 @@ describe('ToolResultCache', () => {
   describe('set + check 基础行为', () => {
     it('存一条 → check 命中并返回首次缓存条目', () => {
       const cache = new ToolResultCache();
-      cache.set('read_file', { path: '/foo/bar.md', offset: 1 }, 3, { fileMtime: 1700000000000 });
+      cache.set('read_file', { path: '/foo/bar.md', offset: 1 }, 3);
 
       const hit = cache.check('read_file', { path: '/foo/bar.md', offset: 1 });
       expect(hit).toBeDefined();
       expect(hit?.cachedAtIteration).toBe(3);
-      expect(hit?.fileMtime).toBe(1700000000000);
     });
 
     it('未存 → check 返回 undefined', () => {
@@ -74,9 +73,7 @@ describe('ToolResultCache', () => {
   describe('invalidateFile 精确失效', () => {
     it('write_file 后 invalidateFile → 同 path 的 read_file 缓存被删', () => {
       const cache = new ToolResultCache();
-      cache.set('read_file', { path: '/project/main.ts', offset: 1 }, 5, {
-        fileMtime: 1700000000000,
-      });
+      cache.set('read_file', { path: '/project/main.ts', offset: 1 }, 5);
 
       // 模拟 write_file 成功 → 内核主动失效
       cache.invalidateFile('/project/main.ts');
@@ -161,18 +158,6 @@ describe('ToolResultCache', () => {
   });
 
   describe('set 可选元信息', () => {
-    it('read_file 带 mtime → check 可取到', () => {
-      const cache = new ToolResultCache();
-      cache.set('read_file', { path: '/p', offset: 1 }, 1, { fileMtime: 1234567890 });
-      expect(cache.check('read_file', { path: '/p', offset: 1 })?.fileMtime).toBe(1234567890);
-    });
-
-    it('web_search 不传 mtime → check 返回 undefined', () => {
-      const cache = new ToolResultCache();
-      cache.set('web_search', { query: 'q' }, 1);
-      expect(cache.check('web_search', { query: 'q' })?.fileMtime).toBeUndefined();
-    });
-
     it('toolCallId 与内容指纹随条目留存（拦截前判定「结果是否仍在上下文」的依据）', () => {
       const cache = new ToolResultCache();
       cache.set('read_file', { path: '/p', offset: 1 }, 1, {

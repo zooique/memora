@@ -693,10 +693,14 @@ const WRITE_FILE_MODES_BRIEF = WRITE_FILE_MODES.map((m) => `${m.name}（${m.summ
  *   （本注释曾长期手写工具数量、随后与数组脱节，正是这一腐坏的体现）。
  * - 每个工具的 `description` 即其对外契约，以数组内定义为准。
  *
- * 条件性工具（不在此数组，由 toolExecutor 按宿主注入的 Provider 拼接）：
+ * 条件性工具（**定义不在本数组**，由 toolExecutor 按宿主注入的 Provider / 端口拼接）：
  * - web_search / web_fetch：注入 IWebSearchProvider / IFetchProvider 时暴露，构成搜索→抓取闭环
  * - run_code：注入 ICodeExecutionProvider 时暴露
- * - TRACE_SUMMARY_TOOL：trace_summary 定义的真源（数组引用同一常量，无内联复述）
+ * - search_project / delegate_task：注入 projectSearchProvider / 派发端口时暴露
+ *
+ * 反例（**在本数组内**，勿据「条件性」误判）：trace_summary（`TRACE_SUMMARY_TOOL`）、
+ * run_team_meeting（`RUN_TEAM_MEETING_TOOL`）、compress_context / ask_user / remember_intel
+ * 均以常量引用形式出现在数组里（无内联复述）。
  */
 export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
@@ -881,7 +885,8 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
       'replace 模式按位置全量替换现有任务项（保留任务项 ID 与状态）；须传入完整任务项列表，未列出的任务项将被丢弃。' +
       '写入后按任务表逐步推进：每完成一个任务项的实际产出（正文回答/写入文件/工具结果），再用 task_table_update 标记 done（先产出、后标记）。' +
       '每个任务项可声明可选 rolePack 字段（小组会议用：该任务项的表层装配角色，须 ∈ 系统提示中声明的 {组长} ∪ {组员}，越界会被忽略）。' +
-      '输出格式为 Markdown 表格，包含进度行和状态标记。',
+      '本工具只返回「已更新的任务项清单」（8 位短 id + 描述，供 task_table_update 寻址），不返回表格；' +
+      '任务表正文由内核以列表形式注入你的上下文（首行 `[任务进度: …]`，逐项带状态标记），以那份为准。',
     parameters: {
       type: 'object',
       properties: {
@@ -979,9 +984,9 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
     description:
       '执行技能的可执行脚本（渐进披露 L3）。脚本源码不进入上下文，仅执行结果返回。当技能含 scripts/ 目录时可调用。' +
       '扩展名推断运行时：.py→python、.js/.mjs/.cjs/.ts→node、.sh/.bash/.zsh/.bat/.cmd→shell。' +
-      '⚠️ 跨平台提示（与 run_project_script 同源，勿省）：.sh 需要系统有 sh/bash 解释器——Windows 无 Git Bash 时' +
-      '会**静默空跑**（退出码 0 但 stdout/stderr 全空，不是执行成功）；给技能写脚本时请优先选**跨平台**的 .mjs/.js/.py，' +
-      'Windows 专属需求用 .bat/.cmd（cmd 原生可执行）；不要写 .sh（Windows 静默空跑）、不要写 .ps1（shell 档不起 PowerShell，同样静默空跑）。',
+      '⚠️ 跨平台提示（与 run_project_script 同源，勿省）：Windows 上 shell 档**只支持 .bat/.cmd**（cmd 原生可执行），' +
+      '其余扩展名（.sh/.bash/.zsh/.ps1）在启动前即被拒绝并说明原因——不是跑空，是根本没跑；' +
+      '给技能写脚本时请优先选**跨平台**的 .mjs/.js/.py，Windows 专属需求用 .bat/.cmd。',
     diskWrite: 'opaque',
     parameters: {
       type: 'object',
@@ -1003,10 +1008,11 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
     description:
       '运行项目内已有的脚本文件（默认开放，与角色包能力声明无关）。脚本路径相对项目根，越界（项目外路径）拒绝执行。' +
       '脚本源码不进入上下文，仅执行结果（stdout/stderr/退出码）返回。由内核子进程执行：超时默认 60s（上限 600s，' +
-      '可按需传 timeout_ms 秒，如脚本内调用 API 耗时较长）、工作目录=项目根、继承宿主用户环境变量' +
+      '可按需传 timeout_seconds 秒，如脚本内调用 API 耗时较长）、工作目录=项目根、继承宿主用户环境变量' +
       '（用户本地 shell 语义，脚本可读 API key/工作区变量等）。扩展名推断运行时：.py→python、.js/.mjs/.cjs/.ts→node、.sh/.bash/.zsh/.bat/.cmd→shell。' +
-      '⚠️ 跨平台提示：.sh 需要系统有 sh/bash 解释器——Windows 无 Git Bash 时会**静默空跑**（退出码 0 但 stdout/stderr 全空，不是执行成功），' +
-      'Windows 上请优先写 .bat/.cmd（cmd 原生可执行）或 .js/.py；不要写 .ps1（shell 档不起 PowerShell，同样静默空跑）。' +
+      '⚠️ 跨平台提示：Windows 上 shell 档**只支持 .bat/.cmd**，其余扩展名（含 .sh/.zsh/.ps1）在启动前即被拒绝并说明原因' +
+      '（`cmd /c` 对非批处理类型只会制造假成功，故一律前置拦截，与是否装了 Git Bash 无关）；' +
+      'Windows 上请优先写 .bat/.cmd（cmd 原生可执行）或 .js/.py。' +
       '与 run_code(script_path) 的区别：本工具运行**仓库既有**脚本（默认开放、内核执行）；' +
       'run_code 面向 LLM 现写的一次性临时脚本（特权 code:execute + 宿主沙箱，写→执行→删闭环）。' +
       '文件组织类操作（批量移动/重命名/归档/复制）优先用脚本一次完成（fs 重命名或一行 mv），避免逐文件 read→write→delete 的多轮低效操作。',
@@ -1023,7 +1029,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
           description: '传递给脚本的参数数组（可选）',
           items: { type: 'string', properties: {}, required: [] },
         },
-        timeout_ms: {
+        timeout_seconds: {
           type: 'number',
           description: '执行超时秒数（可选，默认 60，上限 600；脚本内 API 调用等长耗时任务可调大）',
         },

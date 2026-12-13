@@ -1,7 +1,7 @@
 /**
  * 工具执行器（ToolRunner）— 从 AgentLoop 抽出的「单工具执行」独立单元
  *
- * 承载一个工具的完整生命周期：执行前检查（三重闸门）→ 并发/中断竞争执行 → 异常转结构化错误串。
+ * 承载一个工具的完整生命周期：执行前检查（两层闸门）→ 并发/中断竞争执行 → 异常转结构化错误串。
  * 状态独立（不触碰 loop 工作记忆 / 指标 / 自主步标志），输入工具调用元素、输出结构化
  * ToolOutcome（status 为判据面真源）并触发 onToolExecuted，故可独立单测。
  * loop 的 executeToolCalls 只做批量编排，逐工具委托本执行器。
@@ -95,7 +95,7 @@ export class ToolRunner {
       // 记录工具调用参数到 Span（可观测性增强：宿主可通过 span 详情看到每次工具调用的完整参数）
       span.setAttribute('args', tc.function.arguments);
 
-      // 执行前检查：三重闸门输出三态决策（allow / skip / deny）
+      // 执行前检查：两层闸门输出三态决策（denied / skip / execute）
       const decision = this.applyPrechecks(tc);
       if (decision.kind === 'denied') {
         span.setAttribute('denied', true);

@@ -81,7 +81,7 @@ const MAX_COLLECTED_OUTPUT_BYTES = 2 * 1024 * 1024;
  * `BACKGROUND_MAX_TIMEOUT_MS`），函数本身仍是单参纯函数——不按模式内部分支
  * （分支 = 同一语义两套判定，属并列腐化）。
  *
- * @param timeoutMs 调用方传入的超时（毫秒；toolExecutor 由 LLM 的 timeout_ms 秒值 ×1000 得到）
+ * @param timeoutMs 调用方传入的超时（毫秒；toolExecutor 由 LLM 的 `timeout_seconds` 秒值 ×1000 得到）
  * @param maxMs 上限（默认同步上限）
  * @returns 钳制后的实际超时（毫秒，落在 [1_000, maxMs] 区间内）
  */
@@ -131,8 +131,8 @@ export function guardWindowsShellScript(
   return (
     `Windows 平台 shell 档仅支持 .bat/.cmd（cmd 原生可执行类型）。当前脚本扩展名 "${ext}" ` +
     (ext === '.ps1'
-      ? '(.ps1 静默空跑：cmd /c 不起 PowerShell，且内核未接入 PowerShell runtime档)。'
-      : '(shell 档在 Windows 依赖 sh/bash 解释器——本机无 Git Bash 时会静默空跑：退出码 0 但 stdout/stderr 全空，不是执行成功)。') +
+      ? '（.ps1 在 cmd /c 下不起 PowerShell，且内核未接入 PowerShell runtime 档）。'
+      : '（shell 档在 Windows 一律前置拒绝：`cmd /c` 对非批处理类型只会制造假成功——退出码 0 但 stdout/stderr 全空，与是否装了 Git Bash 无关）。') +
     '请改用跨平台脚本 .mjs/.js/.py；确需 Windows 批处理用 .bat/.cmd。'
   );
 }
@@ -948,7 +948,7 @@ export function formatExecutionResult(
  * 格式化脚本执行结果为可读字符串（供 tool 返回值）：formatExecutionResult 的 SCRIPT 变体
  *
  * 超时文案的「超过 Ns」取本次**实际**超时（经 normalizeTimeoutMs 钳制），不再恒写上限 600s：
- * 默认 60s 超时却报「超过 600s」是对 LLM 的谎报，会诱导它盲目调大 timeout_ms 重试。
+ * 默认 60s 超时却报「超过 600s」是对 LLM 的谎报，会诱导它盲目调大 timeout_seconds 重试。
  *
  * @param result 执行结果
  * @param timeoutMs 本次实际超时（毫秒）；省略则用 DEFAULT_TIMEOUT_MS（与执行侧默认同源）

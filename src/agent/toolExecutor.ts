@@ -1,11 +1,9 @@
 ﻿/**
  * 工具执行器
  *
- * 4 个内置工具：read_file / write_file / list_dir / search_memories
+ * 职责 = 工具注册 / 分发 / 参数校验；内置工具定义的真源见 `builtinTools.ALL_BUILTIN_TOOL_DEFS`，
+ * 实现见 `BuiltinToolHandlers`（本类 `execute` 的 switch 只是分发，不自己列举工具面）。
  * 安全采用两级权限 + 工具白名单 + 路径白名单
- *
- * 内置工具实现 + 路径安全已提取到 BuiltinToolHandlers，
- * ToolExecutor 聚焦工具注册 / 分发 / 参数校验。
  */
 import { readFile } from 'node:fs/promises';
 import type { SecurityGuard } from '@/security/pathGuard.js';
@@ -512,7 +510,8 @@ interface CustomToolEntry {
   handler: ToolHandler;
 }
 
-/** plan_item_id 寻址解析结果（ok = 已解析为真实任务项 uuid；fail = 错误文案直接回 LLM） */
+/** plan_item_id 寻址解析结果（ok = 已解析为真实任务项 uuid；fail = 错误文案直接回 LLM，**不带前缀**——
+ *  前缀由调用方经 `failedOutcomeWithCode('ARGUMENT_ERROR', …)` 统一派生，此处不手抄） */
 type PlanItemIdResolve = { ok: true; id: string } | { ok: false; error: string };
 
 /** resolvePlanItemId 所需的 plan 投影（只读形状，不依赖完整 PlanItem） */
@@ -537,8 +536,9 @@ interface PlanItemIdPlanRef {
  *     不依赖「order==数组下标」弱不变量）；
  *   - 其余 → 未找到（提示可用格式）。
  *
- * 失败返回带定位提示的错误文案；成功后由调用方以完整 uuid 走 planManager.updatePlanItem
- * （sessionManager.updatePlanItemStatus 保持全等匹配写点，不被污染）。
+ * 失败返回带定位提示的错误文案（**纯正文，不带 `[ERR:…]` 前缀**：码与前缀由调用方
+ * `failedOutcomeWithCode('ARGUMENT_ERROR', …)` 一次派生，避免两套前缀并存）；成功后由调用方以完整
+ * uuid 走 planManager.updatePlanItem（sessionManager.updatePlanItemStatus 保持全等匹配写点，不被污染）。
  */
 function resolvePlanItemId(planItemId: string, plan: PlanItemIdPlanRef[]): PlanItemIdResolve {
   // 1. 完整 uuid 全等（含连字符，长度 36）
@@ -550,12 +550,12 @@ function resolvePlanItemId(planItemId: string, plan: PlanItemIdPlanRef[]): PlanI
     if (matches.length > 1) {
       return {
         ok: false,
-        error: `[ERR:INVALID_ARG] 任务项短 id "${planItemId}" 不唯一（对应 ${matches.length} 个任务项），请改用任务表行首序号定位`,
+        error: `任务项短 id "${planItemId}" 不唯一（对应 ${matches.length} 个任务项），请改用任务表行首序号定位`,
       };
     }
     return {
       ok: false,
-      error: `[ERR:PLAN_ITEM_NOT_FOUND] 未找到任务项 "${planItemId}"：短 id 需为 task_table_write 返回的 8 位标识，或改用任务表行首序号`,
+      error: `未找到任务项 "${planItemId}"：短 id 需为 task_table_write 返回的 8 位标识，或改用任务表行首序号`,
     };
   }
   // 3. 纯数字 → 行首序号（1-based，按 order 匹配）
@@ -565,13 +565,13 @@ function resolvePlanItemId(planItemId: string, plan: PlanItemIdPlanRef[]): PlanI
     if (planItem) return { ok: true, id: planItem.id };
     return {
       ok: false,
-      error: `[ERR:INVALID_ARG] 任务项序号 ${planItemId} 超出任务表范围（当前共 ${plan.length} 个任务项，行首序号从 1 开始）`,
+      error: `任务项序号 ${planItemId} 超出任务表范围（当前共 ${plan.length} 个任务项，行首序号从 1 开始）`,
     };
   }
   // 4. 未知标识
   return {
     ok: false,
-    error: `[ERR:PLAN_ITEM_NOT_FOUND] 未找到任务项 "${planItemId}"（可用任务表行首序号或 task_table_write 返回的短 id 定位）`,
+    error: `未找到任务项 "${planItemId}"（可用任务表行首序号或 task_table_write 返回的短 id 定位）`,
   };
 }
 
@@ -1472,8 +1472,8 @@ export class ToolExecutor {
   /**
    * 获取所有工具定义（getter 风格，与 persona/skill 一致）
    *
-   * 暴露模型语义见 `isToolExposed`（单点）；此处只做过滤与排序（装配顺序）——
-   * 常驻集 → 特权（白名单命中或全开）→ 自定义工具 → search_project。
+   * 暴露模型语义见 `isToolExposed`（单点）；此处**只做过滤**，保持 `assembledTools`
+   * （= `BUILTIN_TOOLS` → 条件工具 → 自定义工具 → search_project）的装配顺序，不重排。
    */
   get list(): ToolDefinition[] {
     return this.assembledTools.filter((t) => this.isToolExposed(t.name));
@@ -1584,7 +1584,14 @@ export class ToolExecutor {
     // 护栏挡下；若把逐轮屏蔽并入本闸，会出现「模型本轮刚看到、执行时却判未暴露」的假拒。
     if (this.assembledTools.some((t) => t.name === name) && !this.isToolExposed(name)) {
       // 文案构造收口到 notExposedOutcome（与 loop 的 ask_user / remember_intel 旁路共用同一前缀）
-      const outcome = notExposedOutcome(name, '角色包能力白名单未开启该能力');
+      // cause 给**中性归因**：`isToolExposed` 有四条收窄轴（组面 / allow-only / deny / 能力位白名单），
+      // 任一都能让本闸命中——单点写「白名单未开启」会把子会话只读、宿主封闭面的拒绝说成另一回事
+      // （谎报位点：模型据错因去自查，方向必然错）。精确到轴的成本高于收益，故如实指路而非猜因。
+      const outcome = notExposedOutcome(
+        name,
+        '本轮工具面未包含它——可能因角色能力位未开启、所在工具组被禁用，或宿主 / 子会话按面禁用；' +
+          '以系统提示中的工具清单为准',
+      );
       emitOutcome?.(outcome);
       return outcome.text;
     }
@@ -1649,7 +1656,9 @@ export class ToolExecutor {
         // （与 web_search 证据配对同源通道；缺省 undefined 时处理器不带该字段，宿主走兜底落位）。
         return this.builtinHandlers.searchMemories(
           strArg('query'),
-          strArg('limit', '10'),
+          // limit 缺省不在此注入：默认值与上限同在 `parseLimit`（handler 侧单点），
+          // 分发层再写一个数就成第二份默认值（曾写死 '10'，令 schema 与 DEFAULT_RECALL_LIMIT 双双失效）
+          strArg('limit') || undefined,
           strArg('mode', 'match'),
           toolCallId,
         );
@@ -1657,10 +1666,10 @@ export class ToolExecutor {
         return this.builtinHandlers.traceSummary(
           strArg('sessionId'),
           strArg('roundId') || undefined,
-          strArg('limit', '5'),
+          strArg('limit') || undefined,
         );
       case 'list_sessions':
-        return this.builtinHandlers.listSessions(strArg('limit', '10'));
+        return this.builtinHandlers.listSessions(strArg('limit') || undefined);
       case 'web_search': {
         // web_search 由 ToolExecutor 直接处理，不经过 BuiltinToolHandlers（文件系统导向）
         // 使用注入的 webSearchProvider 执行网络搜索，带超时保护
@@ -1996,17 +2005,26 @@ export class ToolExecutor {
           );
         }
         if (mode !== 'name' && mode !== 'content') {
-          // 非法参数 = 执行失败事实（方案明文 INVALID_ARG=failed）→ 显式 emit failed
-          const invalidModeText = `[ERR:INVALID_ARG] 不支持的搜索模式 "${mode}"，仅支持 name/content`;
-          emitOutcome?.(failedOutcome(invalidModeText));
-          return invalidModeText;
+          // 非法参数 = 执行失败事实 → 显式 emit failed
+          // 有码失败一律经 failedOutcomeWithCode：错误码与前缀同源产出，且 ARGUMENT_ERROR 在
+          // 可重试集内（手写 [ERR:INVALID_ARG] 前缀既不匹配 isRetryableToolError 的解析式，
+          // 也让「改参数重试」这条正确的自愈路径与 throw 路径分叉）
+          const invalidModeOutcome = failedOutcomeWithCode(
+            'ARGUMENT_ERROR',
+            `不支持的搜索模式 "${mode}"，仅支持 name/content`,
+          );
+          emitOutcome?.(invalidModeOutcome);
+          return invalidModeOutcome.text;
         }
         if (mode === 'content') {
           if (!query) {
-            // 非法参数 = 执行失败事实（方案明文 INVALID_ARG=failed）→ 显式 emit failed
-            const missingQueryText = '[ERR:INVALID_ARG] content 模式需要 query 内容关键词';
-            emitOutcome?.(failedOutcome(missingQueryText));
-            return missingQueryText;
+            // 非法参数 = 执行失败事实 → 显式 emit failed（有码，见上）
+            const missingQueryOutcome = failedOutcomeWithCode(
+              'ARGUMENT_ERROR',
+              'content 模式需要 query 内容关键词',
+            );
+            emitOutcome?.(missingQueryOutcome);
+            return missingQueryOutcome.text;
           }
           // 放宽词表（精确优先 + 零命中回退）：剔除与整串等价的词——否则宿主会做一轮与
           // 精确轮逐字相同的徒劳扫描，并回报一个名不副实的 relaxed
@@ -2051,10 +2069,13 @@ export class ToolExecutor {
         // mode 为 required（validateAndCoerceArgs 强制校验），不设缺省——设缺省即与 required 契约矛盾
         const writeMode = strArg('mode');
         if (writeMode !== 'overwrite' && writeMode !== 'append' && writeMode !== 'replace') {
-          // 非法参数 = 执行失败事实（方案明文 INVALID_ARG=failed）→ 显式 emit failed
-          const invalidModeText = `[ERR:INVALID_ARG] 不支持的写入模式 "${writeMode}"，仅支持 overwrite/append/replace`;
-          emitOutcome?.(failedOutcome(invalidModeText));
-          return invalidModeText;
+          // 非法参数 = 执行失败事实 → 显式 emit failed（有码，见 search_project 同款注释）
+          const invalidWriteModeOutcome = failedOutcomeWithCode(
+            'ARGUMENT_ERROR',
+            `不支持的写入模式 "${writeMode}"，仅支持 overwrite/append/replace`,
+          );
+          emitOutcome?.(invalidWriteModeOutcome);
+          return invalidWriteModeOutcome.text;
         }
         const itemsRaw = args.items;
         const items = Array.isArray(itemsRaw)
@@ -2065,11 +2086,13 @@ export class ToolExecutor {
             }))
           : [];
         if (items.length === 0 || items.some((s) => s.description.trim() === '')) {
-          // 非法参数 = 执行失败事实（方案明文 INVALID_ARG=failed）→ 显式 emit failed
-          const invalidItemsText =
-            '[ERR:INVALID_ARG] items 参数不能为空，且每项须含非空 description';
-          emitOutcome?.(failedOutcome(invalidItemsText));
-          return invalidItemsText;
+          // 非法参数 = 执行失败事实 → 显式 emit failed（有码，见 search_project 同款注释）
+          const invalidItemsOutcome = failedOutcomeWithCode(
+            'ARGUMENT_ERROR',
+            'items 参数不能为空，且每项须含非空 description',
+          );
+          emitOutcome?.(invalidItemsOutcome);
+          return invalidItemsOutcome.text;
         }
         return this.planManager.writePlan(writeMode, items);
       }
@@ -2084,10 +2107,10 @@ export class ToolExecutor {
         }
         const planItemId = strArg('plan_item_id');
         if (!planItemId) {
-          // 非法参数 = 执行失败事实（方案明文 INVALID_ARG=failed）→ 显式 emit failed
-          const missingIdText = '[ERR:INVALID_ARG] plan_item_id 不能为空';
-          emitOutcome?.(failedOutcome(missingIdText));
-          return missingIdText;
+          // 非法参数 = 执行失败事实 → 显式 emit failed（有码，见 search_project 同款注释）
+          const missingIdOutcome = failedOutcomeWithCode('ARGUMENT_ERROR', 'plan_item_id 不能为空');
+          emitOutcome?.(missingIdOutcome);
+          return missingIdOutcome.text;
         }
         // 寻址统一解析（见 resolvePlanItemId）：renderer 只向 LLM 展示行首序号（1-based），
         // task_table_write 返回 uuid 前 8 位短 id，planItemLog 展示完整 uuid——三种来源全部归一为真实 uuid 后
@@ -2095,17 +2118,22 @@ export class ToolExecutor {
         const plan = this.planManager.getPlan?.() ?? [];
         const resolved = resolvePlanItemId(planItemId, plan);
         if (!resolved.ok) {
-          // 寻址失败（PLAN_ITEM_NOT_FOUND）= 执行失败事实 → 显式 emit failed
-          emitOutcome?.(failedOutcome(resolved.error));
-          return resolved.error;
+          // 寻址失败 = 模型给的 id 不对（参数错，非执行错）⇒ ARGUMENT_ERROR（可重试），
+          // 与「短 id 不唯一 / 序号越界 / 查无此 id」三类同码——它们对模型是同一个动作：换 id 再来
+          const resolveFailOutcome = failedOutcomeWithCode('ARGUMENT_ERROR', resolved.error);
+          emitOutcome?.(resolveFailOutcome);
+          return resolveFailOutcome.text;
         }
         // status 为 required（validateAndCoerceArgs 强制校验），不设缺省
         const planItemStatus = strArg('status');
         if (planItemStatus !== 'done' && planItemStatus !== 'blocked') {
-          // 非法参数 = 执行失败事实（方案明文 INVALID_ARG=failed）→ 显式 emit failed
-          const invalidStatusText = `[ERR:INVALID_ARG] 不支持的状态 "${planItemStatus}"，仅支持 done/blocked`;
-          emitOutcome?.(failedOutcome(invalidStatusText));
-          return invalidStatusText;
+          // 非法参数 = 执行失败事实 → 显式 emit failed（有码，见 search_project 同款注释）
+          const invalidStatusOutcome = failedOutcomeWithCode(
+            'ARGUMENT_ERROR',
+            `不支持的状态 "${planItemStatus}"，仅支持 done/blocked`,
+          );
+          emitOutcome?.(invalidStatusOutcome);
+          return invalidStatusOutcome.text;
         }
         return this.planManager.updatePlanItem(resolved.id, planItemStatus);
       }
@@ -2296,10 +2324,12 @@ export class ToolExecutor {
         // ④ 运行时白名单：扩展名推断并收敛到 node/python/shell 三档（推断即可信，不规则兜底 node）
         const ext = scriptPath.slice(scriptPath.lastIndexOf('.')).toLowerCase();
         const runtime = normalizeScriptRuntime(inferRuntimeFromExt(ext) ?? 'node');
-        // timeout_ms（秒，可选）→ 毫秒透传内核执行器（默认 60s，上限 600s，见 skillScriptRunner 常量）；
-        // 脚本内 API 调用/批处理等长耗时任务由 LLM 按需传参，避免误超时
-        const timeoutMs = Number.isFinite(args['timeout_ms'])
-          ? Number(args['timeout_ms']) * 1000
+        // timeout_seconds（秒，可选）→ 毫秒透传内核执行器（默认 60s，上限 600s，见 skillScriptRunner 常量）；
+        // 脚本内 API 调用/批处理等长耗时任务由 LLM 按需传参，避免误超时。
+        // 参数名带单位后缀是刻意的：run_command 的 `timeoutMs` 是毫秒，两者同名（timeout_ms）不同义
+        // 会让模型按名字猜单位、差 1000 倍。
+        const timeoutMs = Number.isFinite(args['timeout_seconds'])
+          ? Number(args['timeout_seconds']) * 1000
           : undefined;
         const result = await runSkillScript(
           fullPath,
@@ -2314,7 +2344,7 @@ export class ToolExecutor {
           signal,
         );
         // 返回净化：脚本输出当外部内容去控制字符 + 长度上限（防刷屏撑爆上下文，对齐 run_skill_script）
-        // 超时文案按本次实际超时生成（未传 timeout_ms → 内核默认 60s，见上），不恒报上限 600s
+        // 超时文案按本次实际超时生成（未传 timeout_seconds → 内核默认 60s，见上），不恒报上限 600s
         const projectScriptText = sanitizeExternalText(
           formatScriptResult(result, timeoutMs),
           RUN_SCRIPT_RESULT_MAX_LEN,
@@ -2542,11 +2572,13 @@ export class ToolExecutor {
         const path = strArg('path');
         const description = strArg('description');
         if (!path || !description) {
-          // 非法参数 = 执行失败事实（方案明文 INVALID_ARG=failed）→ 显式 emit failed
-          const invalidArgText =
-            '[ERR:INVALID_ARG] register_work 需要 path（相对项目根）与 description（一句话说明）参数';
-          emitOutcome?.(failedOutcome(invalidArgText));
-          return invalidArgText;
+          // 非法参数 = 执行失败事实 → 显式 emit failed（有码，见 search_project 同款注释）
+          const invalidArgOutcome = failedOutcomeWithCode(
+            'ARGUMENT_ERROR',
+            'register_work 需要 path（相对项目根）与 description（一句话说明）参数',
+          );
+          emitOutcome?.(invalidArgOutcome);
+          return invalidArgOutcome.text;
         }
         return await this.registerWork(path, description);
       }

@@ -315,7 +315,8 @@ export type PairingViolation =
 
 /**
  * 批次成形审计（发送边界守卫的纯谓词）：「发往 OpenAI 兼容端的 assistant.toolCalls 必须成形」
- * 这一不变量的**单一真源**——逐条配对、名字合法、id 唯一。
+ * 这一不变量的**单一真源**——逐条配对、名字非空且不超服务端长度上界、同批 id 唯一。
+ * （名字的**字符集**合法性与去留另由 `isCallableToolName` 在发送前过滤，本审计不重复判。）
  *
  * 构造期散点已按此保证成形 ⇒ 健康态零违规；命中即某散点回归（内核 bug），由调用方 fail-fast。
  * 测试断言助手 `expectWellFormedToolPairing` 是它的薄壳，与断言同源。

@@ -68,17 +68,15 @@ export interface CacheEntry {
   subject: DedupSubject;
   /** 首次缓存的迭代序号（用于日志 / 提示文案） */
   cachedAtIteration: number;
-  /** 文件 / 目录 mtime（read_file/list_dir 有；web_search 等无） */
-  fileMtime?: number;
   /** 首次执行产出该结果的那次工具调用 id（判定「结果是否仍在上下文」用） */
   toolCallId?: string;
   /** 进入上下文的最终内容指纹（同上比对；与 `wrapToolResult` 同口径计算） */
   fingerprint?: string;
 }
 
-/** `set` 的可选元信息 */
+/** `set` 的可选元信息（mtime 不在此列：缓存失效靠 loop 主动 invalidate，不靠 stat 比对——
+ *  见类头「mtime 放行不需要」） */
 export interface CacheEntryMeta {
-  fileMtime?: number;
   toolCallId?: string;
   fingerprint?: string;
 }
@@ -392,14 +390,13 @@ export class ToolResultCache {
    * @param toolName  工具名
    * @param subject   请求主体
    * @param iteration 当前迭代序号（用于日志 / 提示文案）
-   * @param meta      可选元信息（mtime / toolCallId / 内容指纹）
+   * @param meta      可选元信息（toolCallId / 内容指纹）
    */
   set(toolName: string, subject: DedupSubject, iteration: number, meta?: CacheEntryMeta): void {
     this.cache.set(keyOf(toolName, subject), {
       toolName,
       subject,
       cachedAtIteration: iteration,
-      ...(meta?.fileMtime !== undefined ? { fileMtime: meta.fileMtime } : {}),
       ...(meta?.toolCallId !== undefined ? { toolCallId: meta.toolCallId } : {}),
       ...(meta?.fingerprint !== undefined ? { fingerprint: meta.fingerprint } : {}),
     });

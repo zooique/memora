@@ -295,8 +295,9 @@ describe('工具执行器（6 个工具）', () => {
   // ─── EXPOSURE-GATE-1：未暴露工具的执行侧单点拒绝 ───────────────────────
   describe('EXPOSURE-GATE-1 执行闸（暴露面 = 可执行面）', () => {
     afterEach(() => {
-      // 复位白名单，避免用例间污染
+      // 复位白名单与 deny 面，避免用例间污染
       executor.setToolWhitelist(null);
+      executor.setDenyTools([]);
     });
 
     it('已注册但本轮未暴露 ⇒ blocked not_exposed，且 provider 零调用', async () => {
@@ -320,6 +321,20 @@ describe('工具执行器（6 个工具）', () => {
       // 可归因：blocked + not_exposed（非 failed，非 permission_denied）
       expect(outcomes[0]).toMatchObject({ status: 'blocked', blockedReason: 'not_exposed' });
       // 拒绝发生在执行前：provider 一次都没被调
+      expect(search).not.toHaveBeenCalled();
+    });
+
+    it('deny 轴收窄 ⇒ 文案不单点归因「白名单」（K3-NOTEXPOSED-CAUSE-1）', async () => {
+      const search = vi.fn().mockResolvedValue([]);
+      const exec = new ToolExecutor(tmpProject, security, index, { search });
+      // 子会话 / 宿主按面禁用：走 deny 减法轴，与能力位白名单无关
+      exec.setDenyTools(['web_search']);
+
+      const text = await exec.execute('web_search', JSON.stringify({ query: '不该执行' }));
+      expect(text).toContain('[ERR:TOOL:NOT_EXPOSED]');
+      // 旧文案把四轴收窄一律说成「角色包能力白名单未开启该能力」——错因会把模型
+      // 引向错误的排查方向；中性归因不得回潮
+      expect(text).not.toContain('白名单');
       expect(search).not.toHaveBeenCalled();
     });
 
@@ -716,14 +731,14 @@ describe('工具执行器（6 个工具）', () => {
     });
 
     it(
-      'timeout_ms 透传内核执行器：短超时脚本即 [SCRIPT_TIMEOUT]（超时弹性）',
+      'timeout_seconds 透传内核执行器：短超时脚本即 [SCRIPT_TIMEOUT]（超时弹性）',
       { timeout: 20_000 },
       async () => {
-        // 死循环脚本 + 显式 1s（最小 clamp）超时：验证 timeout_ms 参数真实生效（不卡默认 60s）
+        // 死循环脚本 + 显式 1s（最小 clamp）超时：验证 timeout_seconds 参数真实生效（不卡默认 60s）
         writeFileSync(join(tmpProject, 'scripts/hang.js'), 'while (true) {}', 'utf-8');
         const result = await executor.execute(
           'run_project_script',
-          JSON.stringify({ script_path: 'scripts/hang.js', timeout_ms: 1 }),
+          JSON.stringify({ script_path: 'scripts/hang.js', timeout_seconds: 1 }),
         );
         expect(result).toContain('SCRIPT_TIMEOUT');
       },
@@ -1489,7 +1504,7 @@ describe('工具执行器（6 个工具）', () => {
       expect(list[0]!.text).toBe(out);
     });
 
-    it('search_project mode 非法 → emit failed（INVALID_ARG=failed，方案明文裁决）', async () => {
+    it('search_project mode 非法 → emit failed（ARGUMENT_ERROR=failed，参数错可重试）', async () => {
       const { list, sink } = makeSink();
       const out = await execWithStub.execute(
         'search_project',
@@ -2152,20 +2167,20 @@ describe('工具执行器（6 个工具）', () => {
         expect(seen[1]).toEqual(['核心', '愿景']); // 与整串不等价 → 下发
       });
 
-      it('content 模式缺少 query 应返回 INVALID_ARG', async () => {
+      it('content 模式缺少 query 应返回 ARGUMENT_ERROR（可重试的参数错）', async () => {
         const result = await execWithProject.execute(
           'search_project',
           JSON.stringify({ mode: 'content' }),
         );
-        expect(result).toContain('INVALID_ARG');
+        expect(result).toContain('ARGUMENT_ERROR');
       });
 
-      it('无效 mode 应返回 INVALID_ARG', async () => {
+      it('无效 mode 应返回 ARGUMENT_ERROR（可重试的参数错）', async () => {
         const result = await execWithProject.execute(
           'search_project',
           JSON.stringify({ mode: 'regex' }),
         );
-        expect(result).toContain('INVALID_ARG');
+        expect(result).toContain('ARGUMENT_ERROR');
       });
 
       it('超长 query 应抛 MemoraError（防超长 glob/关键词滥用）', async () => {
@@ -2706,6 +2721,33 @@ describe('工具执行器（6 个工具）', () => {
       expect(result).toContain('找到 1 条');
     });
 
+    it('未传 limit → 默认 = DEFAULT_RECALL_LIMIT（5）：分发层不得再写一个缺省数（K3-DISPATCH-LIMIT-1）', async () => {
+      // 独立索引：需 8 条同 token 记忆，才能区分「默认 5」与「默认 10」
+      const localIndex = new InMemoryStorage();
+      for (let i = 0; i < 8; i++) {
+        await localIndex.upsert({
+          id: `limit-mem-${i}`,
+          content: `ZetaKeyword 第 ${i} 条记忆`,
+          source: 'rule',
+          name: `limit-mem-${i}`,
+          createdAt: '2026-06-01T00:00:00Z',
+          accessedAt: '2026-06-01T00:00:00Z',
+        });
+      }
+      const localExec = new ToolExecutor(tmpProject, security, localIndex);
+      try {
+        const result = await localExec.execute(
+          'search_memories',
+          JSON.stringify({ query: 'ZetaKeyword' }),
+        );
+        // schema 文案写「默认 5」、handler 的 parseLimit 默认 DEFAULT_RECALL_LIMIT=5；
+        // 分发层曾写死 strArg('limit','10')，令两处默认值双双成为死代码
+        expect(result).toContain('找到 5 条');
+      } finally {
+        await localIndex.close?.();
+      }
+    });
+
     it('limit 超过 50 应被限制为 50', async () => {
       // 仅 2 条记忆，验证参数限制逻辑（不会实际返回 50 条）
       const result = await executor.execute(
@@ -2809,7 +2851,7 @@ describe('工具执行器（6 个工具）', () => {
       );
       // 旧词不得下发到 sessionManager——writePlan 的 else 兜底是 no-op，下发即静默丢写
       expect(modes).toEqual([]);
-      expect(result).toContain('[ERR:INVALID_ARG]');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR]');
       // 自愈关键：错误文案必须列出正确词，模型据此重试
       expect(result).toContain('replace');
     });
@@ -2848,7 +2890,7 @@ describe('工具执行器（6 个工具）', () => {
       expect(list[0]!.text).toBe(out);
     });
 
-    it('task_table_write mode 非法 → emit failed（INVALID_ARG=failed）', async () => {
+    it('task_table_write mode 非法 → emit failed（ARGUMENT_ERROR=failed）', async () => {
       injectPlanStub();
       const { list, sink } = makeSink();
       const out = await executor.execute(
@@ -2890,7 +2932,7 @@ describe('工具执行器（6 个工具）', () => {
       expect(list[0]!.text).toBe(out);
     });
 
-    it('task_table_update 寻址失败（PLAN_ITEM_NOT_FOUND）→ emit failed', async () => {
+    it('task_table_update 寻址失败（ARGUMENT_ERROR，可重试的参数错）→ emit failed', async () => {
       injectPlanStub();
       const { list, sink } = makeSink();
       const out = await executor.execute(
@@ -3167,7 +3209,7 @@ describe('工具执行器（6 个工具）', () => {
       expect(updateCalls).toEqual(['12345678-abcd-4efg']);
     });
 
-    it('plan_item_id 短 id 前缀多命中 → INVALID_ARG 歧义提示（改用行首序号）', async () => {
+    it('plan_item_id 短 id 前缀多命中 → ARGUMENT_ERROR 歧义提示（改用行首序号）', async () => {
       const { updateCalls } = injectPlanManager([
         { id: 'dup-prefix-aaaa', description: 'A', status: 'pending', order: 0 },
         { id: 'dup-prefix-bbbb', description: 'B', status: 'pending', order: 1 },
@@ -3176,59 +3218,59 @@ describe('工具执行器（6 个工具）', () => {
         'task_table_update',
         JSON.stringify({ plan_item_id: 'dup-pref', status: 'done' }),
       );
-      expect(result).toContain('[ERR:INVALID_ARG]');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR]');
       expect(result).toContain('不唯一');
       expect(updateCalls).toEqual([]);
     });
 
-    it('plan_item_id 8 位短 id 无命中 → PLAN_ITEM_NOT_FOUND（提示改用行首序号）', async () => {
+    it('plan_item_id 8 位短 id 无命中 → ARGUMENT_ERROR（提示改用行首序号）', async () => {
       const { updateCalls } = injectPlanManager();
       const result = await executor.execute(
         'task_table_update',
         JSON.stringify({ plan_item_id: 'zzzzzzzz', status: 'done' }),
       );
-      expect(result).toContain('[ERR:PLAN_ITEM_NOT_FOUND]');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR]');
       expect(updateCalls).toEqual([]);
     });
 
-    it('plan_item_id 非数字非 8 位乱 id → PLAN_ITEM_NOT_FOUND（提示可用格式）', async () => {
+    it('plan_item_id 非数字非 8 位乱 id → ARGUMENT_ERROR（提示可用格式）', async () => {
       const { updateCalls } = injectPlanManager();
       const result = await executor.execute(
         'task_table_update',
         JSON.stringify({ plan_item_id: 'hackme', status: 'done' }),
       );
-      expect(result).toContain('[ERR:PLAN_ITEM_NOT_FOUND]');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR]');
       expect(updateCalls).toEqual([]);
     });
 
-    it('plan_item_id 数字越界（超出 plan 长度）→ INVALID_ARG 带范围提示（原静默透传升级）', async () => {
+    it('plan_item_id 数字越界（超出 plan 长度）→ ARGUMENT_ERROR 带范围提示（原静默透传升级）', async () => {
       const { updateCalls } = injectPlanManager();
       const result = await executor.execute(
         'task_table_update',
         JSON.stringify({ plan_item_id: '99', status: 'done' }),
       );
-      expect(result).toContain('[ERR:INVALID_ARG]');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR]');
       expect(result).toContain('超出任务表范围');
       expect(result).toContain('共 3 个任务项');
       expect(updateCalls).toEqual([]);
     });
 
-    it('plan_item_id 传 "0"（0-based 误用）→ INVALID_ARG 带范围提示', async () => {
+    it('plan_item_id 传 "0"（0-based 误用）→ ARGUMENT_ERROR 带范围提示', async () => {
       const { updateCalls } = injectPlanManager();
       const result = await executor.execute(
         'task_table_update',
         JSON.stringify({ plan_item_id: '0', status: 'done' }),
       );
-      expect(result).toContain('[ERR:INVALID_ARG]');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR]');
       expect(updateCalls).toEqual([]);
     });
 
-    it('plan_item_id 为空字符串 → [ERR:INVALID_ARG]（实测路径：LLM 传空值的兜底）', async () => {
+    it('plan_item_id 为空字符串 → [ERR:TOOL:ARGUMENT_ERROR]（实测路径：LLM 传空值的兜底）', async () => {
       const result = await executor.execute(
         'task_table_update',
         JSON.stringify({ plan_item_id: '', status: 'done' }),
       );
-      expect(result).toContain('[ERR:INVALID_ARG] plan_item_id 不能为空');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR] plan_item_id 不能为空');
     });
 
     it('plan_item_id 缺失 → schema 必填校验拦截（工具参数缺失 MemoraError）', async () => {

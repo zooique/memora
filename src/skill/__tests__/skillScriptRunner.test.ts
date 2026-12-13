@@ -472,15 +472,19 @@ describe('skillScriptRunner — runSkillScript', () => {
 // ══════════════════════════════════════════════════════════════
 
 describe('skillScriptRunner — guardWindowsShellScript', () => {
-  // win32 + shell 档：非 .bat/.cmd 扩展名一律拦截（.sh 静默空跑 / .ps1 不起 PowerShell）
+  // win32 + shell 档：非 .bat/.cmd 扩展名**恒拒**（spawn 前拦，与平台是否装了 bash 无关）
   describe('win32 + shell → 拦截非批处理扩展名', () => {
-    it('.sh → 显式错误', () => {
-      expect(guardWindowsShellScript('scripts/run.sh', 'shell', 'win32')).toContain('静默空跑');
+    it('.sh → 显式错误（理由不承诺「装了 Git Bash 就能跑」）', () => {
+      const err = guardWindowsShellScript('scripts/run.sh', 'shell', 'win32');
+      expect(err).toContain('仅支持 .bat/.cmd');
+      // 反向钉住旧谎报：条件句「本机无 Git Bash 时会静默空跑」不得回潮
+      //（守卫不探测解释器，有 Git Bash 也照样拒绝）
+      expect(err).not.toContain('无 Git Bash 时');
     });
 
     it('.bash / .zsh → 显式错误', () => {
-      expect(guardWindowsShellScript('run.bash', 'shell', 'win32')).toContain('静默空跑');
-      expect(guardWindowsShellScript('run.zsh', 'shell', 'win32')).toContain('静默空跑');
+      expect(guardWindowsShellScript('run.bash', 'shell', 'win32')).toContain('仅支持 .bat/.cmd');
+      expect(guardWindowsShellScript('run.zsh', 'shell', 'win32')).toContain('仅支持 .bat/.cmd');
     });
 
     it('.ps1 → 显式错误（cmd /c 不起 PowerShell，S7）', () => {

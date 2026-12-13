@@ -132,7 +132,7 @@ read_resource: {
 1. **runtime 由脚本扩展名推断，无需声明**——单一真理源 `SCRIPT_RUNTIME_MAP`（[scanner.ts](../../src/utils/scanner.ts)）：`.js`/`.mjs`/`.cjs`/`.ts` → `node`；`.py` → `python`；`.sh`/`.bash`/`.zsh`/`.bat`/`.cmd` → `shell`。
 2. 脚本接受参数（从 LLM 的工具调用中传入，`args: string[]`）
 3. 脚本的 stdout/stderr 捕获后作为工具返回值（脚本源码不进上下文）
-4. 脚本执行有超时限制：内核默认 60s、上限 600s。`run_skill_script`（L3 工具）**不暴露超时参数**，恒走内核默认；`timeout_ms` 仅 `run_project_script` 支持（**单位是秒**，如传 `30` = 30 秒）
+4. 脚本执行有超时限制：内核默认 60s、上限 600s。`run_skill_script`（L3 工具）**不暴露超时参数**，恒走内核默认；`timeout_seconds` 仅 `run_project_script` 支持（**单位是秒**，如传 `30` = 30 秒；`run_command` 的同义参数叫 `timeoutMs`，单位毫秒——两者名字刻意带不同单位后缀，勿混）
 5. 脚本执行在隔离子进程中，继承宿主用户环境（用户本地 shell 语义——密钥默认经 SecretStorage 不经 env，env 回退模式下可见，owner 信任模型）
 
 **脚本无需在 frontmatter 声明**（2026-09-22 订正）：脚本的发现完全靠目录扫描——`scripts/` 下的文件即被索引为 L3 脚本，runtime 由扩展名推断（见上方规则 1）。SKILL.md 的 frontmatter **只认 `name` + `description`**（必填，error 级，对齐 agentskills.io / TRAE 标准）；写入 `scripts:` 块不会被任何代码读取（**静默忽略**）。

@@ -225,8 +225,9 @@ const GRAMMAR_BLIND_TAGS: Readonly<Record<string, readonly string[]>> = {
  */
 const TOOL_RESULT_TAGS: Readonly<Record<string, string>> = {
   // ── 失败族：工具真的没跑成/ 跑挂了（LLM 须据此自纠参数或换路径）──
-  ERR_INVALID_ARG: '参数非法（任务项短id 不唯一，改用行首序号定位）',
-  ERR_PLAN_ITEM_NOT_FOUND: '任务项不存在（计划表寻址失败）',
+  // 注：参数非法 / 任务项寻址失败不再有专属标签——它们统一由 `failedOutcomeWithCode(
+  // 'ARGUMENT_ERROR', …)` 产出 `[ERR:TOOL:ARGUMENT_ERROR]`（码与前缀同源），
+  // 原手写的 `[ERR:INVALID_ARG]` / `[ERR:PLAN_ITEM_NOT_FOUND]` 已随 K3-OUTCOME-CODE-1 退役。
   ERR_SCRIPT_DECLINE: '代码执行未获确认（fail-closed，未执行）',
   ERR_COMMAND_DECLINE: '命令未获许可（未获执行许可：黑名单 / 用户拒绝 / 未注入确认回调）',
   ERR_TOOL_DECLINE:
@@ -881,7 +882,11 @@ describe('failedOutcome 调用点台账对账（裸失败构造点登记）', ()
     // +1（SUBAGENT-DELEGATE-1）：delegate_task 终态映射——incomplete / interrupted / failed
     // 三种非 completed 终态统一记 failed（无 errorCode：不是模型可自纠的参数错误，
     // 重试由父模型按首行标签自行决定）
-    'agent/toolExecutor.ts': 17,
+    // −8（K3-OUTCOME-CODE-1，2026-12-13）：参数非法 / 任务项寻址失败的 8 个裸失败点改走
+    // `failedOutcomeWithCode('ARGUMENT_ERROR', …)`（原手写 `[ERR:INVALID_ARG]` 前缀不再匹配
+    // 重试判据的解析式，同类错误与 throw 路径的可重试分类相反）。余下裸点均为「退出码非 0 /
+    // 对象不存在 / 派发终态」这类**执行事实**，给不出可自纠的错误码。
+    'agent/toolExecutor.ts': 9,
     'agent/toolRunner.ts': 2,
     'agent/loop.ts': 2,
   };

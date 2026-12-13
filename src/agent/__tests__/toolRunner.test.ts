@@ -1,7 +1,7 @@
 /**
  * 工具执行器（ToolRunner）单测
  *
- * 覆盖单工具执行的生命周期：三重闸门（只读/审批/宿主 preCheck）的 denied/skip/execute、
+ * 覆盖单工具执行的生命周期：两层闸门（只读 / 宿主 preCheck，内核侧无审批闸）的 denied/skip/execute、
  * 成功回传 onToolExecuted、异常转结构化错误串、signal 中断竞争（ABORTED）。
  * B4 起 runOne 返回 ToolOutcome（结构化事实）；denied/skip 直接构造 blocked outcome。
  */

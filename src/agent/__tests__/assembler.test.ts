@@ -926,7 +926,7 @@ describe('assembleComponents', () => {
         JSON.stringify({ plan_item_id: shortId, status: 'blocked' }),
       );
 
-      // 若短 id 透传到 updatePlanItemStatus 全等匹配 → PLAN_ITEM_NOT_FOUND（断链）
+      // 若短 id 透传到 updatePlanItemStatus 全等匹配 → 查无此项（ARGUMENT_ERROR，断链）
       expect(result).toContain('已标记为 blocked');
       const cp = output.sessionManager.getCheckpoint()!;
       expect(cp.plan.find((s) => s.id === fullId)!.status).toBe('blocked');
@@ -951,7 +951,7 @@ describe('assembleComponents', () => {
       expect(cp.plan.find((s) => s.id === fullId)!.status).toBe('done');
     });
 
-    it('未知 8 位短 id → PLAN_ITEM_NOT_FOUND 且不触碰任何任务项', async () => {
+    it('未知 8 位短 id → ARGUMENT_ERROR 且不触碰任何任务项', async () => {
       const output = await assembleReal();
       output.sessionManager.createCheckpoint();
       output.sessionManager.writePlan('overwrite', [{ description: '唯一步骤' }]);
@@ -961,7 +961,7 @@ describe('assembleComponents', () => {
         JSON.stringify({ plan_item_id: 'ffffffff', status: 'done' }),
       );
 
-      expect(result).toContain('[ERR:PLAN_ITEM_NOT_FOUND]');
+      expect(result).toContain('[ERR:TOOL:ARGUMENT_ERROR]');
       const cp = output.sessionManager.getCheckpoint()!;
       expect(cp.plan.every((s) => s.status !== 'done')).toBe(true);
     });

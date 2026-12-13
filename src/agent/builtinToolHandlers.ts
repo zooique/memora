@@ -3,12 +3,13 @@
  *
  * 职责：
  *   1. 路径安全解析（resolveSafePath + guardPathOrThrow）—— 内置 + 自定义工具共享
- *   2. 内置工具实现（read_file / write_file / list_dir / search_memories）
+ *   2. 内置工具实现（文件读写 / 目录遍历 / 记忆与会话检索 / 小组会议评估；清单以
+ *      `builtinTools.ALL_BUILTIN_TOOL_DEFS` 为准，本文件不复述工具名——手写清单必随演化腐坏）
  *   3. 文件写入内容计算（computeWriteContent）
  *   4. 目录递归遍历（walkDir + shouldIgnore）
  *
- * 设计理由：ToolExecutor 作为编排层（注册/分发/校验）体量偏大，内置工具实现（~440 行）
- * 是独立职责——实际文件系统/记忆索引操作，与 ToolExecutor 的注册/分发/校验职责分离。
+ * 设计理由：ToolExecutor 作为编排层（注册/分发/校验）体量偏大，内置工具的实际实现
+ *（文件系统 / 记忆索引操作）是独立职责，与 ToolExecutor 的注册/分发/校验职责分离。
  *
  * 自然生长原则：BuiltinToolHandlers 不持有 customTools 注册表（避免与 ToolExecutor 状态耦合），
  * 所有方法接收参数，是无状态的纯计算 + I/O 操作。
@@ -1504,7 +1505,7 @@ export class BuiltinToolHandlers {
     names.sort();
 
     for (const name of names) {
-      // 忽略：.git / node_modules / .memora / dist / coverage
+      // 忽略名单不在本行复写：真源 = IGNORED_DIR_NAMES（`shouldIgnore` 查它）
       if (this.shouldIgnore(name)) continue;
 
       const childAbs = join(current, name);
@@ -1546,7 +1547,8 @@ export class BuiltinToolHandlers {
    * 在记忆索引中搜索
    *
    * @param query 搜索关键词
-   * @param limitStr 返回数量上限
+   * @param limitStr 返回数量上限（缺省 / 非法 → `AGENT_CONSTANTS.DEFAULT_RECALL_LIMIT`，超 50 钳制；
+   *   **默认值只在此处定义**，分发层不注入缺省值——两处各写一个数就是第二真理源）
    * @param modeStr 搜索模式："match"（任一命中，默认）或 "near"（全部命中）
    * @param toolCallId 本次 tool_call 唯一 ID（可选 · 宿主配对通道，MEM-EVENT-2）：原样透传进
    *   memoryRecalled 载荷，供宿主把命中明细挂回对应工具折叠块。缺省 = 载荷不带该字段，
@@ -1554,7 +1556,7 @@ export class BuiltinToolHandlers {
    */
   async searchMemories(
     query: string,
-    limitStr: string,
+    limitStr: string | undefined,
     modeStr: string,
     toolCallId?: string,
   ): Promise<string> {
