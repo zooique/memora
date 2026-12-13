@@ -700,7 +700,7 @@ export interface ForkResult {
 | `rolePack.getActive()` | `RolePackAssembly \| null` | 当前激活的完整角色包对象（含合并后策略） |
 | `rolePack.getActiveRules()` | `string[]` | 当前激活角色包的规则列表 |
 | `rolePack.getActiveTraits()` | `Record<string, number> \| undefined` | 当前激活角色包的 traits（clamp 0-1） |
-| `rolePack.activate(name)` | 方法 → `boolean` | 手动切换到指定角色包（30s 内超 5 次切换后锁 2 分钟防抖） |
+| `rolePack.activate(name)` | 方法 → `boolean` | 手动切换到指定角色包（30s 窗口内第 5 次切换即锁 2 分钟防抖） |
 | `rolePack.getSwitchLockStatus()` | 方法 → `{ locked, unlockAt }` | 切换防抖锁定状态 |
 | `rolePack.onRolePackActivated(handler)` | 方法 | 注册激活变更回调（`(from, to)`） |
 

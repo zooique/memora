@@ -2,7 +2,8 @@
  * 角色包（Role Pack）类型定义——以"角色"为单位，把身份/技能/规则组织成可装载的整体。
  *
  * 三层结构：L1 内容层（persona/rule/skill）、L2 策略层（枚举开关，角色只"选择"不"定义"）、
- * L3 代码层（远期预留）。装配层经"角色包清单"抽象，只认清单不认来源。
+ * L3 代码层（资源 + 脚本，已落地：装载时扫描发现、按需调用，见 `skill/skillLayer3.ts`）。
+ * 装配层经"角色包清单"抽象，只认清单不认来源。
  */
 
 // 策略维度名称与可选值定型后不得随意修改——它是未来角色包文件格式的字段契约
@@ -144,10 +145,9 @@ export interface GlobalStrategy {
 /**
  * L2 行为策略全集
  * 角色包经此集合声明行为偏好，未配置维度用全局默认值；所有维度为预定义可选值，角色只做"选择"。
- * 诚实化声明：本集合是"设计空间"非"承诺面"——被实际消费的字段为
- * prepare 的 summaryFocus（round-summary 提炼视角）；
- * act 的 toolMode/temperature/outputLimit/toolStepLimit/providerRouting/multiStepReasoning/toolReadonly/subagentConcurrency；
- * reflect 的 summary/selfReview/userFollowup；global 的 askOn/askLimit/webSearchLimit/errorHandling/contextLimit/stepBudget。
+ * 诚实化声明：本集合当前 **20 键全部被内核消费**（无预留键）；键集真源 =
+ * `strategyKeys.ts` 的 `STRATEGY_KEY_RULES`（validator 校验、resolver 解析、宿主 UI 键面均同源派生），
+ * 此处不再复写键名清单——新增键必须同批落地消费链，否则回退为"预留键非承诺"纪律。
  * 边界纪律：无 understandingConfirm 开放键（并入 askOn['confirm']/ask_user，见文件头注）；无 costBudget 键（内核无定价能力、宿主无执行者，无消费者的策略键不保留，遵循"预留键非承诺"纪律）。
  */
 export interface BehaviorStrategy {
@@ -195,9 +195,9 @@ export interface L2RuntimeStrategy {
   readonly toolReadonly: ToolReadonly;
 }
 
-/** 能力声明：以中立能力命名空间（`file:write`/`web:search`）声明，由各实现映射到自有工具（见 capabilityMap.ts 映射表） */
+/** 能力声明：以中立能力命名空间（`web:search`/`code:execute`）声明，由各实现映射到自有工具（见 capabilityMap.ts 映射表） */
 export interface RolePackCapability {
-  /** 中立能力名（如 `file:write` / `web:search` / `llm:summarize`） */
+  /** 中立能力名（如 `web:search` / `code:execute` / `llm:summarize`；未登记的格式合法名不解锁任何工具） */
   readonly capability: string;
   /** 可选：能力说明（供 LLM 与校验器理解） */
   readonly description?: string;

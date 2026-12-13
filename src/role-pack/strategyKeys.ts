@@ -136,13 +136,14 @@ export const ASK_TRIGGERS = ['ambiguity', 'decision', 'missing_info', 'confirm']
 /** askOn 触发枚举运行时集合（由 ASK_TRIGGERS 派生，O(1) 判定） */
 const ASK_TRIGGER_SET: ReadonlySet<string> = new Set(ASK_TRIGGERS);
 
-/** askOn 断言：单枚举或元素∈四枚举的数组（可组合）；数组长度 ≤ 枚举数（防重复堆叠） */
+/** askOn 断言：单枚举或元素∈四枚举的数组（可组合）；数组长度 ≤ 枚举数（**只限条数，不折叠重复项**——
+ * 重复触发项属等价冗余，不影响消费语义） */
 export function isAskOn(value: unknown): boolean {
   if (typeof value === 'string') return ASK_TRIGGER_SET.has(value);
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    // 数量上限：可组合触发项最多 4 个（去重后），防重复堆叠膨胀 prompt 注入指令
+    // 数量上限：可组合触发项最多 4 条（只限条数，不去重），防数组无限膨胀
     value.length <= ASK_TRIGGERS.length &&
     value.every((v) => typeof v === 'string' && ASK_TRIGGER_SET.has(v))
   );
@@ -193,11 +194,12 @@ export const MAX_TOOL_NAME_LENGTH = 64;
 export const TOOL_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 /** `disableTools` 条目数上限：覆盖全量内置 + 宿主工具仍有富余，超出即视为误填 */
 export const MAX_DISABLE_TOOLS = 64;
-/** `disableTools` 表单文本总长上限（字符）：`MAX_DISABLE_TOOLS` ×（名长 + 分隔符）的余量上界 */
+/** `disableTools` 表单文本总长上限（字符）：略小于 `MAX_DISABLE_TOOLS` ×（名长 + 分隔符）= 64×65 = 4160
+ * 的理论最大，留实现余量（不是「余量上界」——4096 本身即上界，且小于理论最大） */
 export const MAX_DISABLE_TOOLS_TEXT_LENGTH = 4096;
 
 /**
- * `disableGroups` 断言：非空字符串数组，元素 ∈ 三组闭集，条数 ≤ 组数（防重复堆叠）。
+ * `disableGroups` 断言：非空字符串数组，元素 ∈ 三组闭集，条数 ≤ 组数（**只限条数，不折叠重复项**）。
  *
  * 写错组名必须**报错**而不是被忽略——静默忽略 = 用户以为关了、实际开着（fail-open）。
  */

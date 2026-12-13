@@ -1,6 +1,7 @@
 /**
- * 角色包管理器：继承 ConfigResourceManager 复用关键词匹配/生命周期；
+ * 角色包管理器：继承 ConfigResourceManager 复用目录扫描/生命周期；
  * 角色包特有状态（activeRolePack / 粘性匹配 / 自建扫描 / 切换防抖）保留在子类。
+ * 注意：基类**不含关键词匹配**（角色包为手动切换，keywords/trigger 无消费方、无自动匹配链）。
  * manifest.json 为唯一核心控制文件，内容文件独立按路径注册装载。
  */
 import { readFile, readdir, access, stat, realpath } from 'node:fs/promises';
@@ -1050,7 +1051,8 @@ export class RolePackManager extends ConfigResourceManager<RolePack> {
   }
 
   /**
-   * 注册切换锁定触发监听：30s 内超过 5 次切换触发锁定时回调（2 分钟自动恢复）。
+   * 注册切换锁定触发监听：30s 窗口内第 5 次切换即触发锁定（`>= MAX_SWITCHES_IN_WINDOW`
+   * 判据，5 是上限而非「超过 5 才锁」；2 分钟自动恢复）。
    * @param handler 收到（reason, lockedSeconds）；reason 为锁定原因描述
    */
   onRolePackSwitchLocked(handler: (reason: string, lockedSeconds: number) => void): void {
@@ -1077,7 +1079,7 @@ export class RolePackManager extends ConfigResourceManager<RolePack> {
     return pack?._cachedAssembly ?? null;
   }
 
-  /** 激活指定角色包（30s 内超 5 次切换后锁定 2 分钟防抖，避免状态抖动）；锁定或不存在返回 false */
+  /** 激活指定角色包（30s 内第 5 次切换即锁定 2 分钟防抖，避免状态抖动）；锁定或不存在返回 false */
   activate(name: string): boolean {
     // 幂等短路（SSOT）：同包重复激活是 no-op——无回调、无副作用，不应消耗切换限流配额。
     // 「激活目标 == 当前激活」这一事实归属操作本身（而非门面），保证原生 API 与门面语义一致。
@@ -1087,7 +1089,7 @@ export class RolePackManager extends ConfigResourceManager<RolePack> {
 
     // 缓冲区检查（限流保护，非错误）
     if (this.switchLocked) {
-      logger.info({ name }, '角色包切换已锁定（30s 内超过 5 次），保持当前');
+      logger.info({ name }, '角色包切换已锁定（30s 内已满 5 次），保持当前');
       return false;
     }
 
