@@ -69,6 +69,33 @@ describe('safeFetch', () => {
     expect(result.title).toBe('网页抓取暂不可用');
   });
 
+  it('超时文案的秒数由超时常量派生（文案 ⇔ 实际定时器延迟，不写死数字）', async () => {
+    // 与 `webSearchProvider` 同一条纪律、同一种守卫（K4-OBS-1 ①）：
+    // 读实际传给 setTimeout 的延迟，要求文案秒数 = 延迟 / 1000。
+    // 永不 settle 的提供者保证唯一能让 race 落地的只有定时器。
+    vi.useFakeTimers();
+    try {
+      const delaySpy = vi.spyOn(globalThis, 'setTimeout');
+      const neverSettles: IFetchProvider = {
+        fetch: () => new Promise<FetchedPage>(() => {}),
+      };
+
+      const pending = safeFetch(neverSettles, 'https://example.com');
+      const scheduled = delaySpy.mock.calls[delaySpy.mock.calls.length - 1];
+      const delay = scheduled?.[1] as number;
+      expect(typeof delay).toBe('number');
+
+      await vi.advanceTimersByTimeAsync(delay);
+      const result = await pending;
+
+      expect(result.title).toBe('网页抓取暂不可用');
+      expect(result.content).toContain(`抓取超时（${delay / 1000}s）`);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('非 Error 类型的异常应降级处理', async () => {
     const provider: IFetchProvider = {
       async fetch() {

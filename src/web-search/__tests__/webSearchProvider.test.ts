@@ -77,6 +77,33 @@ describe('safeSearch', () => {
     vi.useRealTimers();
   });
 
+  it('超时文案的秒数由超时常量派生（文案 ⇔ 实际定时器延迟，不写死数字）', async () => {
+    // K4-OBS-1 ① 的守卫形态：不 import 常量，而是读**实际**传给 setTimeout 的延迟，
+    // 再要求文案里的秒数 = 延迟 / 1000。写死「30s」在当前常量下能蒙过（延迟恰好 30s），
+    // 但谁都把常量调成 60s 时文案不跟随 ⇒ 立刻红——这正是「同一事实两份判据」的形态。
+    vi.useFakeTimers();
+    try {
+      const delaySpy = vi.spyOn(globalThis, 'setTimeout');
+      // 永不 settle 的提供者：唯一能让 race 落地的只有定时器
+      const neverSettles: IWebSearchProvider = {
+        search: () => new Promise<SearchResult[]>(() => {}),
+      };
+
+      const pending = safeSearch(neverSettles, '测试查询');
+      const scheduled = delaySpy.mock.calls[delaySpy.mock.calls.length - 1];
+      const delay = scheduled?.[1] as number;
+      expect(typeof delay).toBe('number');
+
+      await vi.advanceTimersByTimeAsync(delay);
+      const results = await pending;
+
+      expect(results[0]!.snippet).toContain(`搜索超时（${delay / 1000}s）`);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('空结果列表应原样返回', async () => {
     const provider = createMockProvider([]);
     const results = await safeSearch(provider, '测试查询');

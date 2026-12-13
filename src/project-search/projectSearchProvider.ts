@@ -1,6 +1,7 @@
 /**
  * 项目搜索集成入口：带超时保护的加载包装，组合宿主自定义实现。
- * 搜索失败时不抛异常、不中断对话流程（30s 超时防卡死 Agent 主循环）；
+ * 搜索失败时不抛异常、不中断对话流程（超时时长由 `PROJECT_SEARCH_TIMEOUT_MS`
+ * 决定，防卡死 Agent 主循环；文案数字一律由该常量派生，不另写）；
  * 但**失败不再降级为「空结果」**——二者必须可区分，见 `safeSearchProjectText` 的注释。
  * 定时器必须外部持有 + finally 清理，否则残留定时器会拖住进程退出。
  */
@@ -30,8 +31,11 @@ export async function safeSearchProjectFiles(
 ): Promise<ProjectFileSearchResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<ProjectFileSearchResult>((_, reject) => {
+    // 秒数由常量派生（与 `webSearchProvider` / `webFetchProvider` 同纪律）。
+    // 注：本文案当前被下方 `catch` 吞掉——失败一律折成 `failed: true`，文案不达模型面；
+    // 派生仍要做，否则将来有人把文案接出去时它已经和常量脱钩。
     timer = setTimeout(
-      () => reject(new Error('项目文件搜索超时（30s）')),
+      () => reject(new Error(`项目文件搜索超时（${PROJECT_SEARCH_TIMEOUT_MS / 1000}s）`)),
       PROJECT_SEARCH_TIMEOUT_MS,
     );
   });
@@ -62,8 +66,9 @@ export async function safeSearchProjectText(
 ): Promise<ProjectTextSearchResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<ProjectTextSearchResult>((_, reject) => {
+    // 秒数由常量派生；文案同样被下方 `catch` 吞掉（见 `safeSearchProjectFiles` 处的注释）
     timer = setTimeout(
-      () => reject(new Error('项目内容搜索超时（30s）')),
+      () => reject(new Error(`项目内容搜索超时（${PROJECT_SEARCH_TIMEOUT_MS / 1000}s）`)),
       PROJECT_SEARCH_TIMEOUT_MS,
     );
   });

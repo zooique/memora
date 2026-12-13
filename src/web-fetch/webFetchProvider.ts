@@ -1,6 +1,7 @@
 /**
  * 网页抓取集成入口：提供带超时保护的加载包装，组合默认实现或宿主自定义实现。
- * 抓取失败时降级返回友好错误信息，不中断对话流程（30s 超时防卡死 Agent 主循环）。
+ * 抓取失败时降级返回友好错误信息，不中断对话流程（超时时长由 `FETCH_TIMEOUT_MS`
+ * 决定，防卡死 Agent 主循环；文案不得另写数字——父注与正文两处数字 = 同一事实两份）。
  * 定时器必须外部持有 + finally 清理，否则残留定时器会拖住进程退出。
  */
 import type { FetchedPage, FetchOptions, IFetchProvider } from '@/web-fetch/types.js';
@@ -15,7 +16,11 @@ export async function safeFetch(
 ): Promise<FetchedPage> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<FetchedPage>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('网页抓取超时（30s）')), FETCH_TIMEOUT_MS);
+    // 秒数由常量派生：改 `FETCH_TIMEOUT_MS` 时文案必须跟着变（写死数字即第二份判据）
+    timer = setTimeout(
+      () => reject(new Error(`网页抓取超时（${FETCH_TIMEOUT_MS / 1000}s）`)),
+      FETCH_TIMEOUT_MS,
+    );
   });
 
   try {

@@ -54,6 +54,22 @@ function parseBingHtml(html: string, limit: number): SearchResult[] {
 }
 
 /**
+ * 解码 DDG 跳转串里的 `uddg=` 目标地址；畸形百分号序列（`%ZZ` / 截断的 `%E4`）退回原串。
+ *
+ * 为什么不直接 `decodeURIComponent`：解码发生在解析器内部，抛 `URIError` 会被
+ * `FetchWebSearchProvider.search` 的外层 `catch` 判成「整个端点失败」——一条坏链
+ * 毁掉同页全部命中（`K4-OBS-1 ⑤`）。单条链接畸形**不得**升级成整页失效：退回原串
+ * 至少保住这一条与其余结果（不可点击好过整页消失，且不谎称「没搜到」）。
+ */
+function decodeUddgTarget(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
  * 从 DuckDuckGo HTML 响应提取结果：结果条目 = `<div class="result…">` 块，
  * 块内 `<a class="result__a">` 取标题+链接、块内 `<a class="result__snippet">` 取摘要。
  *
@@ -61,8 +77,10 @@ function parseBingHtml(html: string, limit: number): SearchResult[] {
  * 标题与摘要必须在同一结果块内成对——全文先收 `result__a` 再收 `result__snippet`
  * 两套数组后按 index 配对时，缺摘要的结果（纯链接条目常见）会让**其后所有摘要前移一位**，
  * 产出「标题 N + 摘要 N-1」错位组合；块外摘要（侧栏/相关搜索）同样会串位。
- * 块内无摘要 → 空串，不跨块借用。结构漂移（无结果容器）→ 零结果 → 降级链切下一端点
- * = 诚实失败，不产错位垃圾。
+ * 块内无摘要 → 空串，不跨块借用。结构漂移（无结果容器）→ 零结果 → 换下一端点重试；
+ * **注意**「零结果」不等于「诚实失败」：全部端点都零结果时 `search` 返回空数组，消费方据此
+ * 渲染「（未找到…）」——于是「解析器与真实标记脱钩」与「真零命中」在模型侧同形
+ * （已登记 `SEARCH-PARSE-DRIFT-1`，本条不修）。
  *
  * **块边界取「下一个结果容器起点」而非 `</div>`**：DDG 的结果容器内部还有嵌套 div
  * （`links_main` / `result__extras` / `result__extras__url`），非贪婪闭合会在标题之后就
@@ -94,7 +112,7 @@ function parseDuckDuckGoHtml(html: string, limit: number): SearchResult[] {
     const snipMatch = /<a[^>]*class=[^>]*result__snippet[^>]*>([\s\S]*?)<\/a>/i.exec(block);
     const snippet = snipMatch?.[1]?.replace(/<[^>]*>/g, '').trim() ?? '';
     results.push({
-      url: decodeURIComponent(url),
+      url: decodeUddgTarget(url),
       title,
       snippet,
     });

@@ -307,6 +307,33 @@ describe('FetchWebSearchProvider', () => {
       expect(results).toHaveLength(1);
       expect(results[0]!.url).toBe('https://example.com/absolute');
     });
+
+    it('畸形 uddg 百分号序列：单条坏链不得毁整页（退回原串，其余结果照常）', async () => {
+      // 缺陷形态（K4-OBS-1 ⑤）：`decodeURIComponent` 在解析器内部裸抛，`URIError` 冒到
+      // `search` 的外层 catch ⇒ 整个端点被判失败，同页其余命中一起消失（若另有端点已
+      // 走完，则最终落在空数组 = 模型看到「未找到」）。修法 = 逐条解码兜底：坏的那条退回
+      // 原串（不可点击好过整页消失），其余照常。
+      const html =
+        '<html><body><div class="results">' +
+        '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fbad%ZZ">坏链标题</a>' +
+        '<a class="result__snippet">坏链摘要</a></div>' +
+        '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fb.example%2Fok">好链标题</a>' +
+        '<a class="result__snippet">好链摘要</a></div>' +
+        '</div></body></html>';
+      globalThis.fetch = asFetch(
+        createUrlDispatchFetch(
+          () => htmlResponse(MOCK_EMPTY_HTML),
+          () => htmlResponse(html),
+        ),
+      );
+
+      const results = await provider.search('测试');
+
+      expect(results).toHaveLength(2);
+      // 坏链退回原串（仍是百分号编码态，不谎称已解码）
+      expect(results[0]!.url).toBe('https%3A%2F%2Fa.example%2Fbad%ZZ');
+      expect(results[1]).toMatchObject({ title: '好链标题', url: 'https://b.example/ok' });
+    });
   });
 
   describe('通用行为', () => {
