@@ -17,6 +17,7 @@
  * 为什么外置：`chatPanel.ts` 贴 max-lines 基线，面板只留字段与单行调用。
  */
 import type { ImageRef } from '@zooique/memora';
+import { MAX_QUEUED_INPUTS } from '../../shared/constants.js';
 import type {
   ChatRef,
   InjectionSource,
@@ -36,8 +37,13 @@ export interface QueuedInput {
 
 /** 输入队列外露面（窄口：只暴露路由 / 收场 / 投影三处用到的能力） */
 export interface InputQueue {
-  /** 入队：返回新序号（会话内单调，重置后从 0 起） */
-  enqueue(sessionId: string, input: QueuedInput): number;
+  /**
+   * 入队：返回新序号；**满员返回 null 且不入队**（A6：上限 `MAX_QUEUED_INPUTS`）
+   *
+   * 满员判据落在队列内部而非调用方：上限是队列自身属性，散写 `size() >= 1` 会让
+   * 「容量」出现第二处定义（改上限时必漏一处）。
+   */
+  enqueue(sessionId: string, input: QueuedInput): number | null;
   /** 查看会话队列快照（只读数组，调用方不得改） */
   snapshot(sessionId: string): readonly QueuedInput[];
   /** 投影视图（带 id，供 webview 渲染与撤回） */
@@ -79,6 +85,8 @@ export function createInputQueue(): InputQueue {
   return {
     enqueue(sessionId, input) {
       const slot = slotOf(sessionId);
+      // 满员拒收（A6 上限 1）：返回 null 让调用方给可见提示，绝不静默丢用户输入
+      if (slot.items.length >= MAX_QUEUED_INPUTS) return null;
       const id = slot.nextId++;
       slot.items.push({ ...input, id });
       return id;

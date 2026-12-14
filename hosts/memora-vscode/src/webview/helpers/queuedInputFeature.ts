@@ -41,7 +41,12 @@ export interface QueueFeatureDeps {
 /** 默认档排队 feature 外露面（面板只经此调用，不直接摸队列对象） */
 export interface QueuedInputFeature {
   isRunActive: (sessionId: string) => boolean;
-  enqueue: (sessionId: string, input: QueuedInput) => void;
+  /**
+   * 入队（上限 1 条，A6）：返回 false = 已有排队项、本条未入队（调用方须给可见提示）
+   *
+   * 满员不静默吞：入口在 webview 已按投影预检，这里是竞态兜底。
+   */
+  enqueue: (sessionId: string, input: QueuedInput) => boolean;
   drain: (
     sessionId: string,
     status: RoundStatus | undefined,
@@ -49,12 +54,12 @@ export interface QueuedInputFeature {
     pausedOnPurpose: boolean,
   ) => Promise<void>;
   /**
-   * 排队区撤回 / 清空。
+   * 排队区操作：撤回 / 补充到本轮 / 清空。
    * @param sessionId 目标会话；缺省 = 侧栏当前会话。助手窗必须显式传它的绑定会话——
    *   队列按 sid 分片，走默认会被侧栏当前会话截走（跨窗串台）。
    */
   onQueuedMessage: (
-    msg: { action: 'remove' | 'clear'; index?: number },
+    msg: { action: 'remove' | 'supplement' | 'clear'; index?: number },
     sessionId?: string,
   ) => void;
   /** 停止：先清排队再走宿主停止逻辑（面板 handleStop 只转发本方法，保持单行） */
@@ -98,22 +103,53 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
     retryNotice: deps.retryNotice,
     syncProjection: deps.syncProjection,
   });
+  /**
+   * 把第 index 条改成「现在就写进当前轮」
+   *
+   * 不做自己的相位判断：直接交给 `sendInput`，由它按真实相位路由
+   * （streaming → `interjectInput` 插话 / pause → 带文本续跑 / ask → 拒收），
+   * 这样补充动作与「输入框插话」共用同一条守卫链，不会出现第二套相位口径。
+   * 成功才出队（同 F3 出队纪律）：失败保留该条并告警，绝不静默丢文本。
+   * 出队走 `removeAt` 但不发丢弃信号——文本已被当前轮消费，不是「被丢弃」。
+   */
+  const supplementAt = async (sid: string, index: number): Promise<void> => {
+    const item = queue.snapshot(sid)[index];
+    if (!item) return;
+    try {
+      await drainDeps.send(sid, item);
+      queue.removeAt(sid, index);
+      deps.syncProjection(sid);
+    } catch (err) {
+      console.warn('Memora 排队项补充到本轮失败，文本保留待重试', sid, err);
+      deps.postNotice(sid, deps.retryNotice);
+    }
+  };
   return {
     isRunActive: (sid) => {
       const runtime = deps.runtimeFor(sid);
       return runtime.streaming && runtime.abortController !== undefined;
     },
     enqueue: (sid, input) => {
-      queue.enqueue(sid, input);
+      if (queue.enqueue(sid, input) === null) return false; // 满员：队列未变，不推投影
       deps.syncProjection(sid);
+      return true;
     },
     drain: async (sid, status, aborted, pausedOnPurpose) => {
       await maybeDrainQueue(drainDeps, sid, { status, aborted, pausedOnPurpose });
     },
     onQueuedMessage: (msg, sessionId) => {
       const sid = sessionId ?? deps.currentSessionId();
-      if (msg.action === 'clear') queue.clear(sid);
-      else if (msg.index !== undefined) queue.removeAt(sid, msg.index);
+      if (msg.action === 'clear') {
+        queue.clear(sid);
+        deps.syncProjection(sid);
+        return;
+      }
+      if (msg.index === undefined) return;
+      if (msg.action === 'supplement') {
+        void supplementAt(sid, msg.index);
+        return;
+      }
+      queue.removeAt(sid, msg.index);
       deps.syncProjection(sid);
     },
     stopAndThen: async (sid, stop) => {

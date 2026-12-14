@@ -179,14 +179,17 @@ export type SearchEngineSetting = string;
  *     消息把草稿 flush 成会话后由宿主补落——「草稿期锁了、没发就关窗」会白锁。
  */
 /**
- * 输入语义（INPUT-DUAL-TRACK-1 分期 3 起）
+ * 输入语义（INPUT-DUAL-TRACK-1 · A8 收敛后）
  *
- * `send` 是**默认档**：运行中入宿主排队队列，等当前轮终态收场后开新轮；空闲时新轮起点。
- * `supplement` 是**显式补充档**：直接复用 `sendInput` 的 streaming 分支（`interjectInput`）
- * 写当前轮。两档从同一个输入框出发，但按钮/语义分离——这是消除「唯一输入口两种心智模型」的
- * 协议层落点。ask 挂起态 `supplement` 被宿主守卫拒收（A5）；confirm-pending 可用（A7）。
+ * 输入口**只有一个动作**：`send`。运行中 ⇒ 入宿主排队队列（上限 1 条），等当前轮终态
+ * 收场后开新轮；空闲 ⇒ 新轮起点。
+ *
+ * 「写当前轮」不再是一条独立输入档，而是**排队条目上的一个操作**（`queued_input`
+ * `action:'supplement'`）：用户先在唯一输入口回车（动作不存在歧义），再在排队区那条
+ * 记录上决定「撤回 / 补充到本轮」。这样同一个输入框不再需要在提交时猜归属——原
+ * `kind:'supplement'` 因与该操作重复而退役（零引用后删除，不同时留两条通道）。
  */
-export type WebviewInputKind = 'send' | 'supplement' | 'answer' | 'resume' | 'regenerate' | 'pin';
+export type WebviewInputKind = 'send' | 'answer' | 'resume' | 'regenerate' | 'pin';
 
 /**
  * 默认档排队条目的投影形状（宿主队列 → webview 只读）
@@ -847,16 +850,21 @@ export type WebviewToExtensionMessage =
    */
   | { type: 'remove_pending_item'; index: number }
   /**
-   * 默认档排队区操作（排队开新轮的输入项撤回 / 清空）
+   * 默认档排队区操作（排队开新轮的输入项撤回 / 补充到本轮 / 清空）
    *
    * 与上方 `remove_pending_item` / `clear_pending_queue` **刻意分开**：那两条编辑的是
    * 内核 interject 队列（写当前轮），本条编辑宿主会话级排队队列（等收场开新轮）——
    * 合并即把「删补充」与「撤排队」两套语义揉进一条通道（方案 F6）。
-   * 用 `action` 分流（撤回 / 清空）而非各开一条 type，复用 `general_setting` 先例，
+   * 用 `action` 分流（撤回 / 补充 / 清空）而非各开一条 type，复用 `general_setting` 先例，
    * 协议治理只 +1 条通道。webview 投影自带 text，撤回后由 webview 乐观回填输入框，
    * 宿主回推 `turn_update.queuedInputs` 新快照确认。
+   *
+   * `supplement` = 「这条不等收场了，现在写进当前轮」：宿主取该条交给 `sendInput`，
+   * 由它按相位自行路由（streaming → interject 插话 / pause → 续跑）；**成功才移出队列**，
+   * 失败保留该条并告警（同出队纪律）。它是原 `kind:'supplement'` 唯一存续的入口。
    */
   | { type: 'queued_input'; action: 'remove'; index: number }
+  | { type: 'queued_input'; action: 'supplement'; index: number }
   | { type: 'queued_input'; action: 'clear' }
   // ─── 大模型配置面板消息 ───
   /** 请求加载 Provider 列表 */

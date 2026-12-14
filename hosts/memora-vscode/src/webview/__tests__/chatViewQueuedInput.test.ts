@@ -20,6 +20,7 @@ function pushQueued(items: readonly { id: number; text: string }[]): void {
     rounds: [],
     state: { phase: 'running' },
     queuedInputs: [...items],
+    canSupplement: true,
   });
 }
 
@@ -30,18 +31,24 @@ describe('默认档排队区 · webview 投影与撤回', () => {
     postMessage = mountChatView().postMessage;
   });
 
-  it('首帧排队项 → 懒创建排队条，徽章计数 + 全部条目可见', () => {
-    pushQueued([
-      { id: 1, text: '第一条排队输入' },
-      { id: 2, text: '第二条排队输入' },
-    ]);
+  it('首帧排队项 → 懒创建排队条，徽章计数 + 条目可见', () => {
+    pushQueued([{ id: 1, text: '第一条排队输入' }]);
     const bar = document.querySelector<HTMLElement>('.queued-input-bar');
     expect(bar).not.toBeNull();
-    expect(bar!.querySelector('.queued-input-bar__badge')?.textContent).toBe('2');
+    expect(bar!.querySelector('.queued-input-bar__badge')?.textContent).toBe('1');
     const rows = bar!.querySelectorAll('.queued-input-bar__item');
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(1);
     expect(rows[0]?.textContent).toContain('第一条排队输入');
-    expect(rows[1]?.textContent).toContain('第二条排队输入');
+  });
+
+  it('宿主投影多于一条时照常全渲染（上限在宿主队列，webview 不做第二份容量判断）', () => {
+    // 防御性：容量真源 = 宿主 `inputQueue`（A6 上限 1）；webview 只忠实渲染收到的投影，
+    // 不在这里再写一遍 `<= 1` 的判据（第二份容量口径）。
+    pushQueued([
+      { id: 1, text: '甲' },
+      { id: 2, text: '乙' },
+    ]);
+    expect(document.querySelectorAll('.queued-input-bar__item')).toHaveLength(2);
   });
 
   it('首帧空数组 → 不创建排队条（面板打开零排队零残留）', () => {

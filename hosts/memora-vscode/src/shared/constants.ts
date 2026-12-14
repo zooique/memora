@@ -138,6 +138,17 @@ export const MAX_ASK_ANSWER_CHARS = 4000;
  *  import 内核包），与内核真源的同值关系由 chatPanelInput 守卫测试锁定，改值须两处同步。 */
 export const MAX_PENDING_INTERJECTIONS = 5;
 
+/** 默认档排队条数上限（INPUT-DUAL-TRACK-1 · A6 收敛）：**1 条**。
+ *
+ *  为什么是 1：排队区的唯一价值是「这条先记着，等本轮收场再发」。多于一条时用户要记
+ *  「我排了几条、第几条是什么」，而排队区本身成了第二份待办清单——心智成本超过收益。
+ *  上限 1 让「排队」变成一个稳定的单对象：在跑 → 最多一条待发，且这条可在排队区上
+ *  直接改主意（撤回 / 补充到本轮）。满员时再回车由输入口拒收并提示，不静默吞输入。
+ *
+ *  两处消费：宿主 `inputQueue.enqueue`（真源守卫）与 webview `sendMessage` 预检
+ *  （清框前拦，文本留在输入框）。webview 不能 import 宿主模块，故以镜像常量共享。 */
+export const MAX_QUEUED_INPUTS = 1;
+
 /** webview l10n 译文注入元素 id（HOST-I18N-1 P1 基建）：宿主写端（helpers/htmlShell
  *  内联 `<script type="application/json">` 数据块）与 webview 读端（helpers/webviewL10n
  *  启动时 config）共用的跨侧契约键——两侧禁各写字面量：第二份即漂移，且漂移后

@@ -313,10 +313,6 @@ export function buildHtml(
             <button id="pauseBtn" class="pause-btn ctl" title="${vscode.l10n.t('Pause generation')}" aria-label="${vscode.l10n.t('Pause generation')}" hidden>
               <span class="btn-icon" data-icon="pause"></span>
             </button>
-            <!-- 显式补充档（INPUT-DUAL-TRACK-1 分期 3）：与默认发送键并列但语义分家——
-                 本键把当前输入写进**当前轮**（复用 interject），发送键则排队等收场开新轮。
-                 显隐由宿主下发的 canSupplement（A3/A5/A7）驱动，无输入时也不显。 -->
-            <button id="supplementBtn" class="supplement-btn ctl" type="button" title="${vscode.l10n.t('Add to this turn')}" aria-label="${vscode.l10n.t('Add to this turn')}" hidden>${vscode.l10n.t('Add to this turn')}</button>
             <button id="send" class="send-btn-primary" title="${vscode.l10n.t('Send (Enter)')}" aria-label="${vscode.l10n.t('Send')}">
               <span class="send-icon" data-icon="send"></span>
               <span class="stop-icon" data-icon="stop"></span>

@@ -61,8 +61,13 @@ export interface InputRoutingDeps {
    * 相位真源。`sendInput` 的 streaming 分支与本值同源。
    */
   isRunActive: (sessionId: string) => boolean;
-  /** 默认档：把本条输入入宿主队列（等本轮终态收场后自动发新轮），并推投影 */
-  enqueue: (sessionId: string, input: QueuedInput) => void;
+  /**
+   * 默认档：把本条输入入宿主队列（等本轮终态收场后自动发新轮）并推投影
+   *
+   * 返回 false = 已有排队项（上限 1，A6）。调用方须给可见提示——本函数的契约是
+   * **不静默吞输入**：返回 false 时本条没有落到任何地方。
+   */
+  enqueue: (sessionId: string, input: QueuedInput) => boolean;
   /** 指定会话是否停在某等待相位 */
   isWaiting: (sessionId: string, reason: 'ask' | 'pause') => boolean;
   /** 指定会话的 turn 状态（日志痕用） */
@@ -144,7 +149,7 @@ export async function routeInput(
         !deps.isWaiting(sessionId, 'pause') &&
         !deps.isWaiting(sessionId, 'ask')
       ) {
-        deps.enqueue(sessionId, {
+        const accepted = deps.enqueue(sessionId, {
           text,
           skillName: msg.skillName,
           refs: msg.refs,
@@ -152,6 +157,17 @@ export async function routeInput(
           attachments: msg.attachments,
           sessionRefs: msg.sessionRefs,
         });
+        // 满员（上限 1）：输入口 pre-check 已拦主路径，此处只兜极短竞态窗（连发两条）。
+        // 不静默吞——告知本条未发出、上一条会在收场后自动发。
+        if (!accepted) {
+          deps.postToSession(sessionId, {
+            type: 'notice',
+            level: 'info',
+            message: vscode.l10n.t(
+              'A message is already queued and will be sent when this turn finishes; this one was not sent',
+            ),
+          });
+        }
         return;
       }
       // 上一轮已收场 ⇒ 新 turn 起点是唯一必然可用的安全点；补做失败不拦发送
@@ -168,29 +184,6 @@ export async function routeInput(
       // 草稿期已锁清单补落（sendInput 已把草稿 flush 成会话，此刻才有元数据载体）
       if (msg.skillPinned === true || msg.refs?.some((r) => r.pinned === true))
         deps.writePinned(sessionId, msg);
-      return;
-    }
-    case 'supplement': {
-      // 显式补充档（INPUT-DUAL-TRACK-1 分期 3）：**绕过默认档入队分流**，直接走 sendInput；
-      // 其 streaming 分支命中 interjectInput（写当前 roundId，不新开轮），内核全链不改。
-      const text = msg.text?.trim() ?? '';
-      if (!text) return;
-      // A5 双保险：ask 挂起态拒收（webview 已按 A3 隐藏按钮，这里是宿主守卫）。
-      // 不改写为 answer：逐题作答唯一入口是内联提问卡（同 sendInput 的 ask 分支口径）。
-      if (deps.isWaiting(sessionId, 'ask')) {
-        console.warn('补充输入在 ask 挂起态被丢弃', sessionId);
-        return;
-      }
-      if (deps.providerStale()) await deps.applyProviderRefresh();
-      await deps.sendInput(
-        sessionId,
-        text,
-        msg.skillName,
-        msg.refs,
-        msg.injections,
-        msg.attachments,
-        msg.sessionRefs,
-      );
       return;
     }
     case 'answer': {

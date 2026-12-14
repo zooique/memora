@@ -61,14 +61,21 @@ export interface StatusBarsViewDeps {
 
 /** StatusBarsView 窄接口：chatView 仅经此七面驱动，域内状态/常量/内部函数零暴露 */
 export interface StatusBarsView {
-  /** 默认档排队区渲染（turn_update.queuedInputs 驱动；空数组=撤出；F6 与 pendingQueue 分家） */
-  updateQueuedInputs: (items: readonly QueuedInputView[]) => void;
+  /**
+   * 默认档排队区渲染（turn_update.queuedInputs 驱动；空数组=撤出；F6 与 pendingQueue 分家）
+   *
+   * @param canSupplement 该会话此刻能否「补到本轮」——宿主按内核终态算好的布尔（A3/A5/A7）。
+   *   webview 不复述判据，只把它落到每条记录的补充键显隐上；判据与宿主守卫同源。
+   */
+  updateQueuedInputs: (items: readonly QueuedInputView[], canSupplement: boolean) => void;
   /** 待发送区渲染（turn_update.pendingQueue 驱动；空数组=撤出） */
   updatePendingQueue: (items: readonly string[]) => void;
   /** 插话丢弃信号入缓冲（pending_discarded 事件；随下一帧快照 diff 消耗） */
   pushDiscarded: (items: readonly string[]) => void;
   /** 当前待发送投影长度（sendMessage 插话满员预检用） */
   getPendingCount: () => number;
+  /** 当前默认档排队投影长度（sendMessage 单条上限预检用，A6） */
+  getQueuedCount: () => number;
   /** 未确认文件改动条渲染（空数组=撤出） */
   updateFileChanges: (files: readonly string[]) => void;
   /** 后台任务条渲染（空数组=撤出） */
@@ -193,8 +200,11 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
   // 这条渲染宿主会话级排队队列（当前轮收场后开新轮）。投影字段、撤回消息、dock id
   // 三条全分开，UI 控件可像这里一样复用，但 handler 绝不互指。
   let _queuedInputBar: HTMLElement | null = null;
+  /** 排队投影条数（输入口满员预检读口；随每次 updateQueuedInputs 覆盖） */
+  let _queuedInputCount = 0;
 
-  function updateQueuedInputs(items: readonly QueuedInputView[]): void {
+  function updateQueuedInputs(items: readonly QueuedInputView[], canSupplement: boolean): void {
+    _queuedInputCount = items.length;
     // 空态在懒创建之前返回：先建再 setActive(false) 是状态未变 no-op，
     // dock.resolve() 永不裁决该节点 ⇒ 裸插入的空条永久可见且关不掉（同 pendingQueue 范式）。
     if (items.length === 0) {
@@ -234,6 +244,17 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
       preview.className = 'queued-input-bar__text';
       preview.textContent = item.text.length > 100 ? item.text.slice(0, 100) + '…' : item.text;
       preview.title = item.text;
+      // 「补到本轮」= 归属改判的唯一入口：输入口只管排队，改主意在这里做。
+      // 显隐吃宿主下发的 canSupplement（最近轮未收场 ∧ 非 ask/pause），不在 webview 复述判据。
+      const supplementBtn = deps.document.createElement('button');
+      supplementBtn.className = 'queued-input-bar__item-supplement';
+      supplementBtn.type = 'button';
+      supplementBtn.textContent = l10n.t('Supplement');
+      supplementBtn.title = l10n.t('Write this into the current turn instead of waiting');
+      supplementBtn.hidden = !canSupplement;
+      supplementBtn.addEventListener('click', () => {
+        deps.postMessage({ type: 'queued_input', action: 'supplement', index: idx });
+      });
       const delBtn = deps.document.createElement('button');
       delBtn.className = 'queued-input-bar__item-del';
       delBtn.type = 'button';
@@ -244,7 +265,7 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
         deps.restoreQueuedText(item.text);
         deps.postMessage({ type: 'queued_input', action: 'remove', index: idx });
       });
-      row.append(num, preview, delBtn);
+      row.append(num, preview, supplementBtn, delBtn);
       listEl.appendChild(row);
     });
     deps.setDockActive('queuedInputs', true); // 显隐裁决归 StatusDock（SSOT）
@@ -485,6 +506,7 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
       _pendingDiscardedBuffer.push(...items);
     },
     getPendingCount: () => _pendingQueueItems.length,
+    getQueuedCount: () => _queuedInputCount,
     updateFileChanges,
     updateBackgroundTasks,
     /** 清空/切换会话：清两投影缓冲（防跨会话残留误吞/误拦 sendMessage 预检）。
@@ -492,6 +514,7 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
     reset: () => {
       _pendingQueueItems = [];
       _pendingDiscardedBuffer = [];
+      _queuedInputCount = 0;
       // 展开态是视图级 UI 态、不跨会话：下次 update 会按此值重建列表 hidden。
       // 这里只归零布尔不碰 DOM——bar 本身由下次 update 或会话 DOM 重建接管（与原 reset 同范式）。
       _fileChangesExpanded = false;
@@ -509,6 +532,7 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
       _backgroundBar = null;
       _pendingQueueItems = [];
       _pendingDiscardedBuffer = [];
+      _queuedInputCount = 0;
       _fileChangesExpanded = false;
     },
   };

@@ -170,8 +170,22 @@ interface InputCast {
   _agent: Agent;
   /** IMG-8 兜底取窗口用；个别用例覆写 getActive 返回值（默认 undefined = 未配置） */
   _providerStore: { getActive(): Promise<{ contextWindow?: number } | undefined> };
+  /**
+   * 排队 feature（A8 后「写当前轮」唯一入口 = 排队记录上的操作）
+   *
+   * 输入口只负责入队；本用例集要验证「补到本轮」时直接经 feature 触发，
+   * 与 webview 点按钮同一条路（`onQueuedMessage({action:'supplement'})`）。
+   */
+  _queueFeature: {
+    enqueue(sessionId: string, input: { text: string }): boolean;
+    onQueuedMessage(
+      msg: { action: 'remove' | 'supplement' | 'clear'; index?: number },
+      sessionId?: string,
+    ): void;
+    view(sessionId: string): readonly { id: number; text: string }[];
+  };
   handleInput(msg: {
-    kind: 'send' | 'supplement' | 'answer' | 'resume' | 'pin';
+    kind: 'send' | 'answer' | 'resume' | 'pin';
     text?: string;
     answers?: string[];
     skillName?: string;
@@ -197,15 +211,21 @@ function mount(h: ReturnType<typeof setupInput>, agentStub = inputAgentStub()) {
 }
 
 describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () => {
-  it('running 态 supplement → interject 排队（显式补充），不发起新 chat', async () => {
+  it('排队记录「补到本轮」→ interject 写当前轮（不发起新 chat），成功后该条出队', async () => {
     const h = setupInput();
     const { interject, chat } = mount(h);
     // 相位：running（流在跑 + 非挂起）
     h.cast.runtimeFor().streaming = true;
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
+    // A8：输入口只有排队一个动作；先入队，再在排队记录上改主意（补到本轮）
+    h.cast._queueFeature.enqueue(h.cast._currentSessionId, { text: '补充要求' });
 
-    await h.cast.handleInput({ kind: 'supplement', text: '补充要求' });
+    h.cast._queueFeature.onQueuedMessage(
+      { action: 'supplement', index: 0 },
+      h.cast._currentSessionId,
+    );
+    await new Promise((r) => setTimeout(r, 0)); // supplementAt 是 fire-and-forget
 
     // interject 入队成功即投回执（同一次落盘事实，带真实轮身份；助手形态即时上屏）
     expect(interject).toHaveBeenCalledTimes(1);
@@ -219,6 +239,8 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     // 不中断旧流、不发起新 chat
     expect(chat).not.toHaveBeenCalled();
     expect(h.posted.filter((m) => (m as { type?: string }).type === 'status')).toHaveLength(0);
+    // 已写入当前轮 ⇒ 该条不再等收场
+    expect(h.cast._queueFeature.view(h.cast._currentSessionId)).toEqual([]);
   });
 
   it('running 态 send → 默认档排队开新轮（不 interject、不发起新 chat），投影带排队项', async () => {
@@ -238,6 +260,33 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
         (m) =>
           (m as { type?: string }).type === 'turn_update' &&
           ((m as { queuedInputs?: readonly unknown[] }).queuedInputs?.length ?? 0) === 1,
+      ),
+    ).toBe(true);
+  });
+
+  it('running 态 send 已有排队项 → 满员拒收并给可见提示（不静默吞第二条）', async () => {
+    const h = setupInput();
+    const { interject, chat } = mount(h);
+    h.cast.runtimeFor().streaming = true;
+    h.cast.runtimeFor().abortController = new AbortController();
+    h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
+    // 上限 1（A6）：先占一条
+    expect(h.cast._queueFeature.enqueue(h.cast._currentSessionId, { text: '第一条' })).toBe(true);
+
+    await h.cast.handleInput({ kind: 'send', text: '第二条' });
+
+    // 第二条不入队（投影仍只有第一条）、不插话、不开新轮
+    expect(h.cast._queueFeature.view(h.cast._currentSessionId).map((x) => x.text)).toEqual([
+      '第一条',
+    ]);
+    expect(interject).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    // 不静默：满员必须可见（notice 走既有会话投递通道，零新增协议）
+    expect(
+      h.posted.some(
+        (m) =>
+          (m as { type?: string }).type === 'notice' &&
+          String((m as { message?: string }).message ?? '').includes('already queued'),
       ),
     ).toBe(true);
   });
@@ -564,8 +613,13 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().streaming = true;
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
+    h.cast._queueFeature.enqueue(h.cast._currentSessionId, { text: '第 6 条' });
 
-    await h.cast.handleInput({ kind: 'supplement', text: '第 6 条' });
+    h.cast._queueFeature.onQueuedMessage(
+      { action: 'supplement', index: 0 },
+      h.cast._currentSessionId,
+    );
+    await new Promise((r) => setTimeout(r, 0));
 
     // 整条拒收：不上屏（user 气泡 = 已入队的视觉镜像，判定后置）、不续跑
     expect(h.posted.filter((m) => (m as { type?: string }).type === 'user')).toHaveLength(0);
@@ -585,8 +639,13 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().streaming = true;
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
+    h.cast._queueFeature.enqueue(h.cast._currentSessionId, { text: '第 5 条' });
 
-    await h.cast.handleInput({ kind: 'supplement', text: '第 5 条' });
+    h.cast._queueFeature.onQueuedMessage(
+      { action: 'supplement', index: 0 },
+      h.cast._currentSessionId,
+    );
+    await new Promise((r) => setTimeout(r, 0));
 
     expect(interject).toHaveBeenCalledTimes(1);
     expect(h.posted.filter((m) => (m as { echo?: string }).echo === 'enqueued')).toHaveLength(1);
@@ -600,8 +659,13 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().streaming = true;
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
+    h.cast._queueFeature.enqueue(h.cast._currentSessionId, { text: '补充要求' });
 
-    await h.cast.handleInput({ kind: 'supplement', text: '补充要求' });
+    h.cast._queueFeature.onQueuedMessage(
+      { action: 'supplement', index: 0 },
+      h.cast._currentSessionId,
+    );
+    await new Promise((r) => setTimeout(r, 0));
 
     // ① 可见提示（复用流内 error 消息协议，零新增通道）
     // 文案真源已迁至 windowNotices.interjectUnsavedNotice（`vscode.l10n.t`，测试替身返回英文键），
