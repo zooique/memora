@@ -126,7 +126,7 @@ const argOf = (key) => {
  * `lint-staged` 只扫 **staged** 文件，未 stage 的越限文件提交时完全不被看见（行数闸实锤：
  * 提交时绿、推送时才被 full 档拦下 =「提交时以为干净」）。实测两侧 lint 合计 ≈17s，
  * fast 档总耗时约 50s，仍在「默认路径便宜」预算内 ⇒ 宁可提交时多 17s，不要推送时才发现。
- * @type {{id:string,name:string,cmd:string,cwd:string,required:boolean,presets:string[],holdsTestLock:boolean,readsKernelDist?:boolean,needsHostMirrors?:boolean,phase?:number,optionalFlag?:string,env?:Record<string,string>}[]}
+ * @type {{id:string,name:string,cmd:string,cwd:string,required:boolean,presets:string[],holdsTestLock:boolean,readsKernelDist:boolean,needsHostMirrors?:boolean,phase?:number,optionalFlag?:string,env?:Record<string,string>}[]}
  *
  * `holdsTestLock`（2026-11-11 增、同日改为**必填**）：本步会执行**全量测试套件** ⇒ 本次门禁必须取测试互斥锁。
  * 判据只看「这一步是否真的拉起全量」，不看档名——`selectSteps()` 之后用
@@ -160,6 +160,7 @@ const ALL_STEPS = [
     id: 'toolchain:pnpm',
     name: '工具链钉版（pnpm 声明 = 宿主 cwd 实跑）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'node scripts/verify-toolchain-pin.mjs',
     cwd: ROOT,
     required: true,
@@ -169,6 +170,7 @@ const ALL_STEPS = [
     id: 'kernel:typecheck',
     name: '内核 TypeScript 类型检查',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run typecheck',
     cwd: ROOT,
     required: true,
@@ -184,6 +186,7 @@ const ALL_STEPS = [
     id: 'kernel:surface-guard',
     name: '公开成员面冻结基线守卫（新增公开成员必登记）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'node node_modules/vitest/vitest.mjs run src/__tests__/publicMemberSurfaceGuard.test.ts --silent --reporter=dot',
     cwd: ROOT,
     required: true,
@@ -200,6 +203,7 @@ const ALL_STEPS = [
     id: 'lock:verify',
     name: '测试互斥锁矩阵自检（令牌继承 / 双泄漏接管 / 单文件豁免 / 豁免口子反例）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'node scripts/verify-test-lock.mjs',
     cwd: ROOT,
     required: true,
@@ -213,6 +217,7 @@ const ALL_STEPS = [
     id: 'step-timeout:verify',
     name: '步骤超时自检（超时必结算 / 正常退出不误判 / 管道被占也必须结算）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'node scripts/verify-step-timeout.mjs',
     cwd: ROOT,
     required: true,
@@ -222,6 +227,7 @@ const ALL_STEPS = [
     id: 'kernel:lint',
     name: '内核 ESLint（含 --max-warnings 0）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run lint',
     cwd: ROOT,
     required: true,
@@ -245,6 +251,7 @@ const ALL_STEPS = [
     phase: 3,
     // 全量测试套件 ⇒ 本次门禁必须取锁（锁的作用域判据，见 ALL_STEPS 的 @type 说明）
     holdsTestLock: true,
+    readsKernelDist: false,
   },
   {
     id: 'kernel:coverage',
@@ -261,6 +268,8 @@ const ALL_STEPS = [
     env: { NODE_OPTIONS: '' },
     // 内部就是再跑一遍全量（`vitest run --coverage`）⇒ 同样必须持锁
     holdsTestLock: true,
+    // 覆盖率读 src 编译，不读已发布的内核 dist（同 kernel:test）
+    readsKernelDist: false,
   },
   // 内核生产构建 —— **先清 dist 再 build**。`build:clean` 与 npm `prepack` 共用同一脚本定义（单一真源）：
   // 裸 `tsc` 不删旧产物 ⇒ src 已删模块的编译产物残留（DIST-ORPHAN-1 实测：dist 122 vs src 非测试 115，
@@ -272,6 +281,7 @@ const ALL_STEPS = [
     // phase 2 = 重建产物段（宿主 bundle 内联内核 dist，必须排在静态检查之后、测试之前）
     phase: 2,
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run build:clean',
     cwd: ROOT,
     required: true,
@@ -288,6 +298,7 @@ const ALL_STEPS = [
     id: 'host:sync',
     name: '宿主镜像刷新（pnpm install --offline）',
     holdsTestLock: false,
+    readsKernelDist: false,
     // phase 2 = 重建产物段：必须紧跟 `kernel:build`（2026-12-14 订正——此前本步无 phase ⇒
     // 默认落在 phase 1，实际跑在 `kernel:build` **之前**，与本节注释「必须在 build 之后」
     // 相反：刷的是上一代 dist，build 完镜像又变旧，宿主 typecheck/build/test 全读旧内核）。
@@ -312,6 +323,7 @@ const ALL_STEPS = [
     id: 'kernel:generation:verify',
     name: '内核代号戳（src → dist → 宿主镜像 同代）',
     holdsTestLock: false,
+    readsKernelDist: false,
     phase: 2,
     cmd: 'node scripts/verify-kernel-generation.mjs',
     cwd: ROOT,
@@ -338,6 +350,7 @@ const ALL_STEPS = [
     id: 'host:lint',
     name: '宿主 ESLint（含 --max-warnings 0）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run lint',
     cwd: HOST,
     required: true,
@@ -352,6 +365,7 @@ const ALL_STEPS = [
     id: 'remote:fixtures',
     name: '远程契约 fixture 新鲜度（已提交样本 == 当前桥）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run fixtures:check',
     cwd: HOST,
     required: true,
@@ -365,6 +379,7 @@ const ALL_STEPS = [
     id: 'host:manifest',
     name: '宿主本地化（nls / bundle / webview 三面）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'node scripts/verify-nls.mjs',
     cwd: HOST,
     required: true,
@@ -420,6 +435,7 @@ const ALL_STEPS = [
     id: 'host:pack-manifest',
     name: '包清单负向断言（vsix 白名单 / 必需文件 / 泄漏）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'node scripts/verify-package-manifest.mjs',
     cwd: HOST,
     required: true,
@@ -432,6 +448,7 @@ const ALL_STEPS = [
     id: 'docs:links',
     name: '全仓文档死链检查',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run docs:links:repo',
     cwd: ROOT,
     required: true,
@@ -446,6 +463,7 @@ const ALL_STEPS = [
     id: 'docs:dangling',
     name: '文档删除清算（已删 .md 的残留引用）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run docs:dangling',
     cwd: ROOT,
     required: true,
@@ -457,6 +475,7 @@ const ALL_STEPS = [
     id: 'terminology:check',
     name: '术语载体集合漂移检查',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run terminology:check',
     cwd: ROOT,
     required: true,
@@ -468,6 +487,7 @@ const ALL_STEPS = [
     id: 'rules:refs',
     name: '规则裸路径引用有效性检查',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run rules:refs',
     cwd: ROOT,
     required: true,
@@ -481,6 +501,7 @@ const ALL_STEPS = [
     id: 'phrase:scan',
     name: '短语类穷尽扫描（枚举 + 逐条分类）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run scan:phrase:check',
     cwd: ROOT,
     required: true,
@@ -495,6 +516,7 @@ const ALL_STEPS = [
     id: 'ledger:receipt',
     name: '台账销项同步检查（告警档）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'node scripts/verify-ledger-receipt.mjs',
     cwd: ROOT,
     required: false,
@@ -521,6 +543,7 @@ const ALL_STEPS = [
     id: 'ledger:hygiene',
     name: '台账结构卫生检查（结构 / 归档 / 观察区保质期 · 硬闸）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run verify:ledger-hygiene',
     cwd: ROOT,
     required: true,
@@ -538,6 +561,7 @@ const ALL_STEPS = [
     id: 'modal:cancel',
     name: '模态确认框唯一入口（窄闸 + 严闸）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run verify:modal-cancel',
     cwd: ROOT,
     required: true,
@@ -554,6 +578,7 @@ const ALL_STEPS = [
     id: 'ledger:fold',
     name: '台账折叠结清检查（移走条目必须有归档副本 · 硬闸）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run verify:ledger-fold -- --since=origin/main',
     cwd: ROOT,
     required: true,
@@ -565,6 +590,7 @@ const ALL_STEPS = [
     id: 'format:check',
     name: '排版格式检查（prettier）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm run format:check',
     cwd: ROOT,
     required: true,
@@ -576,6 +602,7 @@ const ALL_STEPS = [
     phase: 3,
     name: '依赖安全审计（允许失败）',
     holdsTestLock: false,
+    readsKernelDist: false,
     cmd: 'npm audit --audit-level=high',
     cwd: ROOT,
     required: false,
@@ -710,6 +737,54 @@ function selfCheckStepLockGuard() {
 // 启动即校验：**任何档位**（fast / full / governance）都在选步骤之前红，不留「只有 full 才查」的盲区
 assertStepsDeclareTestLock(ALL_STEPS);
 selfCheckStepLockGuard();
+
+/**
+ * 步骤定义「读不读内核 dist」强制表态校验 —— 漏标即抛（`KERNEL-GENERATION-GATE-1` 复核补强）
+ *
+ * 为什么补：本字段原写作可选（`?:`），而注释与台账均承诺「与 holdsTestLock 同规、必填、
+ * 缺则启动即抛」——承诺与实现不符。复核变异实证：删掉 `host:typecheck` 的
+ * `readsKernelDist: true` 后 fast 档照跑不误（漏标不红），正是本字段要治的构造性缺口
+ * 自身复现：新增读 dist 的步骤忘表态 ⇒ 顺序守卫看不见它 ⇒ 在旧产物上出证且全绿。
+ *
+ * 判据与 `assertStepsDeclareTestLock` 同规：字段必须是**布尔**（true=读内核 dist，false=不读），
+ * 出现 `undefined` 即拒——不按名字/命令猜，只有写步骤的人知道这一步读什么。
+ *
+ * @param {Array<{id?:string, readsKernelDist?:unknown}>} steps 生产传 ALL_STEPS；自检传抹掉字段的副本
+ * @throws {Error} 一次列出全部漏标 id（首个即停会变成「改一条跑一条」）
+ */
+function assertStepsDeclareKernelDist(steps) {
+  const undeclared = steps.filter((step) => typeof step.readsKernelDist !== 'boolean');
+  if (undeclared.length === 0) return;
+  throw new Error(
+    `[local-ci] 步骤定义缺 readsKernelDist 表态：${undeclared.map((s) => s.id ?? '<无 id>').join(', ')}。` +
+      '每步都必须显式写 readsKernelDist: true（读内核 dist 的类型/实现）或 false（不读）——' +
+      '漏标会让新增的读-dist 步骤逃过顺序与代号戳守卫，在旧产物上出证且没有任何判据会红。',
+  );
+}
+
+/** 校验器自检：反例从 ALL_STEPS 派生（删真实步骤的字段），证明「漏标会红」 */
+function selfCheckKernelDistDeclarationGuard() {
+  const sample = ALL_STEPS.find((s) => s.readsKernelDist === true);
+  if (!sample)
+    throw new Error('[local-ci] 自检失败：ALL_STEPS 无 readsKernelDist=true 步骤，无法派生反例');
+  const undeclaredStep = { ...sample };
+  delete undeclaredStep.readsKernelDist;
+  let rejected = false;
+  try {
+    assertStepsDeclareKernelDist([undeclaredStep]);
+  } catch {
+    rejected = true;
+  }
+  if (!rejected) {
+    throw new Error(
+      '[local-ci] 自检失败：缺 readsKernelDist 的步骤未被拒绝——强制表态校验已失效，' +
+        '「新增读-dist 步骤忘表态却全绿」的缺口会原样回来，禁止放行。',
+    );
+  }
+}
+
+assertStepsDeclareKernelDist(ALL_STEPS);
+selfCheckKernelDistDeclarationGuard();
 
 /**
  * 「读内核 dist 的步骤」顺序守卫 —— 顺序不对即抛错

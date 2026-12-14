@@ -459,9 +459,11 @@ const BASELINE_CODE: readonly string[] = [
   'alignment-iteration',
   'animation-iteration-count',
   // 门禁流水线语义（同族：ALL_STEPS / SECONDARY_HOST_STEPS，2026-10-18 已登记）：
-  // `scripts/local-ci.mjs` 的步骤定义取值锁表态校验（assertStepsDeclareTestLock = 校验门禁步骤
-  // 是否显式声明 holdsTestLock；selfCheckStepLockGuard = 该校验器自检；undeclaredStep = 自检里
-  // 抹掉字段的那份门禁步骤副本）。三者指的均非任务表语义，2026-11-11 补基线
+  // `scripts/local-ci.mjs` 的步骤定义表态校验族：assertStepsDeclareTestLock = 校验 holdsTestLock
+  // 显式声明；assertStepsDeclareKernelDist = 校验 readsKernelDist 显式声明（2026-12-14 补）；
+  // selfCheck* = 各自校验器的自检；undeclaredStep = 自检里抹掉字段的门禁步骤副本。
+  // 均非任务表语义，2026-11-11 立基线 / 12-14 补第二项
+  'assertStepsDeclareKernelDist',
   'assertStepsDeclareTestLock',
   'c9d0e1f2-step-3',
   'cachedAtIteration',
@@ -568,7 +570,8 @@ const BASELINE_TEXT: readonly string[] = [
   'a1b2c3d4-step-1',
   'animation-iteration-count',
   'appendPlanStep',
-  // 台账 / flake SOP 对门禁步骤锁表态校验的合法引用（非任务表语义），2026-11-11 补基线
+  // 台账 / flake SOP 对门禁步骤表态校验族的合法引用（非任务表语义），2026-11-11 立基线 / 12-14 补第二项
+  'assertStepsDeclareKernelDist',
   'assertStepsDeclareTestLock',
   'block__step',
   'completeStep',
