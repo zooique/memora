@@ -1,0 +1,384 @@
+From dc1f2a5261707be07512c5fc55d07cfadc0c8364 Mon Sep 17 00:00:00 2001
+From: zooique <641689744@qq.com>
+Date: Mon, 14 Dec 2026 14:16:33 +0800
+Subject: [PATCH 1/2] =?UTF-8?q?docs:=20=E8=BE=93=E5=85=A5=E6=96=B0?=
+ =?UTF-8?q?=E8=BD=AE=E5=87=8F=E6=B3=95=E6=96=B9=E6=A1=88=E9=80=90=E8=8A=82?=
+ =?UTF-8?q?=E5=A4=8D=E5=AE=A1=E5=B9=B6=E8=90=BD=E5=85=A5=E5=BE=85=E6=8B=8D?=
+ =?UTF-8?q?=E6=9D=BF=E9=A1=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...74\350\210\252\347\264\242\345\274\225.md" |   2 +-
+ ...7\235\345\207\217\346\263\225-20261214.md" | 267 +++++++++++++-----
+ 2 files changed, 200 insertions(+), 69 deletions(-)
+
+diff --git "a/docs/\345\257\274\350\210\252\347\264\242\345\274\225.md" "b/docs/\345\257\274\350\210\252\347\264\242\345\274\225.md"
+index dd3fbf6..7c74b40 100644
+--- "a/docs/\345\257\274\350\210\252\347\264\242\345\274\225.md"
++++ "b/docs/\345\257\274\350\210\252\347\264\242\345\274\225.md"
+@@ -50,7 +50,7 @@
+ | [方案-文件改动diff可视化-20260926.md](./方案-文件改动diff可视化-20260926.md) | 已落地（宿主 DIFF-1） |
+ | [方案-文件改动分块呈现与块级动作-20260927.md](./方案-文件改动分块呈现与块级动作-20260927.md) | 已落地（宿主 DIFF-6） |
+ | [方案-每轮文件改动清单-20261129.md](./方案-每轮文件改动清单-20261129.md) | 定案 · 待施工（PC + 手机每轮只读清单；排雷 R1–R7 锁三处投影与 kind/root 取舍） |
+-| [方案-输入新轮接续与暂停插话减法-20261214.md](./方案-输入新轮接续与暂停插话减法-20261214.md) | 定案 · 待施工（用户暂停/插话/暂停后补充减法收敛为「输入 = 新轮接续」两档时机；三关排雷 R1–R16；ask / 审批 / 后台回流不动） |
++| [方案-输入新轮接续与暂停插话减法-20261214.md](./方案-输入新轮接续与暂停插话减法-20261214.md) | 目标语义定案 · 施工前置未决（用户暂停/插话/暂停后补充减法收敛为「输入 = 新轮接续」两档时机；R1–R16 + 逐节复审；§六 A 组待拍板未闭合不开工；ask / 审批 / 后台回流不动） |
+ | [读取防重与压缩协同-方案.md](./读取防重与压缩协同-方案.md) | 定案指针 → ADR-031 |
+ | [重读永动机-主流收敛与最终落地-方案.md](./重读永动机-主流收敛与最终落地-方案.md) | 定案指针 → ADR-031（已落地 3.0.0；独留 2026-09-15 复发实证与养分来源） |
+ | [run_team_meeting-探索方案.md](./run_team_meeting-探索方案.md) | 探索中 · S1（会议形态观察项引用其判据段） |
+diff --git "a/docs/\346\226\271\346\241\210-\350\276\223\345\205\245\346\226\260\350\275\256\346\216\245\347\273\255\344\270\216\346\232\202\345\201\234\346\217\222\350\257\235\345\207\217\346\263\225-20261214.md" "b/docs/\346\226\271\346\241\210-\350\276\223\345\205\245\346\226\260\350\275\256\346\216\245\347\273\255\344\270\216\346\232\202\345\201\234\346\217\222\350\257\235\345\207\217\346\263\225-20261214.md"
+index e06354c..970022e 100644
+--- "a/docs/\346\226\271\346\241\210-\350\276\223\345\205\245\346\226\260\350\275\256\346\216\245\347\273\255\344\270\216\346\232\202\345\201\234\346\217\222\350\257\235\345\207\217\346\263\225-20261214.md"
++++ "b/docs/\346\226\271\346\241\210-\350\276\223\345\205\245\346\226\260\350\275\256\346\216\245\347\273\255\344\270\216\346\232\202\345\201\234\346\217\222\350\257\235\345\207\217\346\263\225-20261214.md"
+@@ -1,54 +1,79 @@
+-# 输入新轮接续与暂停插话减法（定案 · 待施工）
++# 输入新轮接续与暂停插话减法（目标语义定案 · 施工前置未决）
+ 
+-> **状态**：定案稿（2026-12-14 经 SSOT / 自然生长 / 不带伤三关排雷收敛）。
++> **状态**：目标语义定案稿，**非施工就绪**。2026-12-14 经 SSOT / 自然生长 / 不带伤三关排雷收敛，
++> 同日逐节复审修订（硬矛盾 / 代码不一致 / 验收缺口 / 跨节遗漏已落档）。
++> **施工前置**：§六 A 组「待拍板」未闭合前，不得进入 §七 批 2（内核删除）。
+ > **范围**：内核 loop 的用户暂停、运行中插话、暂停后补充输入三条「同轮续命」路径的减法，
+ > 收敛为「用户输入 = 新轮接续」两档时机。ask_user、工具审批、后台任务回流不在减法范围。
+-> **坐标**：文中源码定位一律用符号名，禁行号。
++> **坐标**：文中源码定位一律用符号名，禁行号；退役 / 清算清单里的符号名**落笔前须 `grep` 验存**
++> （复审实锤：旧清单里的 `handleResumeFromPause` 在当前代码已不存在）。
+ 
+ ## 一、背景与判据
+ 
+ - 「同轮续命」三件套（软暂停 / 插话 / 暂停后补充）是围绕「一个 turn 完成任务」长出的机制，
+-  在普通用户实际使用中高频触发缺陷：四份真相并存（内核运行时 / 落盘 Round / 宿主 / webview）、
+-  输入判据多套、live 与 replay 双投影对齐、排队持久化三态（`queued-unpersisted`）等。
+-- 主流 agent 产品（Claude Code 交互模式）的对应能力是「打断当前响应 + 新指令开新轮，
+-  会话上下文随轮延续」，无同轮软暂停续跑。
++  在普通用户实际使用中高频触发缺陷：同一事实至少五处读取面并存（内核运行时 / 落盘 Round /
++  宿主会话运行态缓存 / webview 投影 / 手机远程桥投影）、输入判据多套、live 与 replay 双投影对齐、
++  排队持久化三态（`queued-unpersisted`）等。其中 `pendingQueue` 与 `pausePending` 分别经
++  `getPendingInterjections` / `isPausePending` 读取，改造队列真源会同时打到远程桥投影，不能只按「四份」估。
++- 外部参照（**未复核，仅作方向参考**）：主流 agent 产品的对应能力是「打断当前响应 + 新指令开新轮，
++  会话上下文随轮延续」，无同轮软暂停续跑。该结论未在本仓取证，引用时不得当实证。
+ - 核心判据：turn 是「一次问答闭环」，不是任务容器；**不追求一个 turn 完成任务**，
+-  任务由多个连续 turn 推进，上下文天然连续（每轮 `chat()` 装配最近对话历史）。
++  任务由多个连续 turn 推进，上下文经会话历史延续（每轮 `chat()` 装配最近对话历史）。
++  注意边界：被切轮若走中断收场，**不产本轮摘要**（`act()` 对 aborted / failed 直接返回），
++  所以「连续」指历史与上下文窗口，不是摘要与记忆——这一点是产品代价，不是实现细节。
+ - 但「运行中收用户输入」有真实场景（宝模式连续补充指令），不可整组砍掉——
+   收敛为**输入永远开新轮**，只保留「何时切旧轮」两档时机。
+ 
+-## 二、目标语义（定案）
++## 二、目标语义（目标语义定案；实现细节待 §六）
+ 
+ ### 2.1 三条核心原则
+ 
+ 1. 用户的新指令永远开新 turn（新 `roundId`），不写回旧轮 `interactiveInputs`。
+-2. 同轮等待只保留**模型发起**的气口：`ask_user` 作答、工具审批——答案必须回填原工具调用。
+-3. 被切的旧轮以 `interrupted` 诚实收场：已产出正文保留、工具调用配对完整，无续跑语义。
++2. 同轮等待只保留**模型发起**的等待：`ask_user` 作答、工具审批——答案必须回填原工具调用。
++   工具审批发生在工具步**内**（工具执行 await 用户确认），不是术语锚点定义的「气口（step 之间）」，
++   本文不称其为气口，避免与 [terminology-anchor-rules.md §5](../.trae/rules/terminology-anchor-rules.md) 的定义打架。
++3. 被切的旧轮以 `interrupted` 诚实收场：已产出正文保留（正文来源 = 执行流累积文本，经
++   `appendInterrupted` 写入；无产出则按既有行为不写 `assistantMessage`）、工具调用配对完整、无续跑语义。
+ 
+ ### 2.2 两档输入时机
+ 
+ | 档 | 行为 | 适用 |
+ | --- | --- | --- |
+-| **温和档（排队）** | 文本入宿主会话级队列；本轮收场后自动发新 turn | 工作会话**默认** |
++| **温和档（排队）** | 文本入宿主会话级队列；旧轮**终态收场**后自动发新 turn | 工作会话**默认** |
+ | **果断档（切轮）** | 请求 step 边界收场旧轮，随即发新 turn | 工作会话手动按钮；**宝模式恒用** |
+ 
+-- 两档共用**唯一**的「自动发新轮」钩子（本次 `runFlow` 退出后取队首发新轮），
+-  差异段只有旧轮收场时机：自然收场 vs 切轮提前收场。
+-- 切轮文本置**队首**；其余排队文本按输入序逐条开轮（每条都是独立新 turn）。
+-- 切轮在 step 边界生效（LLM 调用与该步工具执行完毕后），最坏等待一个 step；
+-  按钮文案如实：「**打断本轮，改发这条**」，状态提示「当前步骤完成后切换」。
+-- 输入策略一条真源：`queue-first` / `steer-first` 两档，会话形态只选档位，不写两套路由。
++- 两档共用**唯一**的「自动发新轮」钩子，但钩子判据是**终态收场**（complete / interrupted / failed），
++  **不是「`runFlow` 退出」**：ask 挂起时 `runFlow` 同样会退出（`consumeFlow` 在 `paused` 处 break），
++  若按退出触发，会在 PAUSED 态自动发新轮——而本案正删掉 PAUSED 自动恢复，行为将未定义。
++  终态判定必须与 live 收场同源（见 §六 A3）。
++- 切轮文本置**队首**（默认建议，最终以 §六 A2 为准）；其余排队文本按输入序逐条开轮（每条都是独立新 turn）。
++- 切轮在 step 边界生效（上一迭代的 LLM 调用与该步工具执行完毕后，下一迭代入口消费）；
++  **等待上界不是「一个 step」而是「当前 step 结束」**：确认卡 / 长工具在 step 内 await，可能无上界，
++  且最后一步没有「下一边界」。按钮文案如实：「**打断本轮，改发这条**」，状态提示
++  「当前步骤结束后切换」；确认等待中的策略见 §六 A8。
++- 输入策略一条真源（`queue-first` / `steer-first`）。**档位是会话级持久设置还是单次发送覆盖，
++  见 §六 A5**；未定前不得先写死 UI 形态与存储位置。
+ 
+ ### 2.3 停止
+ 
+-停止 = 硬中断收场（现状不变：abort 信号 + `appendInterrupted` + 弃检查点），
+-并**取消排队的自动发送**（文本留输入框草稿）。停止是「叫停一切」；切轮是「换轮不叫停」。
++停止 = 叫停一切。按两个运行态分别写（现状，不得合并成一句）：
++
++- **运行中（有活跃流）**：abort 信号；收场由 `act()` 的 `appendInterrupted` 完成；运行态无暂停检查点可弃。
++- **ask 挂起态**：`askCoordinator.abandonOnStop()` → `agent.abandonTurn()`（`appendInterrupted` 把
++  pendingAsk 转 `unanswered`）+ 弃检查点。
++
++并**取消排队的自动发送**。停止是「叫停一切」；切轮是「换轮不叫停」。
++**多条排队文本如何回填（全部回草稿 / 仅队首回草稿其余留队 / 全部丢弃并提示）见 §六 A7**；
++未定前不得声称「文本留输入框草稿」是既定行为。
+ 
+ ### 2.4 ask / 审批边界
+ 
+-- ask 挂起态（`waiting(ask)`）：输入即作答（现状不变）；**不提供**排队与切轮；
++- ask 挂起态（`waiting(ask)`）：**普通发送仍拒收（现状，不是「输入即作答」）**——内核
++  `answerQuestion` 按序一对一，一条文本只能配第 1 题；唯一作答入口是内联提问卡（逐题承载 `askCallId`），
++  宿主对普通 send 明确提示「请在上方提问卡作答」。本案**不改**该行为。
+   「改发新指令」= 停止（弃提问，unanswered 留痕）后发送新 turn。
+-- 工具审批 / 确认卡：不动。
++  **不提供**排队与切轮。
++- 工具审批 / 确认卡：机制不动；切轮在确认等待中的行为见 §六 A8。
+ 
+ ## 三、三关排雷结论
+ 
+@@ -56,93 +81,199 @@
+ 
+ | # | 雷 | 裁决 |
+ | --- | --- | --- |
+-| R1 | `interruptQueue` 是 pause / interject / `command-result` **三 kind 共用队列**；「删 interruptQueue」式表述会误杀后台任务回流 | 队列保留，只摘除 pause / interject 两个 kind 及其 API；`command-result` 的消费与删除内聚实现（`loop.ts` 的 `_consumeCommandResults` 一族）一字不动 |
+-| R2 | 温和档队列的真源与生命周期未定，易长出「宿主持有 + webview 另持一份」双真相 | 队列真源单点 = 宿主会话级**内存**队列（不落盘、重启丢弃，继承插话队列既有纯内存口径）；webview 只投影、不持真相 |
+-| R3 | 切轮请求若做成队列条目，等于为幂等信号造新基建 | 切轮 = 幂等布尔（如 `turnCutRequested`），在既有 step 边界中断消费出口（`loop.ts` 的 `_handleInterrupt`）一并检查 |
+-| R4 | `supplement` 停新写后若从联合类型删除，旧数据重放解析断裂 | 类型保留只读身份，注释标明「历史重放专用，不再生产」 |
+-| R5 | 退役 `autoResumeIfPaused` 顺手带走 ERROR 态拒新输入 = 带伤 | ERROR 态拒绝行为保留，只删「PAUSED 态自动恢复续跑」分支 |
++| R1 | `interruptQueue` 是 pause / interject / `command-result` **三 kind 共用队列**；「删 interruptQueue」式表述会误杀后台任务回流 | 队列保留，只摘除 pause / interject 两个 kind 及其 API；`command-result` 的消费与删除内聚实现（`_consumeCommandResults` 一族）一字不动。**补**：turn 入口的 `clearPendingInterjections()` 调用与 `discardCurrentCheckpoint` 的插话协同清理须同批退役，否则删 API 后留孤儿调用 |
++| R2 | 温和档队列的真源与生命周期未定，易长出「宿主持有 + webview 另持一份」双真相 | 队列真源单点 = 宿主会话级**内存**队列；webview 只投影、不持真相。**订正**：这不是「继承插话队列既有纯内存口径」——插话队列在内核 Agent 单例上，且插话另落 `supplement` 历史；新队列换到宿主且**无任何落盘痕迹**，重启 / 窗口重载即丢且用户不可见（是否提示见 §六 A7） |
++| R3 | 切轮请求若做成队列条目，等于为幂等信号造新基建 | 切轮 = 幂等布尔（如 `turnCutRequested`），在既有 step 边界中断消费出口（`_handleInterrupt`）一并检查。**补生命周期**：turn 入口 / `resetTurnState` 清、消费即清；`done` 收尾与「达到最大迭代」两条路径**不经** `_handleInterrupt`，也必须清，否则残留布尔会把下一轮直接切掉（与历史 interject 残留同类坑，turn 入口注释已记录）。v1 不提供「取消切轮」，UI 须明示不可反悔（是否后置补见 §六 B2） |
++| R4 | `supplement` 停新写后若从联合类型删除，旧数据重放解析断裂 | 类型保留只读身份，注释标明「历史重放专用，不再生产」。**订正**：保护面不止内核 `InteractiveInputKind`——webview 的 `QaKind`、`replayTimeline`、`chatView` 交互行、`statusBarsView` 同样按 supplement 渲染，全部保留只读；只退役「live 原位续写锚」 |
++| R5 | 退役 `autoResumeIfPaused` 顺手带走 ERROR 态拒新输入 = 带伤 | ERROR 态拒绝行为保留，只删「PAUSED 态自动恢复续跑」分支（ERROR throw 原位保留，禁止整函数删除）。**补**：PAUSED 并非只属暂停——ask 挂起同样翻 PAUSED；删分支后 `chat()` 在 PAUSED(ask) 被直接调用时的契约未定，须在 §六 A6 拍板，否则可能双开轮 / 坏轮 |
+ 
+ ### 3.2 自然生长
+ 
+ | # | 雷 | 裁决 |
+ | --- | --- | --- |
+-| R6 | 温和档与果断档若各写一条「自动发新轮」链路 = 同一逻辑两处实现必漂移；且钩子触发过早会撞 `chatLock` busy 拒绝 | 「自动发新轮」唯一钩子（`runFlow` 退出）+ 差异段（收场时机）；两档禁止各自开链。**依赖顺序**：钩子必须在生成器完全退出、`chatLock` 释放后触发，否则自动发新轮被 busy 拒收 |
+-| R7 | 「打断本轮，改发这条」与既有排队文本的先后未定义 | 切轮文本插队首，排队文本按输入序随后（§六 待拍板 2 可改） |
+-| R8 | 切轮收场若新增 `RoundStatus`，波及 `isRoundSettled` / UI 画法 / GC 全链 | 复用 `messageHistory.ts` 的 `appendInterrupted` 单一收场原语 + 切轮专用中断标记文案；不新增状态枚举 |
+-| R9 | 切轮/换轮后任务表归属未定 | 默认**不跨 turn**（`clearPlanOnTurnEnd` 现状：任务表严格 turn 内），规划意图经会话历史延续；跨 turn 任务追踪列远期锚点（§六 待拍板 1） |
+-| R10 | 覆盖遗漏：温和档文本入队后从输入框消失，若新队列无最小可见面，用户既看不到「已排队」也撤不回误输入（撤回不了 = 只能用停止连带杀掉在跑的轮，过重） | 新队列最小可见面 = 入队可见 + 逐条撤回（×）；**无**清空、无排序、无持久化（旧待发送队列的编辑与持久化语义仍退役，见 §4.1）。排队归属按会话，切会话不阻塞自动发 |
++| R6 | 温和档与果断档若各写一条「自动发新轮」链路 = 同一逻辑两处实现必漂移；且钩子触发过早会撞 `chatLock` busy 拒绝 | 「自动发新轮」唯一钩子 + 差异段（收场时机）；两档禁止各自开链。**依赖顺序**：钩子必须在生成器完全退出、`chatLock` 释放后触发。**补两条**：① 钩子只对「承载排队语义的用户轮」生效——`runFlow` 有 6 类调用方（发送 / 作答 / 续跑 / 托管派发 / 内部种子 / 补派），不能一律触发；② busy 竞态下已出队文本会随 `runFlow` catch 变成一条 error 通知而丢失，必须回队或留在输入框 |
++| R7 | 「打断本轮，改发这条」与既有排队文本的先后未定义 | **默认建议**：切轮文本插队首，排队文本按输入序随后。**该顺序尚未拍板**（§六 A2）；原文写作既成事实，复审降级为建议，避免与 §六 矛盾 |
++| R8 | 切轮收场若新增 `RoundStatus`，波及 `isRoundSettled` / UI 画法 / GC 全链 | **落盘面**：复用 `appendInterrupted` 单一收场原语 + 切轮专用中断标记文案，不新增状态枚举。**宿主 live 面（复审新增，未决）**：宿主收场分支读的是 `controller.signal.aborted`，不是内核执行结果；若内核只 yield aborted chunk 而不 abort 宿主 controller，屏上会走 `done` 分支（并置 workStatus=completed / 触发完成提醒），形成「盘上 interrupted、屏上完成」的 live-replay 分叉。cut 的宿主可观测终态见 §六 A3 |
++| R9 | 切轮/换轮后任务表归属未定 | 默认**不跨 turn**（`clearPlanOnTurnEnd`：任务表严格 turn 内），规划意图经会话历史延续；跨 turn 任务追踪列远期锚点（§六 A1）。**补**：cut 收场同样触发 `clearPlanOnTurnEnd` 并产 `plan_snapshot`，宿主不得在 cut 后提前 break 丢掉该 chunk |
++| R10 | 覆盖遗漏：温和档文本入队后从输入框消失，若新队列无最小可见面，用户既看不到「已排队」也撤不回误输入 | 新队列最小可见面 = 入队可见 + 逐条撤回（×）；**无**清空、无排序、无持久化。**撤回通道未决**：§4.1 / R12 要把删除 / 清空 / 长度缓存与 `remove_pending_item` / `clear_pending_queue` 退役，与本条要求冲突，见 §六 A4。排队归属按会话；切会话不阻塞自动发，但后台自动发的可见性须补（后台流投递会被 ALS 丢弃） |
+ 
+ ### 3.3 不带伤
+ 
+ | # | 雷 | 裁决 |
+ | --- | --- | --- |
+-| R11 | 内核公开 API（`requestPause` / `cancelPauseRequest` / `isPausePending` / `interject` / `resumeExecution` 的 supplement 档）退役是 breaking change | 随实施批定版本策略并出升级指南条目；**删而不偷换**——`interject` 不得静默改义为排队 |
+-| R12 | 托管工具 `pause_work_session` / `resume_work_session` 与远程命令 `interject` / `pause` / `remove_pending_item` / `clear_pending_queue` 若留半套 = 僵尸入口 | 同批退役；旧客户端调用回**显式「不支持」错误码**，禁止静默映射成 stop（语义不同） |
+-| R13 | 托管派发接管判据（`hostedDispatchRun.ts` 的 `dispatchHostedInputWith`，`DISPATCH-TAKEOVER-GUARD-1`）含「软暂停」维度，退役后成僵尸判据 | 判据同步收窄为「在跑 / ask 等待」两态 |
+-| R14 | 减法误伤相邻机制 | 不动清单锁定：ask 全链、审批卡、后台回流（`command-result` 跨切轮存活、不重复注入）、旧 `supplement` 重放、崩溃打捞（interruptedSalvage）、`[TOOL_ABORTED]` 配对补洞 |
+-| R15 | 文档 / 注释腐烂（`docs:links` 门禁只扫 `.md`，注释指针腐烂是静默失效） | 随批清算：[pause-ask-resume-design.md](./architecture/pause-ask-resume-design.md) 第二部分暂停/插话场景退役、[turn-runtime-render-ssot.md §3.5 输入](./architecture/turn-runtime-render-ssot.md) 的 `waiting(pause)` 行与 supplement 路由退役、`guardRail.ts` 模块注释、[terminology-anchor-rules.md §5 完整术语表](../.trae/rules/terminology-anchor-rules.md) 的「气口」定义收窄、退役词入历史别名、[导航索引.md](./导航索引.md) 状态列 |
+-| R16 | 旧行为测试成批过期，新守卫无变异验证 = 判据空转 | 旧行为用例随退役删改；§五 新守卫逐条带变异验证 |
++| R11 | 内核公开 API（`requestPause` / `cancelPauseRequest` / `isPausePending` / `interject` / `resumeExecution` 的 supplement 档）退役是 breaking change | 出升级指南条目；**删而不偷换**——`interject` 不得静默改义为排队。**订正**：版本策略不是「随实施批定」，而是开工前置门（§六 A9）；否则 breaking 容易被塞进 minor |
++| R12 | 托管工具 `pause_work_session` / `resume_work_session` 与远程命令若留半套 = 僵尸入口 | **按三个面分别处置**：① 托管工具同批退役；② 远程命令 `pause` / `remove_pending_item` / `clear_pending_queue` **本就未接入**（桥固定回 `forbidden`），只需保持；真正要退役的是**已接入的 `interject` 与 `resume`**（复审补漏：原文漏了 `resume`）；③ 宿主侧相位表 `waiting-pause`、`remotePhaseOf`、`input kind:'resume'`、`pausePending` 同批收窄（原文只盯了命令，漏了相位与输入类型）。旧客户端调用回显式「不支持」错误码，禁止静默映射成 stop |
++| R13 | 托管派发接管判据（`dispatchHostedInputWith`，`DISPATCH-TAKEOVER-GUARD-1`）含「软暂停」维度，退役后成僵尸判据 | **订正**：该判据实现是「最近用户轮未收场」，**没有 pause 分支**；暂停轮天然未收场，删暂停后代码零改动仍正确，只需清算注释。真正会成僵尸的是远程相位表（并入 R12） |
++| R14 | 减法误伤相邻机制 | 不动清单锁定：ask 全链（含 `handleStop` 的 paused(ask) 分支——**注意它写在「paused 态」分支里，不能按暂停退役整段删除**）、审批卡、后台回流（`command-result` 跨切轮存活、不重复注入）、后台任务脱管与收尾报告、旧 `supplement` / `question-answer` / `timeout` / `unanswered` 重放（渲染侧只读）、崩溃打捞（interruptedSalvage）、`[TOOL_ABORTED]` 配对补洞、regenerate / 截断、hosted workStatus 投影 |
++| R15 | 文档 / 注释腐烂（`docs:links` 门禁只扫 `.md`，注释指针腐烂是静默失效） | 随批清算：`pause-ask-resume-design.md` 第二部分、`turn-runtime-render-ssot.md §3.5` 的 `waiting(pause)` 行与 supplement 路由、`guardRail.ts` 模块注释、术语锚点「气口」、退役词入历史别名、`导航索引.md` 状态列。**补漏**：`pausePending`（TurnState / 投影）、`sessionProjection.paused`、`turnUiState` 按钮语义、远程 `remoteCommandPolicy` / `remoteCommandRouter` / `protocol.ts` 注释、`statusBarsView` 注释、`方案-手机远程控制-20261110.md` 的协议面。**删除幽灵项**：`handleResumeFromPause`（当前代码不存在） |
++| R16 | 旧行为测试成批过期，新守卫无变异验证 = 判据空转 | 旧行为用例随退役删改；§五 每条不变量须映射到**守卫文件 + 变异靶标**。**补**：以下闸会在批 2 / 3 立即变红，必须同批改——`publicMemberSurfaceGuard`（枚举了这批公开 API）、`commentHygiene`、`MAX_PENDING_INTERJECTIONS` 的 webview 镜像守卫、`remoteCommandPolicy` 相位矩阵、`sessionProjection` 的 pause / pendingQueue 用例 |
++
++### 3.4 逐节复审结论（2026-12-14）
++
++**三处硬矛盾（已在本稿修正）**
++
++| # | 矛盾 | 处置 |
++| --- | --- | --- |
++| 1 | R7 把「切轮文本插队首」写成已决 ↔ §六 待拍板 2 写「可改」 | R7 降级为默认建议，统一指向 §六 A2 |
++| 2 | R10 要求「入队可见 + 逐条撤回（×）」↔ §4.1 退役「删除 / 清空 / 长度缓存」、R12 退役 `remove_pending_item` / `clear_pending_queue` | 拆成「旧语义退役」与「新最小动作重指向」两件事；撤回通道列 §六 A4，未决前 §4.1 不得整段删 |
++| 3 | R8「复用 `appendInterrupted`、消费出口不新增」↔ §4.2「在既有出口增加切轮检查」却无终态载体 | 拆成 R8 落盘面（已定）与 R8 宿主终态（§六 A3）；§4.2 不再写「出口本身不新增」 |
++
++**三处与代码不一致（已在本稿修正）**
++
++| # | 原文 | 代码事实 | 处置 |
++| --- | --- | --- | --- |
++| 1 | §2.4 / 不变量 4「ask 挂起态普通发送 = 作答（现状不变）」 | ask 挂起态普通 send 被明确拒收，唯一入口是内联卡 | §2.4 / 不变量 4 改为「仍拒收」，不再声称行为变更 |
++| 2 | R13「接管判据含软暂停维度，须收窄」 | 判据是「最近用户轮未收场」，无 pause 分支 | R13 改为注释清算；真僵尸并入 R12 相位表 |
++| 3 | §4.1 / §4.2 列 `handleResumeFromPause` | 当前代码零命中（幽灵符号） | 从清单删除，换成现存的 `input kind:'resume'` / 远程 `resume` / `waiting-pause` |
++
++**八处开工前阻塞项（5 项已在本稿落定，2 项待拍板，1 项为顺序纪律）**
++
++| # | 阻塞项 | 状态 |
++| --- | --- | --- |
++| 1 | cut 的宿主可观测终态（盘 interrupted ↔ 屏 done 分叉） | **待拍板 §六 A3** |
++| 2 | 自动发新轮钩子判据从「runFlow 退出」改为「终态收场」并排除 paused | 已修 §2.2 / R6 |
++| 3 | ask 表述与不变量 4 | 已修 §2.4 / §五 |
++| 4 | `turnCutRequested` 布尔生命周期（done / 达上限 / turn 入口） | 已修 R3 |
++| 5 | R10 撤回通道与 §4.1 / R12 冲突 | **待拍板 §六 A4** |
++| 6 | R12 补 `resume` / `waiting-pause` / `input kind:'resume'` / `pausePending` | 已修 R12 / R15 / §4.1 |
++| 7 | 批 2 先删内核、批 3 才改宿主 = 中间态不可构建 | 已修 §七 |
++| 8 | §4.1「`continueAfterPause` 的 supplement 分支」按字面删会破坏 ask 作答 | 已修 §4.1 / §4.2 |
++
++### 3.5 跨节遗漏：状态 / 竞态 / 失败路径（复审补入）
++
++1. **被切旧轮不产摘要**：`act()` 对 aborted / failed 直接返回，旧轮半截工作只留在会话历史，不进摘要 / 记忆。
++   「上下文天然连续」须限定为历史连续，不是记忆连续。
++2. **并发矩阵未定义**：cut 与 ask 挂起、cut 与 stop、cut 与托管派发接管、cut 与 regenerate / 截断、
++   cut 与确认卡、cut 与后台回流同刻到达时的先后，本文只定义了 cut 与普通工具步的先后。
++3. **无产出被切轮**：旧轮没有 `assistantMessage` 时，新轮只看到旧 user 消息；需确认产品可接受。
++4. **队列无上限**：`MAX_PENDING_INTERJECTIONS` 退役后新队列上限未定（见 §六 A11）。
++5. **逐条开轮成本**：排队 N 条 = N 个 turn = N 次摘要 / 命名 / GC；v1 是否接受、是否退避，见 §六 A11。
++6. **队列生命周期**：会话删除 / 归档 / 窗口重载 / stop 与出队的原子序（见 §六 A7）。
+ 
+ ## 四、减法清单
+ 
+ ### 4.1 退役（连判据带文案一起删）
+ 
+-- **内核**：`requestPause` / `cancelPauseRequest` / `isPausePending` / `interject`；`interruptQueue` 的 pause / interject 两个 kind（队列本身保留给 `command-result`）；`continueAfterPause` 的 supplement 分支；`resumeExecution` 的 supplement 档；`autoResumeIfPaused`（PAUSED 态自动恢复续跑分支）；插话队列持久化三态（`queued` / `queued-unpersisted` / `rejected-limit`）与 `MAX_PENDING_INTERJECTIONS` 等配套常量。
+-- **协议 / 宿主 / webview**：暂停 / 继续按钮与 toggle、暂停申请反悔、待发送队列的编辑投影（删除 / 清空 / 长度缓存）、supplement 原位续写锚、`handleResumeFromPause`、`interjectEcho`、`postPendingDiscarded`、`waiting(pause)` 按钮矩阵分支。
+-- **托管 / 远程**：`pause_work_session` / `resume_work_session` 工具；远程命令 `pause` / `interject` / `remove_pending_item` / `clear_pending_queue`（档位表同批收口）。
+-- **文档 / 术语**：「插话」「补充输入」「暂停续跑」退役（不复用于新机制，旧语义是同轮注入）；「气口」收窄为 ask 等待 + step 边界切轮；退役词入 [terminology-anchor-rules.md §6 历史别名对照](../.trae/rules/terminology-anchor-rules.md)。
++- **内核**：`requestPause` / `cancelPauseRequest` / `isPausePending` / `interject`；`interruptQueue` 的
++  pause / interject 两个 kind（队列本身保留给 `command-result`）；turn 入口 `clearPendingInterjections()`
++  与 `discardCurrentCheckpoint` 的插话协同清理；`resumeExecution` 的 **supplement 档**（**不是**
++  `continueAfterPause` 的 input 通道——该通道同时承载 question-answer，必须保留）；
++  `autoResumeIfPaused` 的 **PAUSED 分支**（ERROR throw 原位保留）；插话队列三态
++  （`queued` / `queued-unpersisted` / `rejected-limit`）与 `MAX_PENDING_INTERJECTIONS` 等配套常量。
++- **协议 / 宿主 / webview**：暂停 / 继续按钮与 toggle、暂停申请反悔、`input kind:'resume'`、
++  `waiting(pause)` 按钮矩阵、`pausePending`、`interjectEcho`、`postPendingDiscarded`、
++  `supplement` 原位续写锚（**仅 live 锚**；交互行与 kind 只读保留）。
++  待发送队列的删除 / 清空 / 长度缓存是否重指向宿主新队列，见 §六 A4——**未拍板前不得整段删除**。
++- **托管 / 远程**：`pause_work_session` / `resume_work_session` 工具；远程 `interject` 与 `resume`
++  退役，`pause` / `remove_pending_item` / `clear_pending_queue` 保持既有 `forbidden`；
++  相位表 `waiting-pause` 删除（`remoteCommandPolicy` 真值表整列 + 测试矩阵同批收口）。
++- **文档 / 术语**：「插话」「补充输入」「暂停续跑」退役（不复用于新机制，旧语义是同轮注入）；
++  「气口」收窄为 ask 等待 + step 边界切轮；退役词入
++  [terminology-anchor-rules.md §6 历史别名对照](../.trae/rules/terminology-anchor-rules.md)。
++  同步清算远程协议文档（[方案-手机远程控制-20261110.md](./方案-手机远程控制-20261110.md)）与
++  `protocol.ts` / `remoteCommandPolicy.ts` / `remoteCommandRouter.ts` 的注释。
+ 
+ ### 4.2 收窄（不删，改作用域）
+ 
+-- checkpoint / `resumeExecution` / `continueAfterPause` → **ask 专用**（答案回填原工具调用）。
+-- step 边界中断消费出口：增加切轮布尔检查（收场 + 换轮），消费出口本身不新增。
+-- `interactiveInputs` 的 `supplement`：停止新写，保留旧数据只读重放（live / replay 同形）。
++- checkpoint / `resumeExecution` → **ask 专用**（答案回填原工具调用）。
++  `continueAfterPause` 保留 input 通道：`question-answer` 也经它进入上下文，不得按「supplement」删除。
++- step 边界中断消费出口：增加切轮检查；**终态如何表达未定**（复用 `aborted` / 新增 `cut` / 宿主识别
++  `stopReason`），见 §六 A3——原文「消费出口本身不新增」作废。
++- `interactiveInputs` 的 `supplement`：停止新写；内核类型与渲染侧交互行只读保留；
++  只退役 live 原位续写锚。旧数据只有重放面，故「live / replay 同形」限定为
++  「重放渲染与历史数据同形」，不再承诺有 live 形态。
+ - ERROR 态拒绝新输入的行为保留（R5）。
++- PAUSED(ask) 收到 `chat()` 的契约见 §六 A6（默认建议：明确拒绝并提示先作答或停止，不自动续跑）。
+ 
+ ### 4.3 不动
+ 
+-ask_user 全链（`answerQuestion` / askCoordinator 超时与停止收场 / unanswered 留痕）、工具审批卡、
+-后台任务回流（`command-result`）、旧轮 `supplement` / `question-answer` / `timeout` / `unanswered` 重放、
+-interruptedSalvage 崩溃打捞、`[TOOL_ABORTED]` 配对补洞（停止路径仍用）。
++ask_user 全链（`answerQuestion` / askCoordinator 超时与停止收场 / unanswered 留痕 /
++`handleStop` 的 paused(ask) 分支）、工具审批卡、后台任务回流（`command-result`）、
++后台任务脱管与收尾报告、旧轮 `supplement` / `question-answer` / `timeout` / `unanswered` 重放、
++interruptedSalvage 崩溃打捞、`[TOOL_ABORTED]` 配对补洞（停止路径仍用）、
++regenerate / 截断链、hosted workStatus 投影、任务表 turn 内收尾与 `plan_snapshot` 产出。
+ 
+ ### 4.4 新增最小面（自然生长：差异段）
+ 
+-- **温和档 = 内核零改动**：宿主持队列 → `runFlow` 退出钩子 → 自动 `chat(text)`。
+-- **果断档 = 内核一个信号**：step 边界查 `turnCutRequested` → `appendInterrupted` 收场 → 宿主发新轮。
+-- 输入策略真源一条（queue-first / steer-first），会话形态只选档。
++- **温和档 = 内核零改动**：宿主持队列 → 终态收场钩子 → 自动 `chat(text)`。
++- **果断档 = 内核一个信号 + 宿主一个终态识别**：step 边界查 `turnCutRequested` →
++  `appendInterrupted` 收场 → 宿主据终态发新轮（终态表达见 §六 A3）。
++- 输入策略真源一条（queue-first / steer-first）；档位模型见 §六 A5。
+ 
+ ## 五、验收不变量
+ 
++> 复审由 8 条扩为 11 条；标「待 A#」的条目在对应拍板闭合前不可作为验收依据。
++
+ 1. 运行中任何用户输入不得进入旧 `roundId`（零新 `supplement` 写入）。
+-2. 切轮后新输入必为新 `roundId`；旧轮 `interrupted`、消息配对完整（发送边界守卫零命中）。
+-3. 温和档：本轮收场（完成 / 中断 / 失败）后经唯一钩子自动发新轮；手动停止取消自动发送。
+-4. `ask_user` 答案仍回填原轮原工具调用；ask 挂起态普通发送 = 作答。
+-5. 旧轮 `supplement` 历史可重放，live 与 replay 同形。
+-6. 宝模式派活回执不被切轮吞掉（step 边界切轮天然保证工具跑完、回执落定后才收场）。
+-7. 托管 / 远程无僵尸入口（pause 系显式回「不支持」）。
++2. 切轮后新输入必为新 `roundId`；旧轮 `interrupted`、消息配对完整（发送边界守卫零命中）；
++   **且 live 收场与盘上一致**（不得出现盘 interrupted / 屏 done）。（待 A3）
++3. 温和档：本轮**终态收场**（完成 / 中断 / 失败）后经唯一钩子自动发新轮；**paused(ask) 不算收场**；
++   手动停止取消自动发送且与出队互斥（不丢不重）。（待 A7）
++4. `ask_user` 答案仍回填原轮原工具调用；**ask 挂起态普通发送仍拒收**（唯一入口 = 内联卡）。
++5. 旧轮 `supplement` 历史可重放，重放渲染与落盘数据同形（live 形态不再生产；见 §4.2）。
++6. 宝模式派活回执不被切轮吞掉：切点只在工具执行后；最后一步无下一边界时按自然完成处理，回执照常落定。
++7. 托管 / 远程无僵尸入口：`pause_work_session` / `resume_work_session`、远程 `interject` / `resume`、
++   相位 `waiting-pause`、`input kind:'resume'`、`pausePending` 全部有明确归宿（退役或保持 `forbidden`）。
+ 8. 后台任务回流跨切轮存活：`command-result` 不丢、不重复注入。
++9. 切轮收场必须产出 `plan_snapshot`，且宿主收到（不得因 cut 提前 break 丢失）。
++10. 队列生命周期可验收：stop / 会话删除 / 归档 / 窗口重载后，队列不残留、不误发、不静默丢
++    （静默或提示口径见 A7）。
++11. 队列上限与逐条开轮成本有明确口径（上限值 / 不设限；N 条排队的最坏成本），见 A11。
+ 
+ ## 六、待拍板
+ 
+-| # | 事项 | 默认建议 |
++> A 组未闭合不得进入 §七 批 2；B 组可后置，但须在对应批次前记录默认值。
++
++### A 组（开工前必须拍板）
++
++| # | 事项 | 选项 | 默认建议 |
++| --- | --- | --- | --- |
++| A1 | 任务表跨 turn 延续 | ① 不跨 turn，意图经历史延续 ② 引入跨 turn 任务表接力 | ①；跨 turn 追踪列远期锚点 |
++| A2 | 切轮文本与排队文本的先后 | ① 切轮文本插队首 ② 严格输入序（切轮文本排在已排队之后） | ① |
++| A3 | **cut 的宿主可观测终态**（决定 live 与盘是否同形） | ① 复用 `aborted`：step 边界后由宿主 abort 旧流，走既有停止收场 ② 内核新增 `cut` 终态（chunk + 结果位），宿主识别后走 interrupted 收场 ③ 内核 yield aborted 并带 `stopReason:'cut'`，宿主按该原因分流 | ③（协议扩张最小，但需宿主改判据）；选 ① 则「切轮」与「停止」在宿主侧同路径，需额外区分文案 |
++| A4 | **R10 撤回通道**（与 §4.1 / R12 退役冲突） | ① 保留 `remove_pending_item` 等消息，重指向宿主新队列 ② 新增最小消息（仅撤回一条），旧消息真退役 ③ 不做逐条撤回，只做「入队可见 + 停止取消」 | ①（协议零新增，只换真源）；若选 ③ 则 R10 的最小可见面要改写 |
++| A5 | 档位模型 | ① 会话级持久档（工作会话默认温和，宝模式恒果断） ② 每次发送由按钮决定（无持久档） ③ 持久档 + 单次覆盖 | ③；需给真源字段与读取点 |
++| A6 | PAUSED(ask) 收到 `chat()` 的契约（删 PAUSED 自动恢复后） | ① 明确拒绝并提示「先作答或停止」 ② 先收场 ask（unanswered）再发新轮 ③ 维持自动恢复（与本案目标冲突，不建议） | ① |
++| A7 | 队列生命周期与 stop 回填 | ① 多条全部回草稿 ② 仅队首回草稿，其余留队 ③ 全部丢弃并提示；重启 / 删除 / 归档是否提示单列 | ② + 重启与删除时给一次可见提示（避免静默丢失） |
++| A8 | confirm-pending 时的切轮策略 | ① 禁用切轮按钮 ② 降级为 stop（abort 当前确认） ③ 等确认完成后再切 | ①（语义最诚实；② 会让「换轮」变「叫停」） |
++| A9 | 内核版本策略（公开 API 退役） | ① major bump + 升级指南 ② minor + 弃用期 | ①；作为开工前置门，不随批临时定 |
++| A10 | 跨仓远程相位退役与协议版本 | ① 同批删 `waiting-pause` / `resume`，手机端最低版本抬升 ② 先保留相位返回 `forbidden`，下一版删 | ① + 明确最低宿主版本；桥改动跑 `check_bridge.dart` |
++| A11 | 队列上限与逐条开轮成本 | ① 沿用 5 条上限 ② 新上限值 ③ 不设上限；N 条排队是否合并 | ①；v1 不做合并，观察后再定 |
++
++### B 组（可后置）
++
++| # | 事项 | 默认 |
+ | --- | --- | --- |
+-| 1 | 任务表跨 turn 延续 | 不跨 turn，规划意图经会话历史延续；跨 turn 任务追踪列远期锚点 |
+-| 2 | 切轮文本与排队文本的先后 | 切轮文本插队首 |
+-| 3 | 内核版本策略（公开 API 退役） | 随实施批按 breaking 定 major / minor + 升级指南 |
+-| 4 | 「打断本轮」快捷键（如 Ctrl+Enter） | 后置 |
++| B1 | 「打断本轮」快捷键（如 Ctrl+Enter） | 后置 |
++| B2 | 切轮可取消性（反悔） | 后置；v1 UI 明示不可反悔 |
++| B3 | 排队文本合并成一条新轮输入 | 后置（观察驱动） |
+ 
+ ## 七、实施顺序
+ 
+-1. **文档 / 术语**：本文档、术语锚点修订、导航索引同步、台账登记。
+-2. **内核**：`turnCutRequested` 信号 → 删 pause / interject 机制 → ask 收窄 → 删 `autoResumeIfPaused`。
+-3. **宿主 / 协议 / webview**：按钮矩阵、输入路由、队列投影、`runFlow` 退出钩子、托管工具与远程命令退役。
+-4. **测试与兼容**：旧行为用例删改、§五 新守卫逐条变异验证；重点场景——停止后即发、连续切轮、ask 中停止、切换会话、宝派发中切轮、旧数据重放。
++0. **拍板前置**：闭合 §六 A 组（至少 A3 / A4 / A5 / A6 / A7 / A8 / A9 / A10 与批 2 相关项）。
++1. **文档 / 术语**：本文档、术语锚点修订、导航索引同步、台账登记。术语「气口」收窄须与 A3 / A5 同批，
++   避免先改定义再改语义造成二次漂移。
++2. **内核（先加不删）**：加 `turnCutRequested` 与宿主可观测终态（按 A3）→ 宿主迁移 → 再删
++   pause / interject 机制 → ask 收窄 → 删 `autoResumeIfPaused` 的 PAUSED 分支。
++   **禁止**先删 API 再改宿主：宿主仍调用 `requestPause` / `interject` / `getPendingInterjections` /
++   `resumeExecution`，中间态会 tsc 不过、宿主 dist 代际不一致。
++3. **宿主 / 协议 / webview**：按钮矩阵、输入路由、队列投影（真源切到宿主）、终态收场钩子、
++   托管工具与远程命令 / 相位表退役、`pausePending` 与 `input kind:'resume'` 收口；
++   同批改会红的闸（`publicMemberSurfaceGuard`、`commentHygiene`、MAX 镜像、remote policy 矩阵、
++   sessionProjection）。
++4. **测试与兼容**：旧行为用例删改、§五 每条不变量映射守卫文件 + 变异靶标；
++   重点场景——停止后即发、连续切轮、ask 中停止、切换会话、宝派发中切轮、confirm 等待中切轮、
++   旧数据重放、窗口重载 / 会话删除。跨仓手机侧不在本仓，相位表是桥契约，须按
++   [verification.md](../.trae/rules/verification.md) 跑 `check_bridge.dart`。
+ 
+ ## 八、关联
+ 
+ - [pause-ask-resume-design.md](./architecture/pause-ask-resume-design.md)（处置对象：第二部分暂停 / 插话场景随减法退役，队列结构收窄为 `command-result`）
+-- [turn-runtime-render-ssot.md §3.5 输入](./architecture/turn-runtime-render-ssot.md)（`waiting(pause)` 行与 supplement 路由随减法退役）
++- [turn-runtime-render-ssot.md §3.5 输入](./architecture/turn-runtime-render-ssot.md)（`waiting(pause)` 行、`input kind:'resume'` 与 supplement 路由随减法退役）
++- [external-task-pause-resume-design.md](./architecture/external-task-pause-resume-design.md)（历史废弃稿；清理「暂停续跑」文档时需知它已整体废弃，不再作为真源）
+ - [ADR-036-background-task-lifecycle-boundary.md §决策](../.trae/decisions/ADR-036-background-task-lifecycle-boundary.md)（`command-result` 回流边界——本方案不触碰，R1 / R14）
+ - [ADR-044-turn-existence-decoupled-from-settlement.md §决策](../.trae/decisions/ADR-044-turn-existence-decoupled-from-settlement.md)（收场原语 `appendInterrupted` / `abandonTurn`——切轮复用，R8）
+ - [terminology-anchor-rules.md §5 完整术语表](../.trae/rules/terminology-anchor-rules.md)（「气口」定义收窄的唯一落点）
+-- `hostedDispatchRun.ts` 的 `dispatchHostedInputWith`（接管判据随退役收窄，R13）
++- [方案-手机远程控制-20261110.md](./方案-手机远程控制-20261110.md)（远程命令 / 相位 / 协议版本的同批处置对象，R12 / A10）
++- [verification.md](../.trae/rules/verification.md)（桥改动必跑 `check_bridge.dart` 的纪律来源）
++- `dispatchHostedInputWith`（`hostedDispatchRun.ts`，R13：判据本身无需收窄，只清注释）
+-- 
+2.47.3
+
