@@ -494,6 +494,34 @@ describe('chatPanel 会话管理（2026-08-17 重构：标题条按钮 + 历史�
     expect(cast._rolePackFallbackNotified.has('2026-08-14-s2')).toBe(false);
   });
 
+  it('handleDeleteSession：该会话有排队输入 → 丢弃必须可见（带条数）且队列清空（A6-d）', async () => {
+    const { store, roundStore, provider, posted } = setup();
+    seedSession(store, roundStore, '2026-08-14-s2', [{ role: 'user', content: 'y', ts: 't3' }]);
+    // 直接向宿主队列投一条：模拟「运行中回车排队、随后该会话被删」
+    const queue = (
+      provider as unknown as {
+        _queueFeature: {
+          enqueue(sid: string, i: { text: string }): boolean;
+          view(sid: string): readonly { text: string }[];
+        };
+      }
+    )._queueFeature;
+    expect(queue.enqueue('2026-08-14-s2', { text: '删了就没了的那条' })).toBe(true);
+
+    vi.mocked(vscode.window.showWarningMessage).mockResolvedValue('Delete' as never);
+    await (
+      provider as unknown as { handleDeleteSession(s: string): Promise<void> }
+    ).handleDeleteSession('2026-08-14-s2');
+
+    // 丢弃有可见提示，且带条数（禁止静默吞输入）
+    const notices = ofType<{ type: string; message: string }>(posted, 'notice');
+    expect(notices.some((n) => n.message.includes('1 queued message(s) were discarded'))).toBe(
+      true,
+    );
+    // 队列确实清空（不留幽灵条目，后续不会对已删会话出队）
+    expect(queue.view('2026-08-14-s2')).toEqual([]);
+  });
+
   it('handleDeleteSession：确认取消则不删除', async () => {
     const { store, roundStore, provider } = setup();
     seedSession(store, roundStore, '2026-08-14-s2', [{ role: 'user', content: 'y', ts: 't2' }]);
