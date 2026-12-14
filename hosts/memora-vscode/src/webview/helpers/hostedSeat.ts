@@ -43,6 +43,17 @@ export interface HostedSeatDeps {
     sessionId: string,
   ) => Promise<void>;
   /**
+   * 默认档排队区撤回（INPUT-DUAL-TRACK-1）
+   *
+   * 不进 `forward`：队列按会话分片，forward 会落到侧栏 `_currentSessionId`，
+   * 把助手窗的撤回作用到工作会话队列上（真机表现为「点了没反应 + 侧栏队列被误删」）。
+   * 与 `handleInput` 同型——带目标会话定向投递。
+   */
+  handleQueuedInput: (
+    msg: Extract<WebviewToExtensionMessage, { type: 'queued_input' }>,
+    sessionId: string,
+  ) => void;
+  /**
    * 助手窗图片上行（IMAGE-TARGET-1）：按**助手会话**定向回执，不转 forward。
    *
    * forward 会把 `image_picked` 投给侧栏 `_currentSessionId` = 真机串窗根因。
@@ -184,6 +195,12 @@ export function createHostedSeat(deps: HostedSeatDeps): HostedSeat {
     if (msg.type === 'clear_pending_queue' || msg.type === 'remove_pending_item') {
       // 助手窗是气泡级取景，不渲染待发送插话区 ⇒ 这两类上行无承载对象，显式忽略
       // （若将来渲染，须按助手会话投递，不能转给 forward——那会作用到侧栏会话）
+      return;
+    }
+    if (msg.type === 'queued_input') {
+      // 默认档排队区：按助手会话定向（不 forward——队列按 sid 分片，见 deps 注释）
+      const sid = resolveSessionId();
+      if (sid) deps.handleQueuedInput(msg, sid);
       return;
     }
     if (msg.type === 'polish_input') {

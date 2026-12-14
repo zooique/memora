@@ -178,7 +178,24 @@ export type SearchEngineSetting = string;
  *     ⚠️ 已知限制：**草稿期**（会话尚未建立、无元数据载体）的加锁无处可写，要等首条
  *     消息把草稿 flush 成会话后由宿主补落——「草稿期锁了、没发就关窗」会白锁。
  */
-export type WebviewInputKind = 'send' | 'answer' | 'resume' | 'regenerate' | 'pin';
+/**
+ * 输入语义（INPUT-DUAL-TRACK-1 分期 3 起）
+ *
+ * `send` 是**默认档**：运行中入宿主排队队列，等当前轮终态收场后开新轮；空闲时新轮起点。
+ * `supplement` 是**显式补充档**：直接复用 `sendInput` 的 streaming 分支（`interjectInput`）
+ * 写当前轮。两档从同一个输入框出发，但按钮/语义分离——这是消除「唯一输入口两种心智模型」的
+ * 协议层落点。ask 挂起态 `supplement` 被宿主守卫拒收（A5）；confirm-pending 可用（A7）。
+ */
+export type WebviewInputKind = 'send' | 'supplement' | 'answer' | 'resume' | 'regenerate' | 'pin';
+
+/**
+ * 默认档排队条目的投影形状（宿主队列 → webview 只读）
+ *
+ * `id` = 会话内单调序号（撤回按 `index` 定位，不按 id——index 是数组位置，id 只供渲染 key）；
+ * `text` 随投影下发，撤回时 webview 据此乐观回填输入框，不等宿主回执文本。
+ * 形状定义在此（协议 DTO 单点），helper 与两侧渲染都 import 它，禁止各自复述。
+ */
+export type QueuedInputView = { id: number; text: string };
 
 /**
  * 对话引用（右键「添加到对话」挂到下一轮上下文）：文件或目录
@@ -829,6 +846,18 @@ export type WebviewToExtensionMessage =
    * → postTurnUpdate() 投影更新后的 pendingQueue。
    */
   | { type: 'remove_pending_item'; index: number }
+  /**
+   * 默认档排队区操作（排队开新轮的输入项撤回 / 清空）
+   *
+   * 与上方 `remove_pending_item` / `clear_pending_queue` **刻意分开**：那两条编辑的是
+   * 内核 interject 队列（写当前轮），本条编辑宿主会话级排队队列（等收场开新轮）——
+   * 合并即把「删补充」与「撤排队」两套语义揉进一条通道（方案 F6）。
+   * 用 `action` 分流（撤回 / 清空）而非各开一条 type，复用 `general_setting` 先例，
+   * 协议治理只 +1 条通道。webview 投影自带 text，撤回后由 webview 乐观回填输入框，
+   * 宿主回推 `turn_update.queuedInputs` 新快照确认。
+   */
+  | { type: 'queued_input'; action: 'remove'; index: number }
+  | { type: 'queued_input'; action: 'clear' }
   // ─── 大模型配置面板消息 ───
   /** 请求加载 Provider 列表 */
   | { type: 'cfg_load' }
@@ -2267,6 +2296,21 @@ export type ExtensionToWebviewMessage =
       rounds: RoundView[];
       state: TurnState;
       pendingQueue?: readonly string[];
+      /**
+       * 默认档排队区投影（宿主会话级队列快照；缺省 = 不刷新）
+       *
+       * 与 `pendingQueue`（内核 interject 队列，写当前轮）刻意分开——两者归属与收场语义不同，
+       * 合并即语义偷换（方案 F6）。webview 自带 text，撤回可乐观回填输入框。
+       */
+      queuedInputs?: readonly QueuedInputView[];
+      /**
+       * 显式「补充到本轮」按钮是否可用（INPUT-DUAL-TRACK-1 分期 3 · A3/A5/A7）
+       *
+       * 由宿主按 `!isRoundSettled(最近轮)` ∧ ¬waiting(ask) ∧ ¬waiting(pause) 算出；
+       * webview 只读本布尔，不复制内核终态判据（SSOT）。缺省 = 隐藏（旧宿主兼容）。
+       * confirm-pending 不在排除项内（A7：interject 进内核队列等审批后消费）。
+       */
+      canSupplement?: boolean;
       /** true = 会话重放快照，webview 整批重建 rounds；缺省 = 运行时每步投影 */
       replay?: boolean;
     }

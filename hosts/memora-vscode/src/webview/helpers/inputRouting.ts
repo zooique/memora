@@ -21,6 +21,7 @@ import type {
   WebviewToExtensionMessage,
 } from '../../shared/protocol.js';
 import { truncateFailNotice } from '../panels/chatTurnStructureOps.js';
+import type { QueuedInput } from './inputQueue.js';
 
 type InputMsg = Extract<WebviewToExtensionMessage, { type: 'input' }>;
 
@@ -52,6 +53,15 @@ export interface InputRoutingDeps {
     attachments?: ImageRef[],
     sessionRefs?: SessionRef[],
   ) => Promise<void>;
+  /**
+   * 目标会话是否有「纯运行中」的活跃流（默认档排队分流判据）
+   *
+   * **只判 streaming**，刻意不含 ask / pause 等待态：ask 仍拒收、pause 仍带文本续跑，
+   * 两条走 `sendInput` 现成路由（不动清单 §3.3）。判据与 `sendInput` 的 streaming 分支同源。
+   */
+  isRunActive: (sessionId: string) => boolean;
+  /** 默认档：把本条输入入宿主队列（等本轮终态收场后自动发新轮），并推投影 */
+  enqueue: (sessionId: string, input: QueuedInput) => void;
   /** 指定会话是否停在某等待相位 */
   isWaiting: (sessionId: string, reason: 'ask' | 'pause') => boolean;
   /** 指定会话的 turn 状态（日志痕用） */
@@ -124,6 +134,20 @@ export async function routeInput(
     case 'send': {
       const text = msg.text?.trim() ?? '';
       if (!text) return;
+      // 默认档（INPUT-DUAL-TRACK-1）：纯运行中（有活跃流）⇒ 入宿主队列等本轮终态收场后
+      // 自动发新轮，不写当前轮。ask / pause 等待态**不在此分流**——它们沿用 sendInput
+      // 的现成路由（ask 拒收 / pause 带文本续跑），不动清单 §3.3 锁死的行为。
+      if (deps.isRunActive(sessionId)) {
+        deps.enqueue(sessionId, {
+          text,
+          skillName: msg.skillName,
+          refs: msg.refs,
+          injections: msg.injections,
+          attachments: msg.attachments,
+          sessionRefs: msg.sessionRefs,
+        });
+        return;
+      }
       // 上一轮已收场 ⇒ 新 turn 起点是唯一必然可用的安全点；补做失败不拦发送
       if (deps.providerStale()) await deps.applyProviderRefresh();
       await deps.sendInput(
@@ -138,6 +162,29 @@ export async function routeInput(
       // 草稿期已锁清单补落（sendInput 已把草稿 flush 成会话，此刻才有元数据载体）
       if (msg.skillPinned === true || msg.refs?.some((r) => r.pinned === true))
         deps.writePinned(sessionId, msg);
+      return;
+    }
+    case 'supplement': {
+      // 显式补充档（INPUT-DUAL-TRACK-1 分期 3）：**绕过默认档入队分流**，直接走 sendInput；
+      // 其 streaming 分支命中 interjectInput（写当前 roundId，不新开轮），内核全链不改。
+      const text = msg.text?.trim() ?? '';
+      if (!text) return;
+      // A5 双保险：ask 挂起态拒收（webview 已按 A3 隐藏按钮，这里是宿主守卫）。
+      // 不改写为 answer：逐题作答唯一入口是内联提问卡（同 sendInput 的 ask 分支口径）。
+      if (deps.isWaiting(sessionId, 'ask')) {
+        console.warn('补充输入在 ask 挂起态被丢弃', sessionId);
+        return;
+      }
+      if (deps.providerStale()) await deps.applyProviderRefresh();
+      await deps.sendInput(
+        sessionId,
+        text,
+        msg.skillName,
+        msg.refs,
+        msg.injections,
+        msg.attachments,
+        msg.sessionRefs,
+      );
       return;
     }
     case 'answer': {

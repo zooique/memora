@@ -2,7 +2,8 @@
  * 输入收口验收测试
  *
  * 验证 `handleInput` 单一入口按 turn 相位路由（单一判据）：
- *   - running 态 send → agent.interject 排队（无缝插话，不发起新 chat）
+ *   - running 态 supplement → agent.interject 排队（显式补充，不发起新 chat）；
+ *     running 态 send 已于 INPUT-DUAL-TRACK-1 改走默认档排队（等收场开新轮），另有用例锁住
  *   - waiting(ask) 态 answer → answerQuestion 回填 + resumeExecution('question-answer') 续跑
  *     （提问原文从 `_turnState.waiting.questions` 读，ask 域在途提问整体清空）
  *   - waiting(ask) 态 send（底部输入框回车）→ **整条拒收**：既不走 answer、也不退化成
@@ -170,7 +171,7 @@ interface InputCast {
   /** IMG-8 兜底取窗口用；个别用例覆写 getActive 返回值（默认 undefined = 未配置） */
   _providerStore: { getActive(): Promise<{ contextWindow?: number } | undefined> };
   handleInput(msg: {
-    kind: 'send' | 'answer' | 'resume' | 'pin';
+    kind: 'send' | 'supplement' | 'answer' | 'resume' | 'pin';
     text?: string;
     answers?: string[];
     skillName?: string;
@@ -196,7 +197,7 @@ function mount(h: ReturnType<typeof setupInput>, agentStub = inputAgentStub()) {
 }
 
 describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () => {
-  it('running 态 send → interject 排队（无缝插话），不发起新 chat', async () => {
+  it('running 态 supplement → interject 排队（显式补充），不发起新 chat', async () => {
     const h = setupInput();
     const { interject, chat } = mount(h);
     // 相位：running（流在跑 + 非挂起）
@@ -204,7 +205,7 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
 
-    await h.cast.handleInput({ kind: 'send', text: '补充要求' });
+    await h.cast.handleInput({ kind: 'supplement', text: '补充要求' });
 
     // interject 入队成功即投回执（同一次落盘事实，带真实轮身份；助手形态即时上屏）
     expect(interject).toHaveBeenCalledTimes(1);
@@ -218,6 +219,27 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     // 不中断旧流、不发起新 chat
     expect(chat).not.toHaveBeenCalled();
     expect(h.posted.filter((m) => (m as { type?: string }).type === 'status')).toHaveLength(0);
+  });
+
+  it('running 态 send → 默认档排队开新轮（不 interject、不发起新 chat），投影带排队项', async () => {
+    const h = setupInput();
+    const { interject, chat } = mount(h);
+    h.cast.runtimeFor().streaming = true;
+    h.cast.runtimeFor().abortController = new AbortController();
+    h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
+
+    await h.cast.handleInput({ kind: 'send', text: '排队下一轮再执行' });
+
+    // 默认档与显式补充档分家（方案 F6）：send 不进 interject 队列，也不立刻开新轮
+    expect(interject).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    expect(
+      h.posted.some(
+        (m) =>
+          (m as { type?: string }).type === 'turn_update' &&
+          ((m as { queuedInputs?: readonly unknown[] }).queuedInputs?.length ?? 0) === 1,
+      ),
+    ).toBe(true);
   });
 
   it('waiting(ask) 态 send（composer）→ 整条拒收：不 answerQuestion、不上屏、不续跑', async () => {
@@ -523,7 +545,7 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
 
-    await h.cast.handleInput({ kind: 'send', text: '第 6 条' });
+    await h.cast.handleInput({ kind: 'supplement', text: '第 6 条' });
 
     // 整条拒收：不上屏（user 气泡 = 已入队的视觉镜像，判定后置）、不续跑
     expect(h.posted.filter((m) => (m as { type?: string }).type === 'user')).toHaveLength(0);
@@ -544,7 +566,7 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
 
-    await h.cast.handleInput({ kind: 'send', text: '第 5 条' });
+    await h.cast.handleInput({ kind: 'supplement', text: '第 5 条' });
 
     expect(interject).toHaveBeenCalledTimes(1);
     expect(h.posted.filter((m) => (m as { echo?: string }).echo === 'enqueued')).toHaveLength(1);
@@ -559,7 +581,7 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
 
-    await h.cast.handleInput({ kind: 'send', text: '补充要求' });
+    await h.cast.handleInput({ kind: 'supplement', text: '补充要求' });
 
     // ① 可见提示（复用流内 error 消息协议，零新增通道）
     // 文案真源已迁至 windowNotices.interjectUnsavedNotice（`vscode.l10n.t`，测试替身返回英文键），

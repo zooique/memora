@@ -1,0 +1,122 @@
+/**
+ * 默认档（排队开新轮）的宿主会话级内存队列
+ *
+ * 归属按会话：`Map<sessionId, QueuedInput[]>`。队列是**宿主侧新对象**，与内核
+ * `interruptQueue`（pause / interject / command-result 三 kind 共用）物理隔离——
+ * 排队文本要等本轮终态收场才以 `processUserInput` 开新轮，绝不进内核队列（方案 R3）。
+ *
+ * 为什么不落盘：重启 / 窗口重载即丢且用户可见（方案 §2.2 / A6「重启 / 删除 / 归档给一次可见提示」）。
+ * 不进 `workspaceState`、不写 `.memora`——排队是瞬态意图，不是对话历史。
+ *
+ * 四纪律（与 `pendingQueueActions.ts` 同构）：
+ * - **真源单点**：宿主持真相，webview 只读投影；禁止第二份队列；
+ * - **先读后变**：撤回 / 清空前先取被丢文本，供「丢弃信号帧 → 快照帧」成对消耗；
+ * - **成功才清**：出队发新轮撞 `chatLock` busy 时文本保留（F3 先例 `flushPendingTurnEndTasks`）；
+ * - **会话删除即 forget**：调用点 = 面板删会话成功路径。
+ *
+ * 为什么外置：`chatPanel.ts` 贴 max-lines 基线，面板只留字段与单行调用。
+ */
+import type { ImageRef } from '@zooique/memora';
+import type {
+  ChatRef,
+  InjectionSource,
+  QueuedInputView,
+  SessionRef,
+} from '../../shared/protocol.js';
+
+/** 排队条目：一条普通用户输入 + 其随行载荷（与 `sendInput` 参数同形，收场后原样重放开新轮） */
+export interface QueuedInput {
+  text: string;
+  skillName?: string;
+  refs?: ChatRef[];
+  injections?: Exclude<InjectionSource, 'active-file'>[];
+  attachments?: ImageRef[];
+  sessionRefs?: SessionRef[];
+}
+
+/** 输入队列外露面（窄口：只暴露路由 / 收场 / 投影三处用到的能力） */
+export interface InputQueue {
+  /** 入队：返回新序号（会话内单调，重置后从 0 起） */
+  enqueue(sessionId: string, input: QueuedInput): number;
+  /** 查看会话队列快照（只读数组，调用方不得改） */
+  snapshot(sessionId: string): readonly QueuedInput[];
+  /** 投影视图（带 id，供 webview 渲染与撤回） */
+  view(sessionId: string): readonly QueuedInputView[];
+  /** 条数（满员预检 / 空态门控） */
+  size(sessionId: string): number;
+  /** 逐条撤回：先读被丢文本再删，返回被丢条目（无则空数组 = no-op，不发信号） */
+  removeAt(sessionId: string, index: number): readonly string[];
+  /** 清空（停止 / 切轮取消）：返回全部被丢文本（空 = no-op） */
+  clear(sessionId: string): readonly string[];
+  /** 出队首条（收场钩子发新轮用）：先读后删，成功才清——由调用方发新轮成功后调 commit */
+  peek(sessionId: string): QueuedInput | undefined;
+  /** 确认消费首条（发新轮成功才调；撞 busy 不调 ⇒ 文本保留） */
+  commit(sessionId: string): void;
+  /** 会话永久删除：整条忘记 */
+  forget(sessionId: string): void;
+}
+
+/**
+ * 构造输入队列（纯内存，零 I/O；未注入也可用于单测）
+ *
+ * 内部条目带 id 与文本，撤回 / 清空返回被丢文本供宿主发信号帧。
+ */
+export function createInputQueue(): InputQueue {
+  type Entry = QueuedInput & { id: number };
+  const bySession = new Map<string, { items: Entry[]; nextId: number }>();
+
+  const slotOf = (sessionId: string) => {
+    let slot = bySession.get(sessionId);
+    if (!slot) {
+      slot = { items: [], nextId: 0 };
+      bySession.set(sessionId, slot);
+    }
+    return slot;
+  };
+
+  const toQueued = ({ id: _id, ...input }: Entry): QueuedInput => input;
+
+  return {
+    enqueue(sessionId, input) {
+      const slot = slotOf(sessionId);
+      const id = slot.nextId++;
+      slot.items.push({ ...input, id });
+      return id;
+    },
+    snapshot(sessionId) {
+      return bySession.get(sessionId)?.items.map(toQueued) ?? [];
+    },
+    view(sessionId) {
+      return bySession.get(sessionId)?.items.map(({ id, text }) => ({ id, text })) ?? [];
+    },
+    size(sessionId) {
+      return bySession.get(sessionId)?.items.length ?? 0;
+    },
+    removeAt(sessionId, index) {
+      const slot = bySession.get(sessionId);
+      if (!slot) return [];
+      const removed = slot.items[index];
+      if (!removed) return [];
+      slot.items.splice(index, 1);
+      return [removed.text];
+    },
+    clear(sessionId) {
+      const slot = bySession.get(sessionId);
+      if (!slot || slot.items.length === 0) return [];
+      const discarded = slot.items.map((item) => item.text);
+      slot.items = [];
+      return discarded;
+    },
+    peek(sessionId) {
+      const first = bySession.get(sessionId)?.items[0];
+      return first ? toQueued(first) : undefined;
+    },
+    commit(sessionId) {
+      const slot = bySession.get(sessionId);
+      if (slot) slot.items.shift();
+    },
+    forget(sessionId) {
+      bySession.delete(sessionId);
+    },
+  };
+}

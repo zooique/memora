@@ -23,6 +23,7 @@ function makeDeps(assistantSid: string | undefined = 'assistant-1'): {
   calls: {
     attach: unknown[][];
     polish: unknown[][];
+    queued: unknown[][];
     forward: unknown[][];
     refreshActivity: number;
   };
@@ -30,6 +31,7 @@ function makeDeps(assistantSid: string | undefined = 'assistant-1'): {
   const calls = {
     attach: [] as unknown[][],
     polish: [] as unknown[][],
+    queued: [] as unknown[][],
     forward: [] as unknown[][],
     refreshActivity: 0,
   };
@@ -44,6 +46,7 @@ function makeDeps(assistantSid: string | undefined = 'assistant-1'): {
       calls.polish.push([msg, sid]);
     },
     handleInput: async () => {},
+    handleQueuedInput: (msg, sid) => calls.queued.push([msg, sid]),
     attachImagesFrom: (msg, sid) => calls.attach.push([msg, sid]),
     forward: (msg) => calls.forward.push([msg]),
     isCurrentSession: (sid) => sid === 'side-current',
@@ -99,6 +102,30 @@ describe('HOSTED-POLISH-TARGET-1 · 助手窗润色按来源会话定向', () =>
     void seat.handleMessage(msg);
 
     expect(calls.polish).toEqual([[msg, 'assistant-1']]);
+    expect(calls.forward).toEqual([]);
+  });
+});
+
+describe('INPUT-DUAL-TRACK-1 · 助手窗排队撤回按会话定向（不串到侧栏队列）', () => {
+  it('queued_input → handleQueuedInput(助手会话)，绝不 forward', () => {
+    const { deps, calls } = makeDeps();
+    const seat = createHostedSeat(deps);
+    const msg = { type: 'queued_input', action: 'remove', index: 1 } as const;
+
+    seat.handleMessage(msg);
+
+    expect(calls.queued).toEqual([[msg, 'assistant-1']]);
+    expect(calls.forward).toEqual([]);
+  });
+
+  it('助手指针失效（空会话 id）→ 不盲投：既不撤侧栏队列也不 forward', () => {
+    // 必须传空串：makeDeps(undefined) 会走默认参数 'assistant-1'，测不到空态
+    const { deps, calls } = makeDeps('');
+    const seat = createHostedSeat(deps);
+
+    seat.handleMessage({ type: 'queued_input', action: 'clear' });
+
+    expect(calls.queued).toEqual([]);
     expect(calls.forward).toEqual([]);
   });
 });

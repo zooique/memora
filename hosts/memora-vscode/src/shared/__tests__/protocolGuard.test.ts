@@ -118,8 +118,12 @@ import { join } from 'node:path';
  *  零新 type ⇒ 实测仍 150，阈值不动。
  *  2026-11-30 会话引用（`SESSION-REF-1`）：`input` 加可选 `sessionRefs`（SessionRef 指针数组，
  *  只带 sessionId + 标题快照），复用既有发送通道，零新 type ⇒ 实测仍 150，阈值不动。
+ *  2026-12-14 默认档排队（`INPUT-DUAL-TRACK-1` 分期 2）+1（`queued_input`，W→E）：
+ *  撤回 / 清空共用一条、以 `action` 分流（复用 `general_setting` 先例），不各开通道；
+ *  `turn_update.queuedInputs` 是 DTO 加字段、零新 type。刻意不复用 `remove_pending_item`
+ *  （那条编辑内核 interject 队列，写当前轮，合并即语义偷换 F6）。实测 151，阈值重算 152。
  */
-const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 151;
+const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 152;
 
 /** 从 protocol.ts 源码提取去重消息类型集合（过滤注释，仅统计 `type: '...'` 字面量） */
 function extractMessageTypes(source: string): Set<string> {

@@ -251,6 +251,12 @@ import {
 import { createChatMemoryOps } from './chatMemoryOps.js';
 // 运行控制域（B9-D-6 按 op 组外置）：停止 / 暂停 toggle / 恢复，共用会话级运行态与 ask 协调器
 import { createChatRunControlOps, type HostedRunControlOps } from './chatRunControlOps.js';
+// 默认档排队 feature（INPUT-DUAL-TRACK-1）：队列真源 + 出队 + 全回调单点装配
+import { createQueueFeatureFor } from '../helpers/queuedInputFeature.js';
+// 摘要解锁门（收场段同域外置）：竞速 / 对称解绑 / 失败出口的判据单点在 helper
+import { armSummaryDoneGate } from '../helpers/summaryDoneGate.js';
+// 补充按钮可用性（A3/A5/A7）：终态判据复用内核 isRoundSettled，webview 只读布尔
+import { canSupplementNow } from '../helpers/supplementAvailability.js';
 import {
   buildDocContextBlock,
   buildGitChangesContextBlock,
@@ -346,6 +352,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     polishInput: (msg, sessionId) =>
       polishInput(this._polishDeps, msg.text, sessionId, msg.requestId),
     handleInput: (msg, sessionId) => this.handleInput(msg, sessionId),
+    handleQueuedInput: (msg, sessionId) => this._queueFeature.onQueuedMessage(msg, sessionId),
     attachImagesFrom: (msg, sessionId) => this.attachImagesFrom(msg, sessionId),
     forward: (msg) => this.handleWebviewMessage(msg),
     isCurrentSession: (sessionId) => sessionId === this._currentSessionId,
@@ -456,6 +463,15 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     getAgent: () => this._agent,
     getAgentOrWarn: () => this.getAgentOrWarn(),
   });
+  /** 默认档排队 feature（队列真源 + 出队 + 全回调，装配见 queuedInputFeature） */
+  private readonly _queueFeature = createQueueFeatureFor(
+    this.runtimeFor.bind(this),
+    this.sendInput.bind(this),
+    (sid, message) => this.postToSession(sid, { type: 'notice', level: 'error', message }),
+    this.postTurnUpdateFor.bind(this),
+    () => this._currentSessionId,
+    l10n.t,
+  );
   /** 运行控制域（B9-D-6 外置）：停止 / 暂停 toggle / 恢复（不做相位裁决，裁决在 handleInput） */
   private readonly _runOps = createChatRunControlOps({
     // 带会话 id ⇒ 按该会话路由（助手窗停止 / 暂停的反馈进助手窗）；缺省 = 侧栏当前会话
@@ -472,7 +488,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     runFlow: (factory, sessionId, seed) => this.runFlow(factory, seed, sessionId),
     syncPendingQueue: (force, sessionId) => this.syncPendingQueue(force, sessionId),
     postPendingDiscarded: (items, sessionId) =>
-      this.postPendingDiscardedFor(sessionId ?? this._currentSessionId, items),
+      this.postToSession(sessionId ?? this._currentSessionId, {
+        type: 'pending_discarded',
+        items: [...items],
+      }),
     onUserStopped: (_agent, roundId, sessionId) => {
       this._hostedNotifier.notePausedStop(sessionId, roundId);
       // ↓ P1 新增：托管 Worker 会话被用户停止 → workStatus='failed'（helper 抽离）
@@ -1459,10 +1478,14 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
             level: 'info',
             message: l10n.t('Cleared {0} pending message(s)', count),
           }),
-        postDiscarded: (items: readonly string[]) =>
-          this.postPendingDiscardedFor(this._currentSessionId, items),
+        postDiscarded: (items) =>
+          this.postToSession(this._currentSessionId, { type: 'pending_discarded', items: [...items] }),
         sync: () => this.syncPendingQueue(),
       });
+    } else if (msg.type === 'queued_input') {
+      // 默认档排队区操作（撤回 / 清空）——与 interject 队列刻意分开（F6）；
+      // webview 投影自带 text 乐观回填，本处只改真源 + 推快照（实现在 feature）
+      this._queueFeature.onQueuedMessage(msg);
     } else if (msg.type === 'polish_input') {
       // 文本润色（输入框入口）：调 agent.polish(text) 润色输入框内容，
       // 回执 polish_input_result（无 msgId——输入框润色不回写单条消息）
@@ -1853,6 +1876,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     this._snapshots.deleteSession(sessionId); // 任务条「收起态」桶随会话一起消失（防僵尸 id 长期驻留）
     this._rolePackFallbackNotified.delete(sessionId); // 回落提示去重键同生命周期收口
     this._composerDrafts.forget(sessionId); // 会话永久删除：它的未发送草稿一起清（不留垃圾键）
+    this._queueFeature.forget(sessionId); // 会话永久删除：排队输入一起清（不留僵尸队列）
     this.refreshSessionActivity(); // 摘除后立即重推快照（角标 / 列表标识随之熄灭）
   }
 
@@ -2749,6 +2773,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       state,
       replay,
       pendingQueue,
+      queuedInputs: this._queueFeature.view(sessionId), // 默认档排队区（与 pendingQueue 两套语义）
+      canSupplement: canSupplementNow(rounds, state), // 显式补充档（A3/A5/A7，判据只在 helper）
     });
   }
 
@@ -2855,6 +2881,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         applyProviderRefresh: () => this.applyActiveProviderRefresh(),
         sendInput: (sid, text, skillName, refs, injections, attachments, sessionRefs) =>
           this.sendInput(text, skillName, refs, injections, attachments, sid, sessionRefs),
+        // 默认档分流：只判纯 streaming（ask / pause 仍走 sendInput 现成路由，不动清单）
+        isRunActive: (sid) => this._queueFeature.isRunActive(sid),
+        enqueue: (sid, input) => this._queueFeature.enqueue(sid, input),
         isWaiting: (sid, reason) => this.isWaitingFor(sid, reason),
         turnState: (sid) => this.turnStateFor(sid),
         askFor: (sid) => this.askFor(sid),
@@ -3278,20 +3307,13 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 三种运行态（thinking / paused / done）的分支与「paused 必须以中断收场」的理由都在该模块内
    * （ADR-044 决策 3）；本处只留转发口（一行式字段，省下的行数留给面板既有注释）。
    */
-  private readonly handleStop = (sessionId?: string) => this._runOps.handleStop(sessionId);
+  private readonly handleStop = (sessionId?: string) =>
+    this._queueFeature.stopAndThen(sessionId ?? this._currentSessionId, () =>
+      this._runOps.handleStop(sessionId),
+    );
 
-  /**
-   * 插话丢弃信号唯一发点（吸收时上屏机制的宿主侧一半）
-   *
-   * 载荷 = 被丢条目文本（**先读后丢**模式取得，发点不自己再查队列——丢弃与读值必须
-   * 原子相邻，否则竞态窗口内队列变化会发错内容）。
-   * 调用契约：发本信号后**必须**紧跟 syncPendingQueue（推新快照）——webview 丢弃缓冲
-   * 按「信号帧 → 快照帧」成对消耗，只发信号不推快照会让缓冲残留、误吞后续消费条目。
-   */
-  private postPendingDiscardedFor(sessionId: string, items: readonly string[]): void {
-    if (items.length === 0) return;
-    this.postToSession(sessionId, { type: 'pending_discarded', items: [...items] });
-  }
+  // 插话丢弃信号发点已内联到 dispatchPendingQueueAction 接线处：载荷 = 先读后丢取得的
+  // 文本（发点不重查队列，避免竞态发错内容）；发帧后必须紧跟 sync（信号帧 → 快照帧成对）。
 
   /**
    * 暂停按钮 toggle —— 实现已按 op 组外置到 `chatRunControlOps.ts`（B9-D-6）
@@ -3877,64 +3899,31 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 判据输入补本轮内存事件：盘面快照在流尾 checkpoint 前读，末段回执可能只在内存——
       // 传 liveTurn 与盘面按 seq 合并，防漏判回执误起补派轮。
       this._runOps.maybeWakeDispatchRepair(sessionId, settledRound, latestRoundId, liveTurn);
-      // status:done 延后到摘要完成（或 5s 兜底）——防 done 后立即删除导致孤儿 round-summary
-      // 摘要 Promise 的 then/catch 都会 emit roundSummaryGenerated（成功或失败），正常事件很快到达；
-      // 5秒兜底足够抗偶发网络抖动，避免 UI 长时间卡在 thinking 态让用户困惑
-      const SUMMARY_WAIT_TIMEOUT_MS = 5_000;
-      // 本流归属实例已在上方捕获（`const agent`）——闭包内直接复用，不读 this._agent
-      // （用户切走后 this._agent 已是另一会话的实例，读它即串台）
-      let resolved = false;
-      /** 解锁回调：受本会话 streaming 状态门控，防跨轮竞态（旧轮事件误触冲掉新轮 thinking） */
-      const unlockDone = () => {
-        if (resolved) return;
-        resolved = true;
-        // 竞态防护：本流归属会话的新轮已开始 → 跳过，让新轮走自己的 done 流程
-        if (runtime.streaming) return;
-        // 会话归属防护：摘要回调在流上下文之外触发，用户可能已切走——
-        // 该会话此刻没有任何视图在显示时直接不发（有助手窗绑它时照常投，互不串台）
-        if (!this.viewsMayShow(sessionId)) return;
-        this.postToSession(sessionId, { type: 'status', state: 'done' });
-      };
-      const timeoutHandle = setTimeout(() => {
-        // 超时也手动解绑事件监听，防累积泄漏（.once 只在触发时自动解绑，超时不触发会遗留 handler）
-        agent.off('roundSummaryGenerated', onSummary);
-        unlockDone();
-      }, SUMMARY_WAIT_TIMEOUT_MS);
-      const onSummary = (info: { roundId: string; success: boolean }): void => {
-        clearTimeout(timeoutHandle);
-        // 与 setTimeout 分支对称解绑：本回调经 agent.on 注册（非 .once），只在
-        // 事件触发路径上解绑是不够的——每轮正常收到事件都会遗留一个 handler 累积。
-        agent.off('roundSummaryGenerated', onSummary);
-        // 摘要失败可观测出口：内核 runSummary 的三条失败路径（异步 reject / 同步 catch）
-        // 都发 success:false，此处此前只拿它解锁 UI 定时器、直接丢弃该字段 ⇒
-        // 摘要失败在 metrics/事件/记忆库四面皆不可见（「静默失败 = 假阴性」）。
-        // 走本文件既有的错误级 notice 单通道（见「会话异常可观测出口」节），
-        // 不新增日志路径、不新增协议字段、不改内核。
-        if (!info.success) {
-          // 摘要失败可观测：事件回调不在流上下文（ALS 取不到），故显式判会话归属——
-          // 后台会话的摘要失败不乱弹到当前界面上，但仍**留痕**（不静默吞掉失败）
-          if (sessionId === this._currentSessionId) {
-            this.post({
-              type: 'notice',
-              level: 'error',
-              message: l10n.t(
-                'Failed to generate the memory summary for this turn; its content will not be persisted automatically (the conversation itself is unaffected)',
-              ),
-            });
-          } else {
-            console.warn('Memora background session memory summary failed', sessionId);
-          }
-        }
-        unlockDone();
-      };
-      agent.on('roundSummaryGenerated', onSummary);
+      // status:done 延后到摘要完成（或 5s 兜底）——防 done 后立即删除导致孤儿 round-summary。
+      // 竞速 / 对称解绑 / 失败出口全在 helper；本流实例已在上方捕获（agent），闭包不读
+      // this._agent（用户切走后它已是另一会话实例，读它即串台）。
       // 删后注记（2026-10-18 · 5.0.0）：此处曾在轮次正常收尾时推送 Follow-up 建议
       // （governance.suggest() → 'suggestions' 协议）。该连锁随内核治理链整链退役同步拆除。
+      armSummaryDoneGate(agent, {
+        sessionId,
+        isStreaming: () => runtime.streaming,
+        viewsMayShow: () => this.viewsMayShow(sessionId),
+        postDone: () => this.postToSession(sessionId, { type: 'status', state: 'done' }),
+        postErrorNotice: (message) => this.post({ type: 'notice', level: 'error', message }),
+        warnBackground: (sid) =>
+          console.warn('Memora background session memory summary failed', sid),
+        isCurrentSession: () => sessionId === this._currentSessionId,
+        summaryFailureText: l10n.t(
+          'Failed to generate the memory summary for this turn; its content will not be persisted automatically (the conversation itself is unaffected)',
+        ),
+      });
     }
     // 本轮流式结束 → 推送活动指标快照（指纹 + 累计指标，默认折叠展示）
     this.postMetrics();
     // 预算可视化：推送上下文占用快照（输入区常驻指示器，脱离 showMetrics 独立常驻）
     this.postContextOccupancy();
+    // 默认档：终态收场后自动发排队下一条（非终态不发 / 撞 busy 保留文本，见 feature）
+    void this._queueFeature.drain(sessionId, settledRound?.status, controller.signal.aborted, pausedOnPurpose);
     // 面板在流期间被销毁过：全部落盘写完才归还会话锁（本方法最末）
     this._lockFinalizer.onStreamEnd(sessionId);
   }

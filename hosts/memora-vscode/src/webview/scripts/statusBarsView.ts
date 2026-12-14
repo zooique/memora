@@ -25,7 +25,7 @@
  */
 // 命名空间导入是判据⑯ 的要求：裸别名 `t` 会脱离 `l10n.t(` 的键面采集面
 import * as l10n from '@vscode/l10n';
-import type { BackgroundTaskView } from '../../shared/protocol.js';
+import type { BackgroundTaskView, QueuedInputView } from '../../shared/protocol.js';
 import { getIconSvg, populateIcons } from './icons.js';
 
 /** StatusDock 挂载条容器依赖：DOM 锚点 + 裁决器上报 2 面 + 插话回写 + postMessage */
@@ -34,10 +34,18 @@ export interface StatusBarsViewDeps {
   document: Document;
   /** #inputBar（三条 bar 均插入其之前，与裁决器注册共享同一父节点） */
   inputBar: HTMLElement;
-  /** StatusDock 上报：条激活/收纳（窄化为本域合法 id 三选一，禁触其他条） */
-  setDockActive: (id: 'pendingQueue' | 'fileChanges' | 'background', active: boolean) => void;
+  /** StatusDock 上报：条激活/收纳（窄化为本域合法 id，禁触其他条） */
+  setDockActive: (
+    id: 'queuedInputs' | 'pendingQueue' | 'fileChanges' | 'background',
+    active: boolean,
+  ) => void;
   /** StatusDock 注册：懒创建时挂条目（显隐裁决归裁决器） */
-  registerDockEntry: (id: 'pendingQueue' | 'fileChanges' | 'background', el: HTMLElement) => void;
+  registerDockEntry: (
+    id: 'queuedInputs' | 'pendingQueue' | 'fileChanges' | 'background',
+    el: HTMLElement,
+  ) => void;
+  /** 撤回排队项：把该项文本乐观回填输入框（不等宿主回执；chatView 闭包局部函数，须注入） */
+  restoreQueuedText: (text: string) => void;
   /** 待发送区 diff「吸收时上屏」经此回写交互输入行（chatView 闭包局部函数，须注入） */
   appendInteractiveInput: (
     text: string,
@@ -53,6 +61,8 @@ export interface StatusBarsViewDeps {
 
 /** StatusBarsView 窄接口：chatView 仅经此七面驱动，域内状态/常量/内部函数零暴露 */
 export interface StatusBarsView {
+  /** 默认档排队区渲染（turn_update.queuedInputs 驱动；空数组=撤出；F6 与 pendingQueue 分家） */
+  updateQueuedInputs: (items: readonly QueuedInputView[]) => void;
   /** 待发送区渲染（turn_update.pendingQueue 驱动；空数组=撤出） */
   updatePendingQueue: (items: readonly string[]) => void;
   /** 插话丢弃信号入缓冲（pending_discarded 事件；随下一帧快照 diff 消耗） */
@@ -176,6 +186,68 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
       listEl.appendChild(row);
     });
     deps.setDockActive('pendingQueue', true); // 显隐裁决归 StatusDock（SSOT）
+  }
+
+  // ─── 默认档排队区（queuedInputs，INPUT-DUAL-TRACK-1）───
+  // 与上面的 pendingQueue 刻意分家（方案 F6）：那条渲染内核插话队列（写当前轮），
+  // 这条渲染宿主会话级排队队列（当前轮收场后开新轮）。投影字段、撤回消息、dock id
+  // 三条全分开，UI 控件可像这里一样复用，但 handler 绝不互指。
+  let _queuedInputBar: HTMLElement | null = null;
+
+  function updateQueuedInputs(items: readonly QueuedInputView[]): void {
+    // 空态在懒创建之前返回：先建再 setActive(false) 是状态未变 no-op，
+    // dock.resolve() 永不裁决该节点 ⇒ 裸插入的空条永久可见且关不掉（同 pendingQueue 范式）。
+    if (items.length === 0) {
+      if (_queuedInputBar) deps.setDockActive('queuedInputs', false);
+      return;
+    }
+    if (!_queuedInputBar) {
+      _queuedInputBar = deps.document.createElement('div');
+      _queuedInputBar.className = 'queued-input-bar';
+      _queuedInputBar.innerHTML = `
+        <div class="queued-input-bar__head">
+          <span class="queued-input-bar__badge"></span>
+          <span class="queued-input-bar__label">${l10n.t('Queued')}</span>
+          <span class="queued-input-bar__hint">${l10n.t('Sent after this turn finishes')}</span>
+          <button class="queued-input-bar__clear" type="button" title="${l10n.t('Clear all')}" aria-label="${l10n.t('Clear all queued messages')}"><span class="btn-icon" data-icon="close"></span></button>
+        </div>
+        <div class="queued-input-bar__list"></div>
+      `;
+      deps.inputBar.parentNode?.insertBefore(_queuedInputBar, deps.inputBar);
+      populateIcons(_queuedInputBar); // 运行期创建节点不在初始化 populateIcons(document.body) 覆盖内
+      deps.registerDockEntry('queuedInputs', _queuedInputBar);
+      _queuedInputBar.querySelector('.queued-input-bar__clear')?.addEventListener('click', () => {
+        deps.postMessage({ type: 'queued_input', action: 'clear' });
+      });
+    }
+    const badgeEl = _queuedInputBar.querySelector('.queued-input-bar__badge')!;
+    badgeEl.textContent = String(items.length);
+    const listEl = _queuedInputBar.querySelector('.queued-input-bar__list')!;
+    listEl.innerHTML = '';
+    items.forEach((item, idx) => {
+      const row = deps.document.createElement('div');
+      row.className = 'queued-input-bar__item';
+      const num = deps.document.createElement('span');
+      num.className = 'queued-input-bar__num';
+      num.textContent = `${idx + 1}.`;
+      const preview = deps.document.createElement('span');
+      preview.className = 'queued-input-bar__text';
+      preview.textContent = item.text.length > 100 ? item.text.slice(0, 100) + '…' : item.text;
+      preview.title = item.text;
+      const delBtn = deps.document.createElement('button');
+      delBtn.className = 'queued-input-bar__item-del';
+      delBtn.type = 'button';
+      delBtn.title = l10n.t('Remove this item');
+      delBtn.innerHTML = getIconSvg('close', 10, 10);
+      delBtn.addEventListener('click', () => {
+        // 乐观回填：投影自带 text，不等宿主回执新快照（协议注释契约）
+        deps.restoreQueuedText(item.text);
+        deps.postMessage({ type: 'queued_input', action: 'remove', index: idx });
+      });
+      row.append(num, preview, delBtn);
+      listEl.appendChild(row);
+    });
+    deps.setDockActive('queuedInputs', true); // 显隐裁决归 StatusDock（SSOT）
   }
 
   // ─── 文件改动常驻条（DIFF-1）───
@@ -405,6 +477,7 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
   // ── 窄接口（含跨触点面）──
 
   return {
+    updateQueuedInputs,
     updatePendingQueue,
     pushDiscarded: (items: readonly string[]) => {
       // 插话丢弃信号：压入缓冲，随下一帧队列快照 diff 消耗（消失条目命中缓冲 = 丢弃不上屏）。
@@ -427,9 +500,10 @@ export function createStatusBarsView(deps: StatusBarsViewDeps): StatusBarsView {
     dispose: () => {
       deps.document.removeEventListener('click', onDocClickOutside);
       deps.document.removeEventListener('keydown', onDocEscape);
-      for (const bar of [_pendingQueueBar, _fileChangesBar, _backgroundBar]) {
+      for (const bar of [_queuedInputBar, _pendingQueueBar, _fileChangesBar, _backgroundBar]) {
         bar?.parentNode?.removeChild(bar);
       }
+      _queuedInputBar = null;
       _pendingQueueBar = null;
       _fileChangesBar = null;
       _backgroundBar = null;

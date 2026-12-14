@@ -1486,6 +1486,101 @@ export const chatStyles = `
     color: var(--status-fail, #f14c4c);
   }
 
+  /* ============ 默认档排队区（INPUT-DUAL-TRACK-1）：与 pending-queue-bar 同构，
+   * 但语义不同（那条写当前轮，这条等收场开新轮）⇒ 左侧色条换 warn，其余令牌全复用，
+   * 不新造配色（方案 §9.2 第 5 点）。不随 assistant 形态隐藏：气泡窗也允许撤回自己的排队项。 ============ */
+  .queued-input-bar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1, 4px);
+    margin: 0 var(--sp-4, 10px) var(--sp-2, 6px);
+    padding: var(--sp-2, 6px) var(--sp-3, 8px) var(--sp-2, 6px);
+    border-left: 3px solid var(--feedback-warn-accent, #d7ba7d);
+    background: transparent;
+    border-radius: var(--radius-sm, 2px);
+    font-size: var(--font-md);
+    line-height: var(--lh-tight);
+    color: var(--text-secondary, #9aa0a6);
+  }
+  .queued-input-bar__head { display: flex; align-items: center; gap: var(--sp-1, 4px); }
+  .queued-input-bar__badge {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--sq-xs, 16px);
+    height: var(--sq-xs, 16px);
+    padding: 0 var(--sp-1, 4px);
+    border-radius: var(--radius-pill, 999px);
+    background: var(--feedback-warn-accent, #d7ba7d);
+    color: var(--accent-foreground, #fff);
+    font-size: var(--font-xs, 10px);
+    font-weight: 700;
+    line-height: var(--lh-flat);
+  }
+  .queued-input-bar__label { font-weight: 500; color: var(--text-secondary, #9aa0a6); }
+  .queued-input-bar__hint {
+    flex: 1;
+    font-size: var(--font-sm, 11px);
+    color: var(--text-secondary, #9aa0a6);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .queued-input-bar__list { display: flex; flex-direction: column; gap: var(--sp-0, 2px); }
+  .queued-input-bar__item {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1, 4px);
+    padding: var(--sp-0, 2px);
+    border-radius: var(--radius-sm, 2px);
+    transition: background var(--dur-fast);
+  }
+  .queued-input-bar__item:hover { background: var(--surface-hover, rgba(128, 128, 128, 0.2)); }
+  .queued-input-bar__num {
+    flex-shrink: 0;
+    width: var(--sq-xs, 16px);
+    font-size: var(--font-sm, 11px);
+    color: var(--text-secondary, #9aa0a6);
+    text-align: right;
+  }
+  .queued-input-bar__text {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--text-input, #cccccc);
+    opacity: var(--op-8);
+  }
+  .queued-input-bar__item-del svg { display: block; }
+  .queued-input-bar__item-del,
+  .queued-input-bar__clear {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--sq-xs, 16px);
+    height: var(--sq-xs, 16px);
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary, #9aa0a6);
+    cursor: pointer;
+    font-size: var(--font-xs, 10px);
+    line-height: var(--lh-flat);
+    opacity: 0;
+    transition: opacity var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+  }
+  .queued-input-bar__clear { width: var(--sq-sm, 18px); height: var(--sq-sm, 18px); opacity: 1; font-size: var(--font-sm, 11px); }
+  .queued-input-bar__item:hover .queued-input-bar__item-del,
+  .queued-input-bar__item-del:focus-visible { opacity: 1; }
+  .queued-input-bar__item-del:hover,
+  .queued-input-bar__clear:hover {
+    background: var(--feedback-error-bg, #442726);
+    color: var(--status-fail, #f14c4c);
+  }
+
   /* ============ 后台任务条（CMD-1 阶段 2）：与 pending-queue-bar 同构（左侧色条 + 透明底）；
    * 列表每行 = 命令原文 + 状态标签 + 终止按钮（终态行无按钮）。 ============ */
   .background-tasks-bar {
@@ -1597,6 +1692,7 @@ export const chatStyles = `
    * 范式（dockPanelOpen），与活动抽屉同源。条件条经 [hidden] 显隐，display:none→flex 时
    * animation 重跑一次 = 仅进场触发；内容增量变化（items 增删）不改 display ⇒ 不重放闪烁。 */
   .file-changes-bar,
+  .queued-input-bar,
   .pending-queue-bar,
   .background-tasks-bar {
     animation: dockPanelOpen var(--dur-open) cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -1605,6 +1701,7 @@ export const chatStyles = `
    * 文件末 Utilities 全局兜底仍保留（双重保险）。 */
   @media (prefers-reduced-motion: reduce) {
     .file-changes-bar,
+    .queued-input-bar,
     .pending-queue-bar,
     .background-tasks-bar { animation: none; }
   }
@@ -2858,6 +2955,24 @@ export const chatStyles = `
     color: var(--text-primary, #cccccc);
   }
   .pause-btn:active { transform: scale(0.97); }
+
+  /* 显式补充档按钮（INPUT-DUAL-TRACK-1 分期 3）：文字键，与暂停键同为 .ctl 次级控制。
+   * 显隐由宿主下发的 canSupplement（A3/A5/A7）合取「输入框有字」驱动，不自行判终态。
+   * 配色全复用暂停键的既有一套，不新造颜色/尺寸档。 */
+  .supplement-btn {
+    flex-shrink: 0;
+    height: var(--sq-2xl, 32px);
+    padding: 0 var(--sp-2, 6px);
+    background: var(--surface-hover, rgba(128,128,128,.2));
+    color: var(--text-secondary, #9aa0a6);
+    white-space: nowrap;
+    font-size: var(--font-sm, 11px);
+    cursor: pointer;
+  }
+  .supplement-btn:hover {
+    background: var(--surface-code, rgba(127, 127, 127, 0.15));
+    color: var(--text-primary, #cccccc);
+  }
 
   /* ============ Components：活动状态区 · 主状态条 ============ */
   /* 会话异常等错误级反馈 + 低扰 info 统一走单一主状态条（#activityBar），不插入消息区，

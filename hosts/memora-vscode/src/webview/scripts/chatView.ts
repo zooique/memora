@@ -244,6 +244,10 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   const selfPlaceholder = input.placeholder;
   // 暂停按钮（Gap A：用户主动暂停入口，仅生成中可见，与「停止」并列的软暂停控制）
   const pauseBtn = document.getElementById('pauseBtn') as HTMLButtonElement | null;
+  // 显式补充按钮（INPUT-DUAL-TRACK-1 分期 3）：与发送键并列，写当前轮而非排队开新轮。
+  // 可用性判据由宿主算好下发（canSupplement），webview 只做「有输入」这一 UI 态合取。
+  const supplementBtn = document.getElementById('supplementBtn') as HTMLButtonElement | null;
+  let canSupplement = false;
   // 润色按钮（输入框旁，对当前输入内容进行润色）
   const polishBtn = document.getElementById('polishBtn') as HTMLButtonElement | null;
   // 只认本视图最新一次请求：同会话双视图 / 切走再切回时，旧回执不得改写当前输入框。
@@ -499,6 +503,16 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     inputBar,
     setDockActive: (id, active) => dock.setActive(id, active),
     registerDockEntry: (id, el) => dock.register(id, el),
+    // 撤回排队项：乐观回填输入框。追加而非覆盖——用户可能在排队后又敲了新字，覆盖即吞文本。
+    restoreQueuedText: (text) => {
+      input.value = input.value ? `${input.value}\n${text}` : text;
+      input.style.height = 'auto';
+      autoResize();
+      syncSendEnabled();
+      syncButtonSemantics();
+      reportComposerState();
+      input.focus();
+    },
     appendInteractiveInput: (text, ts, kind, roundId, question, options) => {
       // 助手形态补充已由入队回执即时上屏；队列消费只撤待发送条，不画第二颗气泡
       if (document.body.dataset.form === 'assistant' && kind === 'supplement') return;
@@ -1620,6 +1634,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     const spec = currentButtonSemantics();
     send.disabled = spec.send.disabled;
     if (polishBtn) polishBtn.disabled = spec.polish.disabled;
+    // 补充键 = 宿主判据（最近轮未收场 ∧ 非 ask/pause）∧ 本框有字；空输入不显（点了没意义）。
+    if (supplementBtn) supplementBtn.hidden = !canSupplement || input.value.trim().length === 0;
   }
 
   /** 上次上报给宿主的「输入框有未发送文本」（只在翻转时上行，不做按键级高频） */
@@ -2769,6 +2785,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     resumePending = false;
     // 视图复位 = 队列投影清空（新会话无插话排队，防残留长度误拦 sendMessage 预检）
     statusBars.reset(); // 待发送投影缓冲随视图复位清空（防跨会话残留误拦 sendMessage 预检）
+    statusBars.updateQueuedInputs([]); // 默认档排队区同样撤出（空数组 → dock 裁决隐藏）
     // 注入挂载与本轮回执一并复位（HOST-CTX-4 ③）：清空 / 切会话后旧的注入 chip 与本轮
     // 注入量都是上一会话的残留，留着会把「本轮注入 N」按到新会话第一轮头上。
     currentInjections = [];
@@ -2990,6 +3007,15 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // pendingQueue 可选字段，缺省（旧宿主/测试构造）则不刷新待发送区（保持现状）。
       if (msg.pendingQueue) {
         statusBars.updatePendingQueue(msg.pendingQueue);
+      }
+      // 默认档排队区投影（与 pendingQueue 两套语义，F6）：缺省 = 不刷新，空数组 = 撤出。
+      if (msg.queuedInputs) {
+        statusBars.updateQueuedInputs(msg.queuedInputs);
+      }
+      // 显式补充按钮可用性：判据只在宿主算（isRoundSettled 单点），webview 不复制终态口径。
+      if (msg.canSupplement !== undefined) {
+        canSupplement = msg.canSupplement;
+        syncSendEnabled();
       }
       // 会话重放快照（replay:true）→ 整批渲染 rounds。
       // ⚠ 顺序契约（必须排在提问渲染之前）：renderReplayFromRounds 首行 resetChatView 会清掉
@@ -3781,7 +3807,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     // 仅当内容超过最大高度时才显示滚动条
     input.style.overflowY = input.scrollHeight > inputMaxHeight ? 'auto' : 'hidden';
   }
-  function sendMessage(): void {
+  function sendMessage(kind: 'send' | 'supplement' = 'send'): void {
     // ask 等待期：composer 不承担答题——若不拦截会直接开新轮，内核在新轮第一次迭代把在途
     // 提问整批作废（每题回填 [ASK_ABORTED] 占位）。
     // 故提交一律拒收并指引内联卡（文本保留在框内，不清空 = 不背刺）。
@@ -3843,7 +3869,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     const selectedSkill = skillPickerView.getSelected();
     const payload: WebviewToExtensionMessage = {
       type: 'input' as const,
-      kind: 'send' as const,
+      // 两档共用同一条上行与全部前置预检，只换 kind（宿主据此分流排队 / 写当前轮）
+      kind,
       text,
       ...(selectedSkill ? { skillName: selectedSkill.name } : {}),
       // 钉住标记随发送上行：草稿期（尚无会话元数据）锁的清单在首条 send 时补落
@@ -3893,6 +3920,13 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // done / thinking + 有输入：统一走 sendMessage，宿主按 turn 相位路由
       sendMessage();
     }
+  });
+  // 显式补充按钮：走 sendMessage 的全部预检（引用 / 图片 / 满员），只换 kind。
+  // 宿主守卫双保险：A5 的 ask 态即便旧 webview 漏发，宿主 inputRouting 也会丢弃。
+  supplementBtn?.addEventListener('click', () => {
+    // 不判 send.loading：运行中（发送键 = 停止方块）恰是补充档的主场
+    if (!canSupplement) return;
+    sendMessage('supplement');
   });
   // pauseBtn 双态语义：thinking 发 pause（暂停 / 取消暂停）；paused 发 resume（继续，或带补充续跑）。
   pauseBtn?.addEventListener('click', () => {

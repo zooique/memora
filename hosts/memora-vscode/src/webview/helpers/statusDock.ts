@@ -28,11 +28,20 @@ import * as l10n from '@vscode/l10n';
 import { isToastHead, placeDockHead, toastLoopSkip } from './dockToast.js';
 
 /** 收纳器条目 id（confirm 恒主位；其余按 priority 排序） */
-export type DockId = 'confirm' | 'fileChanges' | 'pendingQueue' | 'activity' | 'background';
+export type DockId =
+  'confirm' | 'fileChanges' | 'queuedInputs' | 'pendingQueue' | 'activity' | 'background';
 
-/** 主位优先级（数值越大越靠前；confirm 单独判据，勿与 B 类数值混用） */
+/**
+ * 主位优先级（数值越大越靠前；confirm 单独判据，勿与 B 类数值混用）
+ *
+ * `queuedInputs`（默认档排队区，INPUT-DUAL-TRACK-1）取 4：高于文件改动与内核待发送区，
+ * 但低于 confirm 的恒主位。理由：排队项代表用户刚发出的、**当前轮收场后就要执行**的输入，
+ * 撤回窗口短且用户对「我刚发的话去哪了」最敏感；它不比审批更紧急（10 不动），也不该被
+ * fileChanges 挤进抽屉。与 `pendingQueue` 保持**两个 id**（F6 语义分家），不改后者既有值。
+ */
 const DOCK_PRIORITY = {
   confirm: 10,
+  queuedInputs: 4,
   fileChanges: 3,
   pendingQueue: 2,
   activity: 1,

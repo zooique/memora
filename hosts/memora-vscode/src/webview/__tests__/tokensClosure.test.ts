@@ -628,7 +628,9 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // +1（2026-11-15，ASSISTANT-FORM；实数经 scripts/count-token-refs.mjs 实锤同步）。
     // 61：常规页 generalStyles 说明段 line-height: var(--lh-relaxed) +1（2026-11-25，
     // 账实复核；实数经 scripts/count-token-refs.mjs 实锤同步）。
-    'lh-': 61, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
+    // 64：默认档排队区（INPUT-DUAL-TRACK-1）bar 本体 var(--lh-tight) +1、计数徽章与
+    // 删除/清空键各 var(--lh-flat) +2（2026-12-14，复用既有行高档，机械实测同步）。
+    'lh-': 64, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
     //             MCP 页级说明段落改 var(--lh-relaxed) +1（2026-10-24）
     //             MCP 隐藏条目解释行 var(--lh-relaxed) +1（2026-10-24）
     // 18：回到原值。中途曾 +2（🔒 未钉态 / ✕ 弱化态各用 opacity: var(--op-6)），后经真机
@@ -643,7 +645,8 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     //（等待态卡体 + 按钮 disabled 两处 var(--op-5) 同批删除；机械实测同步）。
     // 20：POLISH-EMPTY-1 润色按钮空态禁用 opacity: var(--op-3) +1（与发送键同一弱化档位，
     // 不造新令牌；实数经 scripts/count-token-refs.mjs 实锤同步）。
-    'op-': 20, // 输入区控件去边框（2026-11-02）：.ctl[aria-disabled] 承接上传按钮置灰 opacity +1，
+    // 21：默认档排队区条目文本 var(--op-8) +1（与 pending 区文本同款弱化档，2026-12-14）。
+    'op-': 21, // 输入区控件去边框（2026-11-02）：.ctl[aria-disabled] 承接上传按钮置灰 opacity +1，
     //            .image-attach-btn.is-vision-off 自写 opacity 退役 -1 ⇒ 净不变（19，机械实测同步）。
     'icon-': 17,
     // 24：助手形态状态签（chatStyles）左侧 accent 圆点宽/高各引 var(--dot-sm) +2
@@ -707,10 +710,14 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     //             作品页提示行 + 清单行（worksStyles）各引 var(--line-solid) +2（2026-11-09）；
     //             同日 UI 反馈订正再补页头 / 页尾两处 +2 ⇒ 84；
     //             同日第三批存量收口补 skillsStyles 页尾脚注一处 +1 ⇒ 85
-    'sq-': 52, // 输入区控件去边框（2026-11-02）：.ctl 基类的 min-width/min-height 各引
+    'sq-': 60, // 输入区控件去边框（2026-11-02）：.ctl 基类的 min-width/min-height 各引
     //           var(--sq-xl)/var(--sq-lg) +2 ⇒ 49→51（机械实测同步）。
     //           COMPOSER-PLUS-1（2026-11-26）：`+` 门触发器方形化 width 引 var(--sq-xl) +1
     //           ⇒ 51→52（实数经 scripts/count-token-refs.mjs 实锤同步）。
+    //           59：默认档排队区（INPUT-DUAL-TRACK-1）徽章 min-width/height、序号 width、
+    //           删除键与清空键各 width/height 共 7 处 var(--sq-xs/sm)（2026-12-14，
+    //           复用既有方寸档；机械实测同步）。
+    //           60：显式补充键 .supplement-btn 高度 var(--sq-2xl) +1（与暂停键同档，2026-12-14）。
     //           IMG-2 Q3：上传按钮 .image-attach-btn 尺寸 var(--sq-xl)/var(--sq-lg) +2
     //           （2026-10-28，实数经 scripts/count-token-refs.mjs 实锤同步）
     // 27→26：IMG-11 把 `.image-chip-tip__img` 的 max-width 由 var(--dim-2xl) 改为 100%

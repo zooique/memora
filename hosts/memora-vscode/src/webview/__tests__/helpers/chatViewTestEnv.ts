@@ -129,6 +129,7 @@ const HTML = `
                  缺它 = 按钮置灰/拾取请求链路在夹具里恒不执行＝静默失测（P6 守卫锁此 id）。 -->
             <button id="imageAttachBtn" class="image-attach-btn is-vision-off" aria-disabled="true" title="当前模型未开启图片输入——点击前往设置开启" aria-label="添加图片"><span class="btn-icon" data-icon="image"></span></button>
             <button id="pauseBtn" hidden title="暂停生成" aria-label="暂停生成"><span class="btn-icon" data-icon="pause"></span></button>
+            <button id="supplementBtn" hidden title="Add to this turn" aria-label="Add to this turn">Add to this turn</button>
             <button id="send"></button>
           </div>
         </div>

@@ -59,6 +59,7 @@ function mountBars(doc: Document): StatusBarsView {
     inputBar,
     setDockActive: () => {},
     registerDockEntry: () => {},
+    restoreQueuedText: () => {},
     appendInteractiveInput: () => {},
     postMessage: () => {},
   });
