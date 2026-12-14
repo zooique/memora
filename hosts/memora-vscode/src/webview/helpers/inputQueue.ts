@@ -60,6 +60,13 @@ export interface InputQueue {
   commit(sessionId: string): void;
   /** 会话永久删除：整条忘记 */
   forget(sessionId: string): void;
+  /**
+   * 仍有排队项的会话 id 列表（空槽不返回）
+   *
+   * 唯一消费面 = 宿主停用前把排队文本并入草稿（A6-d：内存队列随进程消失，但文本不丢）。
+   * 只读遍历，不建槽：没有排队项的会话不会因这次调用进入列表。
+   */
+  pendingSessionIds(): string[];
 }
 
 /**
@@ -125,6 +132,11 @@ export function createInputQueue(): InputQueue {
     },
     forget(sessionId) {
       bySession.delete(sessionId);
+    },
+    pendingSessionIds() {
+      return [...bySession.entries()]
+        .filter(([, slot]) => slot.items.length > 0)
+        .map(([sessionId]) => sessionId);
     },
   };
 }

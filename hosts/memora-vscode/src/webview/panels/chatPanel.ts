@@ -470,8 +470,16 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     this.postToSession.bind(this),
     this.postTurnUpdateFor.bind(this),
     () => this._currentSessionId,
-    l10n.t,
+    (sid) => this.viewsMayShow(sid),
+    (sid, text) => this._composerDrafts.append(sid, text),
   );
+  /**
+   * 扩展停用前排空排队：各会话排队文本并入草稿（A6-d），返回并入条数
+   *
+   * 公开的唯一理由：`deactivate` 在 extension.ts 模块作用域，只能经面板实例调；
+   * 视图已销毁也照常工作（不碰 webview，只写 workspaceState）。
+   */
+  readonly flushQueuedInputsToDrafts = (): number => this._queueFeature.flushToDrafts();
   /** 运行控制域（B9-D-6 外置）：停止 / 暂停 toggle / 恢复（不做相位裁决，裁决在 handleInput） */
   private readonly _runOps = createChatRunControlOps({
     // 带会话 id ⇒ 按该会话路由（助手窗停止 / 暂停的反馈进助手窗）；缺省 = 侧栏当前会话
@@ -1830,6 +1838,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       notify: (level, message) => this.post({ type: 'notice', level, message }),
       pushList: () => this.pushSessionList(),
       softDeleteMemories: (removedIds) => this.softDeleteSessionMemories(removedIds),
+      // 排队输入的生命周期挂点（A6-d）：归档转入草稿、删除计入丢弃数（动作层只调这两个口）
+      queue: this._queueFeature,
       archiveMode: () => {
         // 走「先取局部再判空」而非直接对 _agent 用可选链调用：
         // 可选链调用会被 agent 强制依赖面守卫记成**严格形态**（新增严格依赖须先登记并补替身）

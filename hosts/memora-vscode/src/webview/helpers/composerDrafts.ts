@@ -73,6 +73,14 @@ export interface ComposerDrafts {
   accept(sessionId: string, text: string): boolean;
   /** 发送成功：立即删键（不延迟，避免重启把已发出的文本又放回输入框） */
   clear(sessionId: string): void;
+  /**
+   * 追加文本（A6-d / A9 边界的落笔处）
+   *
+   * 语义：已有草稿 ⇒ 换行追加（**不覆盖**用户已存的字）；空 ⇒ 直接写入。合并规则与
+   * webview `restoreQueuedText` 同形（`旧 + '\n' + 新`），长度上限仍走 `accept` 单点。
+   * 用途只有两类「没有输入框可回填」的时刻：宿主停用前的排队文本、无视图会话被停止。
+   */
+  append(sessionId: string, text: string): void;
   /** 会话永久删除：清掉它的草稿 */
   forget(sessionId: string): void;
   /**
@@ -129,6 +137,18 @@ export function createComposerDrafts(getState: () => vscode.Memento | undefined)
       if (!(key in all)) return;
       delete all[key];
       writeAll(all);
+    },
+    append(sessionId, text) {
+      const incoming = text.trim();
+      if (!incoming) return;
+      const existing = this.read(sessionId);
+      const merged = existing ? `${existing}\n${incoming}` : incoming;
+      // 合并后超长时 `accept` 会截尾（丢掉追加段）。此处显式留痕——静默截断就是本轮要消灭的
+      // 「文本无声消失」，宁可日志可见也不让它变成第二处静默失败。
+      if (merged.length > MAX_INPUT_CHARS) {
+        console.warn('Memora 草稿追加超长被截断（排队文本可能不完整）', sessionId);
+      }
+      this.accept(sessionId, merged);
     },
     forget(sessionId) {
       this.clear(sessionId);

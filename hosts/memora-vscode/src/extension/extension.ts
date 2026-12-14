@@ -201,6 +201,14 @@ let hostMemoryStorage: IMemoryStorage | null = null;
 let extensionVersion = '';
 
 /**
+ * 对话面板单例（activate 创建，deactivate 置空）
+ *
+ * 唯一用途：停用前经它把各会话排队文本并入草稿（A6-d）。不参与任何判据、不转发命令——
+ * 面板仍是会话状态唯一真源，这里只是「停用路径拿得到它」的一根线。
+ */
+let hostChatProvider: MemoraChatViewProvider | null = null;
+
+/**
  * 读取「允许路径白名单」配置（唯一读取点）
  *
  * 两处消费共用：① 装配期注入；② 配置变更监听（settings.json 手改 / Settings Sync 落地）。
@@ -786,6 +794,8 @@ export function activate(context: vscode.ExtensionContext): void {
   chatProvider.setViewLoader(viewLoader);
   // 注入过程事件落盘目标（v1.5）：与 viewLoader 同一 WorkspaceRoundStore 单例，生命周期原子一致
   chatProvider.setRoundStore(roundStore);
+  // 停用路径的唯一引用（A6-d：排队文本落草稿），见模块级声明处注释
+  hostChatProvider = chatProvider;
 
   // 远程桥（回环 / 局域网）：环境变量只做窗口启动预设；设置页开关管当前窗口运行时，
   // 并把「用户显式开启过」落持久（重启窗口按它恢复 LAN 档）。监听失败由 startRemoteBridge
@@ -1392,6 +1402,11 @@ export function activate(context: vscode.ExtensionContext): void {
 export async function deactivate(): Promise<void> {
   // 远程桥最先停：它持有网络监听与连接，必须早于存储 / Agent 释放（stop 幂等，未启动即空转）
   await stopActiveRemoteBridge().catch(() => undefined);
+
+  // 排队输入先落草稿再拆一切（A6-d）：内存队列随进程消失，文本并入 workspaceState 草稿，
+  // 重启后按会话恢复。放在最前 = 后面任何一步抛错都不影响「用户的字已保住」。
+  hostChatProvider?.flushQueuedInputsToDrafts();
+  hostChatProvider = null;
 
   // 会话存储先摘引用，锁在**末尾**统一归还（E4 批 3）：先 close 再放锁——放锁前本窗口仍是
   // 该会话的写归属；而「锁全放」必须无条件执行（进程级 OS 句柄，漏放 = 该会话对其他窗口

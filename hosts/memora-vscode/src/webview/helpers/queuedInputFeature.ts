@@ -16,6 +16,7 @@ import type {
 } from '../../shared/protocol.js';
 import type { ImageRef } from '@zooique/memora';
 import type { RoundStatus } from '@zooique/memora';
+import * as l10n from '@vscode/l10n';
 import { createInputQueue, type QueuedInput } from './inputQueue.js';
 import { createQueueDrainDeps, maybeDrainQueue } from './queueDrainOps.js';
 
@@ -40,6 +41,15 @@ export interface QueueFeatureDeps {
   ) => Promise<boolean | void>;
   /** 会话定向投递（告警 notice / 停止撤回同走这一口；助手窗按 sid 定向，不串台） */
   post: (sessionId: string, msg: ExtensionToWebviewMessage) => void;
+  /**
+   * 该会话此刻是否有视图（`viewsMayShow` 事实）
+   *
+   * 只服务「停止撤回的落点」二选一：有视图 = 回填输入框（用户当场看见）；无视图 = 转草稿。
+   * 不在这里复制投影逻辑——有无视图是宿主事实，helper 只读这个布尔。
+   */
+  mayShow: (sessionId: string) => boolean;
+  /** 并入草稿（无视图撤回 / 停用前兜底；追加不覆盖，规则见 `ComposerDrafts.append`） */
+  appendDraft: (sessionId: string, text: string) => void;
   retryNotice: string;
   syncProjection: (sessionId: string) => void;
 }
@@ -70,6 +80,15 @@ export interface QueuedInputFeature {
   ) => void;
   /** 停止：撤回排队文本回输入框，再走宿主停止逻辑（面板 handleStop 只转发本方法） */
   stopAndThen: (sessionId: string, stop: () => Promise<boolean>) => Promise<boolean>;
+  /**
+   * 停用 / 归档：把排队文本并入草稿（A6-d）
+   *
+   * @param sessionId 缺省 = 全部会话（扩展停用）；归档传该会话
+   * @returns 并入条数（0 = 无排队项）
+   */
+  flushToDrafts: (sessionId?: string) => number;
+  /** 取走该会话全部排队文本并清队列（删除前计数用；空槽随后由 `forget` 回收） */
+  takeAll: (sessionId: string) => readonly string[];
   forget: (sessionId: string) => void;
   view: (sessionId: string) => readonly { id: number; text: string }[];
 }
@@ -77,9 +96,10 @@ export interface QueuedInputFeature {
 /**
  * 面板一行装配：接收已 bind 的面板方法函数值 + 当前会话读口 + l10n.t
  *
- * 为什么 bind 而非传回调对象：chatPanel 贴 max-lines 硬闸，六路回调的逐行装配占 10 行
- * 有效代码会顶破阈值。private 方法 `.bind(this)` 取出后是普通函数值（不含 private 标记），
- * 可满足接口签名，面板因此只留一行装配。helper 全程不碰 vscode，node 可单测。
+ * 为什么 bind 而非传回调对象：chatPanel 贴 max-lines 硬闸，逐路回调的逐行装配占有效代码
+ * 会顶破阈值。private 方法 `.bind(this)` 取出后是普通函数值（不含 private 标记），
+ * 可满足接口签名，面板因此只留一行装配。helper 不碰 `vscode` 宿主 API（文案只用
+ * `@vscode/l10n`，node 侧可加载），node 可单测。
  */
 export function createQueueFeatureFor(
   runtimeFor: (sessionId: string) => QueueRuntime,
@@ -87,16 +107,19 @@ export function createQueueFeatureFor(
   post: QueueFeatureDeps['post'],
   syncProjection: (sessionId: string) => void,
   currentSessionId: () => string,
-  t: (key: string) => string,
+  mayShow: QueueFeatureDeps['mayShow'],
+  appendDraft: QueueFeatureDeps['appendDraft'],
 ): QueuedInputFeature {
   return createQueuedInputFeature({
     runtimeFor,
     send,
+    mayShow,
+    appendDraft,
     // 面板只交一个「按会话投递」的口：告警消息由 helper 自己成帧（端文案仍走 l10n）
     post,
     syncProjection,
     currentSessionId,
-    retryNotice: t('Queued message was not sent; it stays in the queue and will be retried'),
+    retryNotice: l10n.t('Queued message was not sent; it stays in the queue and will be retried'),
   });
 }
 
@@ -116,6 +139,20 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
   /** 告警（重试 / 失败）成帧点：level 与文案组合只在 helper 内一份，面板不拼消息 */
   const postNotice = (sid: string, message: string) =>
     deps.post(sid, { type: 'notice', level: 'error', message });
+  /**
+   * 排队文本的撤回落点（A9 唯一分流点）
+   *
+   * 有视图 → 走输入区预填通道的 append 模式（用户当场看见字回到输入框）；
+   * 无视图 → 没有落笔处，转该会话草稿（跨重启可读）——这是 A9「投递边界」的根治，
+   * 与 A6-d「停用不丢」共用同一落笔（`ComposerDrafts.append`），不新开第三条通道。
+   */
+  const recallText = (sid: string, text: string): void => {
+    if (deps.mayShow(sid)) {
+      deps.post(sid, { type: 'prefill_input', text, append: true });
+      return;
+    }
+    deps.appendDraft(sid, text);
+  };
   const drainDeps = createQueueDrainDeps({
     queue,
     sendRaw: deps.send,
@@ -202,11 +239,26 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
       const recalled = queue.clear(sid);
       deps.syncProjection(sid);
       if (recalled.length > 0) {
-        // 复用输入区预填通道的 append 模式（零新 type）：一条通道、写入方式分流
-        deps.post(sid, { type: 'prefill_input', text: recalled.join('\n'), append: true });
+        // 回填消息排在快照之后：先撤条、再见到字，避免同帧「条还在 + 框里也有」的重复观感。
+        // 落点二选一（有视图回填 / 无视图转草稿）收在 recallText 一处。
+        recallText(sid, recalled.join('\n'));
       }
       return result;
     },
+    flushToDrafts: (sessionId) => {
+      // 停用 = 全部会话；归档 = 该会话。只搬文本，不依赖任何视图。
+      const sessions = sessionId === undefined ? queue.pendingSessionIds() : [sessionId];
+      let moved = 0;
+      for (const sid of sessions) {
+        const texts = queue.clear(sid);
+        if (texts.length === 0) continue;
+        deps.appendDraft(sid, texts.join('\n'));
+        deps.syncProjection(sid);
+        moved += texts.length;
+      }
+      return moved;
+    },
+    takeAll: (sid) => queue.clear(sid),
     forget: (sid) => queue.forget(sid),
     view: (sid) => queue.view(sid),
   };

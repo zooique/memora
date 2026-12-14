@@ -54,6 +54,18 @@ export interface SessionHistoryDeps {
   archiveMode: () => string | undefined;
   /** 请求内核归档（fire-and-forget，成败走既有事件） */
   requestArchive: (date: string, session: string) => Promise<void>;
+  /**
+   * 排队输入的生命周期口（A6-d）
+   *
+   * 为什么挂在这里：删除 / 归档是「会话可能被收走」的两个唯一入口，排队文本的处置必须
+   * 与它们同点，不能散在面板里靠每个调用方自觉（散写 = 第二个入口必漏）。
+   */
+  queue: {
+    /** 取走全部排队文本（删除前计数；之后由面板 `forget` 回收空槽） */
+    takeAll: (sessionId: string) => readonly string[];
+    /** 并入草稿（归档：会话还在，恢复后可读；不在归档后偷偷开新轮） */
+    flushToDrafts: (sessionId?: string) => number;
+  };
 }
 
 /**
@@ -129,6 +141,17 @@ export async function deleteSessionAction(
     // 不影响仍在使用的关联会话记忆。会话级路标存于 SessionMeta，随本调用一并删除。
     const removedIds = deps.store.deleteSession(sessionId);
     deps.softDeleteMemories(removedIds);
+    // A6-d：会话被删 ⇒ 它的排队输入没有落笔处（草稿键也会随会话消失），丢弃必须可见。
+    const discarded = deps.queue.takeAll(sessionId).length;
+    if (discarded > 0) {
+      deps.notify(
+        'info',
+        vscode.l10n.t(
+          'Memora: {0} queued message(s) were discarded with the deleted session',
+          discarded,
+        ),
+      );
+    }
     // 删除成功给用户可见反馈，与「当前会话无法删除」提示对称
     deps.notify('info', vscode.l10n.t('Session deleted'));
   } catch (err) {
@@ -231,6 +254,9 @@ export async function archiveSessionAction(
         : vscode.l10n.t('Moved to retained (content preserved; you can move it back anytime)'),
     );
     deps.pushList();
+    // A6-d：归档后该会话若仍排队，收场钩子会在后台偷偷开新轮（用户已收起会话）。
+    // 处置 = 把文本并入该会话草稿：既不在后台继续跑，也不丢字（恢复会话即可见）。
+    deps.queue.flushToDrafts(sessionId);
   } finally {
     if (oneShotLock) deps.store.releaseSessionLock(sessionId);
   }

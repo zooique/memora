@@ -91,6 +91,8 @@
   "Memora: only managed sessions can create sessions.": "",
   "Memora: role pack not found or unavailable: {0}": "",
   "Memora: could not create the session.": "",
+  "Memora: {0} queued message(s) were discarded with the deleted session": "",
+  "Queued message was not sent; it stays in the queue and will be retried": "",
   "Memora: answer the question card above": "",
   "Memora memory search failed: {0}": "",
   "{0} directory is not configured": "",

@@ -6,7 +6,9 @@
  *  2. 停止前无排队 → 不发回填消息（空则无消息，避免空帧噪扰）；
  *  3. 时序契约：`stop()` 先完成（内核信号帧先发），再清队列推快照、最后发回填——
  *     与既有「信号帧 → 快照帧」成对消耗纪律同序；
- *  4. 回填走**会话定向投递**（sid 随帧带出），停后台会话不把文本投给当前会话。
+ *  4. 回填走**会话定向投递**（sid 随帧带出），停后台会话不把文本投给当前会话；
+ *  5. **A6-d 生命周期**：无视图停止 / 停用前 flush / 归档单会话 flush 都把文本并入该会话草稿
+ *     （有视图仍走 prefill，两条通道不重叠），删除前 `takeAll` 供动作层计数。
  *
  * 变异验证：删 `if (recalled.length > 0)` → 用例 2 红；`queue.clear` 改成丢弃不返回 →
  * 用例 1 红；回填挪到 `syncProjection` 之前 → 用例 3 红。
@@ -16,7 +18,15 @@ import { describe, expect, it } from 'vitest';
 import { createQueuedInputFeature } from '../queuedInputFeature.js';
 import type { ExtensionToWebviewMessage } from '../../../shared/protocol.js';
 
-function makeFeature(overrides: { send?: () => Promise<void | boolean> } = {}) {
+function makeFeature(
+  overrides: {
+    send?: () => Promise<void | boolean>;
+    /** 视图事实（缺省 true = 既有「回填输入框」通道） */
+    mayShow?: (sid: string) => boolean;
+    /** 草稿落点捕获（无视图撤回 / 停用并入） */
+    drafts?: { sid: string; text: string }[];
+  } = {},
+) {
   const posts: { sid: string; msg: ExtensionToWebviewMessage }[] = [];
   const order: string[] = [];
   const feature = createQueuedInputFeature({
@@ -26,6 +36,11 @@ function makeFeature(overrides: { send?: () => Promise<void | boolean> } = {}) {
     post: (sid, msg) => {
       posts.push({ sid, msg });
       if (msg.type === 'prefill_input' && msg.append) order.push('recall');
+    },
+    // 有视图（既有用例走「回填输入框」通道）；无视图分支见生命周期 describe
+    mayShow: overrides.mayShow ?? (() => true),
+    appendDraft: (sid, text) => {
+      overrides.drafts?.push({ sid, text });
     },
     retryNotice: 'retry',
     syncProjection: () => order.push('snapshot'),
@@ -119,5 +134,60 @@ describe('queuedInputFeature · 停止撤回（A9）', () => {
     expect(feature.enqueue('s1', { text: 'a' })).toBe(true);
     expect(feature.enqueue('s1', { text: 'b' })).toBe(false);
     expect(feature.view('s1').map((x) => x.text)).toEqual(['a']);
+  });
+});
+
+describe('queuedInputFeature · 生命周期（A6-d / A9 投递边界）', () => {
+  it('无视图会话被停止 → 文本进该会话草稿，不投 prefill（没有落笔处就不假装有）', async () => {
+    const drafts: { sid: string; text: string }[] = [];
+    const { feature, posts } = makeFeature({ mayShow: () => false, drafts });
+    feature.enqueue('bg', { text: '后台排的那条' });
+
+    await feature.stopAndThen('bg', async () => true);
+
+    expect(recalls(posts)).toHaveLength(0); // 不投递到任何视图
+    expect(drafts).toEqual([{ sid: 'bg', text: '后台排的那条' }]);
+    expect(feature.view('bg')).toEqual([]);
+  });
+
+  it('有视图会话被停止 → 仍走 prefill 回填，不写草稿（双通道不重叠）', async () => {
+    const drafts: { sid: string; text: string }[] = [];
+    const { feature, posts } = makeFeature({ mayShow: () => true, drafts });
+    feature.enqueue('s1', { text: '看得见的那条' });
+
+    await feature.stopAndThen('s1', async () => true);
+
+    expect(recalls(posts)).toHaveLength(1);
+    expect(drafts).toEqual([]);
+  });
+
+  it('停用前 flushToDrafts() → 全部会话排队文本并入草稿，队列清空', () => {
+    const drafts: { sid: string; text: string }[] = [];
+    const { feature } = makeFeature({ drafts });
+    feature.enqueue('s1', { text: '甲' });
+    feature.enqueue('s2', { text: '乙' });
+
+    const moved = feature.flushToDrafts();
+
+    expect(moved).toBe(2);
+    expect(drafts).toEqual([
+      { sid: 's1', text: '甲' },
+      { sid: 's2', text: '乙' },
+    ]);
+    expect(feature.view('s1')).toEqual([]);
+    expect(feature.view('s2')).toEqual([]);
+  });
+
+  it('归档单会话 flushToDrafts(sid) → 只动该会话，别会话排队保留', () => {
+    const drafts: { sid: string; text: string }[] = [];
+    const { feature } = makeFeature({ drafts });
+    feature.enqueue('s1', { text: '要归档的' });
+    feature.enqueue('s2', { text: '别动' });
+
+    expect(feature.flushToDrafts('s1')).toBe(1);
+
+    expect(drafts).toEqual([{ sid: 's1', text: '要归档的' }]);
+    expect(feature.takeAll('s2')).toEqual(['别动']); // 删除前计数口
+    expect(feature.view('s2')).toEqual([]);
   });
 });
