@@ -78,6 +78,29 @@ describe('默认档排队区 · webview 投影与撤回', () => {
     expect(postMessage).toHaveBeenCalledWith({ type: 'queued_input', action: 'clear' });
   });
 
+  it('停止撤回（prefill_input.append）→ 文本回填输入框，追加而非覆盖草稿（A9）', () => {
+    pushQueued([{ id: 1, text: '被停止撤回的排队' }]);
+    const input = document.getElementById('input') as HTMLTextAreaElement;
+    input.value = '停止前正在敲的草稿';
+    dispatch({ type: 'prefill_input', text: '被停止撤回的排队', append: true });
+    // 停止 ≠ 丢弃：已提交过的排队输入原路回到输入框
+    expect(input.value).toBe('停止前正在敲的草稿\n被停止撤回的排队');
+  });
+
+  it('停止撤回：输入框为空时直接落文本（无前导换行）', () => {
+    const input = document.getElementById('input') as HTMLTextAreaElement;
+    input.value = '';
+    dispatch({ type: 'prefill_input', text: '只有这一条', append: true });
+    expect(input.value).toBe('只有这一条');
+  });
+
+  it('普通预填（无 append）仍是覆盖语义：角色 handoff 不被本次改动影响', () => {
+    const input = document.getElementById('input') as HTMLTextAreaElement;
+    input.value = '旧上下文';
+    dispatch({ type: 'prefill_input', text: '以新角色视角继续' });
+    expect(input.value).toBe('以新角色视角继续');
+  });
+
   it('与 pendingQueue 同帧并存：两条 bar 各自渲染，撤回发各自通道（F6 不偷换）', () => {
     dispatch({
       type: 'turn_update',

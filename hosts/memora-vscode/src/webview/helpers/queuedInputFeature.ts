@@ -6,9 +6,14 @@
  * 真源仍只有 `InputQueue` 一份（宿主内存），本模块是**编排**不是第二份状态。
  *
  * 三关：SSOT=判据走 `queueDrainGate` / 队列单点；自然生长=复用 `sendInput` 与现成投影；
- * 不带伤=ask / pause 态不在此分流（isRunActive 只判 streaming），停止清队列。
+ * 不带伤=ask / pause 态不在此分流（isRunActive 只判 streaming），停止清队列**但撤回文本**（A9）。
  */
-import type { ChatRef, InjectionSource, SessionRef } from '../../shared/protocol.js';
+import type {
+  ChatRef,
+  ExtensionToWebviewMessage,
+  InjectionSource,
+  SessionRef,
+} from '../../shared/protocol.js';
 import type { ImageRef } from '@zooique/memora';
 import type { RoundStatus } from '@zooique/memora';
 import { createInputQueue, type QueuedInput } from './inputQueue.js';
@@ -33,7 +38,8 @@ export interface QueueFeatureDeps {
     sessionId?: string,
     sessionRefs?: SessionRef[],
   ) => Promise<void>;
-  postNotice: (sessionId: string, message: string) => void;
+  /** 会话定向投递（告警 notice / 停止撤回同走这一口；助手窗按 sid 定向，不串台） */
+  post: (sessionId: string, msg: ExtensionToWebviewMessage) => void;
   retryNotice: string;
   syncProjection: (sessionId: string) => void;
 }
@@ -62,7 +68,7 @@ export interface QueuedInputFeature {
     msg: { action: 'remove' | 'supplement' | 'clear'; index?: number },
     sessionId?: string,
   ) => void;
-  /** 停止：先清排队再走宿主停止逻辑（面板 handleStop 只转发本方法，保持单行） */
+  /** 停止：撤回排队文本回输入框，再走宿主停止逻辑（面板 handleStop 只转发本方法） */
   stopAndThen: (sessionId: string, stop: () => Promise<boolean>) => Promise<boolean>;
   forget: (sessionId: string) => void;
   view: (sessionId: string) => readonly { id: number; text: string }[];
@@ -78,7 +84,7 @@ export interface QueuedInputFeature {
 export function createQueueFeatureFor(
   runtimeFor: (sessionId: string) => QueueRuntime,
   send: QueueFeatureDeps['send'],
-  postNotice: (sessionId: string, message: string) => void,
+  post: QueueFeatureDeps['post'],
   syncProjection: (sessionId: string) => void,
   currentSessionId: () => string,
   t: (key: string) => string,
@@ -86,7 +92,8 @@ export function createQueueFeatureFor(
   return createQueuedInputFeature({
     runtimeFor,
     send,
-    postNotice,
+    // 面板只交一个「按会话投递」的口：告警消息由 helper 自己成帧（端文案仍走 l10n）
+    post,
     syncProjection,
     currentSessionId,
     retryNotice: t('Queued message was not sent; it stays in the queue and will be retried'),
@@ -96,10 +103,13 @@ export function createQueueFeatureFor(
 /** 组装默认档排队 feature（队列 + 出队依赖 + 全部面板回调，一处收口） */
 export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFeature {
   const queue = createInputQueue();
+  /** 告警（重试 / 失败）成帧点：level 与文案组合只在 helper 内一份，面板不拼消息 */
+  const postNotice = (sid: string, message: string) =>
+    deps.post(sid, { type: 'notice', level: 'error', message });
   const drainDeps = createQueueDrainDeps({
     queue,
     sendRaw: deps.send,
-    postNotice: deps.postNotice,
+    postNotice,
     retryNotice: deps.retryNotice,
     syncProjection: deps.syncProjection,
   });
@@ -121,7 +131,7 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
       deps.syncProjection(sid);
     } catch (err) {
       console.warn('Memora 排队项补充到本轮失败，文本保留待重试', sid, err);
-      deps.postNotice(sid, deps.retryNotice);
+      postNotice(sid, deps.retryNotice);
     }
   };
   return {
@@ -158,8 +168,15 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
       // 快照就跑到信号前面，丢弃缓冲吃不到信号 → 表现为「撤回条目又冒出来」（实测回归）。
       // 故先执行 stop（信号先发），再清本队列并推最终快照（快照后发）。
       const result = await stop();
-      queue.clear(sid); // 停止 = 叫停一切（A6）：取消排队
+      // A9 撤回语义：停止叫停一切没错，但**已提交的排队输入不是垃圾**——clear 的返回值
+      // 就是被清文本（先读后变由 `queue.clear` 自身保证），原路回填输入框，绝不静默吞。
+      // 回填消息排在快照之后：先撤条、再见到字，避免同帧「条还在 + 框里也有」的重复观感。
+      const recalled = queue.clear(sid);
       deps.syncProjection(sid);
+      if (recalled.length > 0) {
+        // 复用输入区预填通道的 append 模式（零新 type）：一条通道、写入方式分流
+        deps.post(sid, { type: 'prefill_input', text: recalled.join('\n'), append: true });
+      }
       return result;
     },
     forget: (sid) => queue.forget(sid),

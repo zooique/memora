@@ -497,22 +497,30 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   });
   dock.register('activity', activityBar);
 
+  /**
+   * 排队项撤回 → 回填输入框（**唯一实现**，两处消费：排队条上的 × 撤回、停止撤回 A9）
+   *
+   * 追加而非覆盖：用户可能在排队后又敲了新字，覆盖即吞文本（与「不静默丢输入」同纪律）。
+   * 程序化写入不触发 input 事件 ⇒ 高度 / 发送可用性 / 按钮语义 / 宿主已知四件事都要手动同步。
+   */
+  function restoreQueuedText(text: string): void {
+    input.value = input.value ? `${input.value}\n${text}` : text;
+    input.style.height = 'auto';
+    autoResize();
+    syncSendEnabled();
+    syncButtonSemantics();
+    reportComposerState();
+    input.focus();
+  }
+
   // StatusDock 挂载条域容器（待发送 / 文件改动 / 后台任务三条件，第 6 刀外置，见 statusBarsView.ts）
   const statusBars = createStatusBarsView({
     document,
     inputBar,
     setDockActive: (id, active) => dock.setActive(id, active),
     registerDockEntry: (id, el) => dock.register(id, el),
-    // 撤回排队项：乐观回填输入框。追加而非覆盖——用户可能在排队后又敲了新字，覆盖即吞文本。
-    restoreQueuedText: (text) => {
-      input.value = input.value ? `${input.value}\n${text}` : text;
-      input.style.height = 'auto';
-      autoResize();
-      syncSendEnabled();
-      syncButtonSemantics();
-      reportComposerState();
-      input.focus();
-    },
+    // 撤回排队项：乐观回填输入框（投影自带 text，不等宿主回执）
+    restoreQueuedText,
     appendInteractiveInput: (text, ts, kind, roundId, question, options) => {
       // 助手形态补充已由入队回执即时上屏；队列消费只撤待发送条，不画第二颗气泡
       if (document.body.dataset.form === 'assistant' && kind === 'supplement') return;
@@ -3423,6 +3431,12 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       settleRoundWithFooter(msg.roundId, interruptedHost);
       activityDrawerView.showActivity('info', l10n.t('Stopped generating'));
     } else if (msg.type === 'prefill_input') {
+      if (msg.append) {
+        // 追加模式 = A9「停止撤回排队」：停止 ≠ 丢弃用户已提交的文本，原路送回输入框。
+        // 走 × 撤回同一实现（追加不覆盖草稿，含高度/可用性/宿主已知同步）。
+        restoreQueuedText(msg.text);
+        return;
+      }
       // 角色 handoff 上下文传递：填入输入框并聚焦，不自动发送（用户可编辑后回车）
       input.value = msg.text;
       input.style.height = 'auto';

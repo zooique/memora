@@ -2136,8 +2136,17 @@ export type ExtensionToWebviewMessage =
    * host 在 roles_handoff 切换激活角色包并聚焦对话视图后，推送一句"以新角色视角继续"的
    * 提示文案填入对话输入框（不自动发送，用户可编辑后回车）。复用 chat 面板 post 通道；
    * 对话视图未就绪时由 chatPanel 缓冲，待 webview ready 后补发（消除时序竞态）。
+   *
+   * `append` = 写入方式分流（同一条通道，零新 type；先例同 `general_setting` 的 kind 分流）：
+   * - 缺省 / false：**覆盖**——角色 handoff 就是换掉整段上下文，旧文案必须让位；
+   * - true：**追加**到现有草稿之后（换行分隔，不覆盖、不抢内容）——A9「停止 = 撤回排队」
+   *   用它把被停止清掉的排队文本原路送回。之所以复用本通道而非新开一条：落点完全相同
+   *   （都是"把宿主手里的文本放进输入框"），差别只在覆盖语义，属同操作的两种 mode；
+   *   协议通道计数已贴治理阈值，不为一个布尔再开一条通道（见 protocolGuard 沿革）。
+   *   清队列的点在宿主（`queuedInputFeature.stopAndThen`），停止可由面板 / 手机 / 主控 /
+   *   工具任一入口发起 ⇒ 只有宿主知道"这次撤回了哪条"，故由宿主推、webview 只回填。
    */
-  | { type: 'prefill_input'; text: string }
+  | { type: 'prefill_input'; text: string; append?: boolean }
   /**
    * 宿主→webview 推送文件/目录引用（右键「添加到对话」触发）：webview 把 refs 挂到
    * 输入盒上方气泡行，发送时随 input 消息的 refs 字段带走（仅挂引用，不注入内容）。

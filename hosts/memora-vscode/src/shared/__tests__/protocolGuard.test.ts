@@ -122,6 +122,9 @@ import { join } from 'node:path';
  *  撤回 / 清空共用一条、以 `action` 分流（复用 `general_setting` 先例），不各开通道；
  *  `turn_update.queuedInputs` 是 DTO 加字段、零新 type。刻意不复用 `remove_pending_item`
  *  （那条编辑内核 interject 队列，写当前轮，合并即语义偷换 F6）。实测 151，阈值重算 152。
+ *  2026-12-14 停止撤回排队（`INPUT-DUAL-TRACK-1` · A9）：复用输入区预填通道的 `append`
+ *  写入方式分流（缺省 = 覆盖，供角色 handoff；`append:true` = 追加，供停止撤回），
+ *  **零新 type** ⇒ 实测仍 151，阈值不动（不为一处"把文本放进输入框"的语义再开通道）。
  */
 const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 152;
 

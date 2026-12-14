@@ -467,7 +467,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   private readonly _queueFeature = createQueueFeatureFor(
     this.runtimeFor.bind(this),
     this.sendInput.bind(this),
-    (sid, message) => this.postToSession(sid, { type: 'notice', level: 'error', message }),
+    this.postToSession.bind(this),
     this.postTurnUpdateFor.bind(this),
     () => this._currentSessionId,
     l10n.t,
