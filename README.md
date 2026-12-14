@@ -57,7 +57,7 @@ await agent.close();
 >
 > **最小接入面**：构造 `Agent` 只需 `projectPath`、`provider`、`dataDir`。存储未注入时用内置内存实现（对话与记忆闭环照常，仅不持久化）；要落盘可直接用内置 `createNodeSqliteStorage` 工厂，**无需自实现存储接口**。`sessionStore` / `roundStore` / `tracer` 与外部工具 provider（`web_search` / `web_fetch` / `run_code` / `search_project` / 环境上报）均为可选——不配只是不启用对应能力，不阻塞启动。
 
-> **零依赖如何成立（2026-09-21 审计）**：「零依赖」特指**零第三方运行时依赖**。内核仅使用 Node 内置模块（`node:fs` / `node:path` / `node:crypto` / `node:os` / `node:child_process`），6 类共见于 18 个生产文件，全部必要、无冗余。文件落盘（记忆 / 角色包 / 原子写 / 技能脚本执行）走**接口 + 内存默认实现**（如 `ISessionStore` → `InMemorySessionStore`），持久化 sink 交由宿主注入 `WorkspaceSessionStore` 等实现替换——这既支撑「本地、私有、零依赖」卖点，也遵守「持久化由宿主注入」边界。
+> **零依赖如何成立（2026-09-21 审计）**：「零依赖」特指**零第三方运行时依赖**。内核仅使用 Node 内置 `node:*` 模块（如 `node:fs` / `node:path` / `node:crypto` / `node:os` / `node:child_process` 等），全部必要、无冗余；**具体类别与文件数随版本演进，以 src/ 源码为准（计数是时点快照，此处不登记）**。文件落盘（记忆 / 角色包 / 原子写 / 技能脚本执行）走**接口 + 内存默认实现**（如 `ISessionStore` → `InMemorySessionStore`），持久化 sink 交由宿主注入 `WorkspaceSessionStore` 等实现替换——这既支撑「本地、私有、零依赖」卖点，也遵守「持久化由宿主注入」边界。
 
 ---
 
