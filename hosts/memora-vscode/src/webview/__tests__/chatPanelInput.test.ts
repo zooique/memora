@@ -518,6 +518,26 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     expect(resumeExecution.mock.calls[0][2]).toBeUndefined();
   });
 
+  it('pausePending 窗口 send → 仍走插话（不得被默认档排队吞掉）', async () => {
+    const h = setupInput();
+    const { interject, chat } = mount(h);
+    // 相位：waiting/pause + pausePending（用户刚点暂停、当前 step 未结束 ⇒ streaming 仍为真）。
+    // 既有语义 = 插话 + 取消暂停（sendInput 的 streaming 分支）；默认档若不排等待态，
+    // 这句会被静默改成「排队等续跑收场后另开一轮」——同一句话两种后果，属于行为改判。
+    h.cast.runtimeFor().streaming = true;
+    h.cast.runtimeFor().abortController = new AbortController();
+    h.cast._turnStates.set(h.cast._currentSessionId, {
+      phase: 'waiting',
+      reason: 'pause',
+      pausePending: true,
+    });
+
+    await h.cast.handleInput({ kind: 'send', text: '先别停，改成方案 B' });
+
+    expect(interject).toHaveBeenCalledWith('先别停，改成方案 B');
+    expect(chat).not.toHaveBeenCalled();
+  });
+
   it('空文本 / 空 answers → 不发任何内核入口', async () => {
     const h = setupInput();
     const { interject, answerQuestion, resumeExecution, chat } = mount(h);

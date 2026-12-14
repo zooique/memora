@@ -54,10 +54,11 @@ export interface InputRoutingDeps {
     sessionRefs?: SessionRef[],
   ) => Promise<void>;
   /**
-   * 目标会话是否有「纯运行中」的活跃流（默认档排队分流判据）
+   * 目标会话是否有活跃流（默认档排队分流的**必要条件**，非充分条件）
    *
-   * **只判 streaming**，刻意不含 ask / pause 等待态：ask 仍拒收、pause 仍带文本续跑，
-   * 两条走 `sendInput` 现成路由（不动清单 §3.3）。判据与 `sendInput` 的 streaming 分支同源。
+   * 只报流事实、不判等待态：`pausePending` 窗口与 ask 挂起期本值也可能为真，故分流点
+   * 还须并联 `isWaiting` 两项排除（见 `case 'send'`）——两判据各司其职，不合并成第二份
+   * 相位真源。`sendInput` 的 streaming 分支与本值同源。
    */
   isRunActive: (sessionId: string) => boolean;
   /** 默认档：把本条输入入宿主队列（等本轮终态收场后自动发新轮），并推投影 */
@@ -134,10 +135,15 @@ export async function routeInput(
     case 'send': {
       const text = msg.text?.trim() ?? '';
       if (!text) return;
-      // 默认档（INPUT-DUAL-TRACK-1）：纯运行中（有活跃流）⇒ 入宿主队列等本轮终态收场后
-      // 自动发新轮，不写当前轮。ask / pause 等待态**不在此分流**——它们沿用 sendInput
-      // 的现成路由（ask 拒收 / pause 带文本续跑），不动清单 §3.3 锁死的行为。
-      if (deps.isRunActive(sessionId)) {
+      // 默认档（INPUT-DUAL-TRACK-1）：**纯运行中**才入队，等本轮终态收场后自动发新轮，不写当前轮。
+      // 必须再排等待态，不能只判流：`pausePending` 窗口（相位已转 waiting/pause、step 未结束）
+      // 与 ask 挂起期上层流的 streaming 仍可能为真，只判流会把「插话并取消暂停 / ask 拒收」
+      // 静默改判成「排队后另开一轮」——那是行为改判，不是剪枝（不动清单 §3.3）。
+      if (
+        deps.isRunActive(sessionId) &&
+        !deps.isWaiting(sessionId, 'pause') &&
+        !deps.isWaiting(sessionId, 'ask')
+      ) {
         deps.enqueue(sessionId, {
           text,
           skillName: msg.skillName,
