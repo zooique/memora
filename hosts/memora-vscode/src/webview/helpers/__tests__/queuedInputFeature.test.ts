@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { createQueuedInputFeature } from '../queuedInputFeature.js';
 import type { ExtensionToWebviewMessage } from '../../../shared/protocol.js';
 
-function makeFeature(overrides: { send?: () => Promise<void> } = {}) {
+function makeFeature(overrides: { send?: () => Promise<void | boolean> } = {}) {
   const posts: { sid: string; msg: ExtensionToWebviewMessage }[] = [];
   const order: string[] = [];
   const feature = createQueuedInputFeature({
@@ -79,6 +79,39 @@ describe('queuedInputFeature · 停止撤回（A9）', () => {
     await feature.stopAndThen('bg', async () => true);
     expect(recalls(posts).map((p) => p.sid)).toEqual(['bg']);
     expect(feature.view('bg')).toEqual([]);
+  });
+
+  it('重入：send 期间本轮收场再次触发 drain ⇒ 同一条只发一次（不清槽前不重取）', async () => {
+    // 实测回归：drain 的 send 会跑完整一轮，该轮收场又调 drain；此时上一条还没 commit，
+    // peek 仍返回它 ⇒ 同一条被发两次。修复 = feature 侧 inFlight 重入防护。
+    let sends = 0;
+    let featureRef: ReturnType<typeof createQueuedInputFeature>;
+    const { feature } = makeFeature({
+      send: async () => {
+        sends++;
+        // 模拟：send 内部的这一轮已收场，收场钩子再次触发 drain（commit 还没执行）
+        await featureRef.drain('s1', 'complete', false, false);
+      },
+    });
+    featureRef = feature;
+    feature.enqueue('s1', { text: '只该发一次' });
+
+    await feature.drain('s1', 'complete', false, false);
+
+    expect(sends).toBe(1);
+    expect(feature.view('s1')).toEqual([]);
+  });
+
+  it('补到本轮被同步拒收（send 返回 false）⇒ 该条留在队列，不出队（L7）', async () => {
+    const { feature, posts } = makeFeature({ send: async () => false });
+    feature.enqueue('s1', { text: '别丢' });
+
+    feature.onQueuedMessage({ action: 'supplement', index: 0 }, 's1');
+    await new Promise((r) => setTimeout(r, 0)); // supplementAt 是 fire-and-forget
+
+    expect(feature.view('s1').map((x) => x.text)).toEqual(['别丢']);
+    // 有可见告警（不静默）
+    expect(posts.some((p) => p.msg.type === 'notice')).toBe(true);
   });
 
   it('满员拒收：第二条不入队、不覆盖首条（A8 上限 1）', () => {

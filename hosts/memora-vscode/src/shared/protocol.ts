@@ -194,7 +194,9 @@ export type WebviewInputKind = 'send' | 'answer' | 'resume' | 'regenerate' | 'pi
 /**
  * 默认档排队条目的投影形状（宿主队列 → webview 只读）
  *
- * `id` = 会话内单调序号（撤回按 `index` 定位，不按 id——index 是数组位置，id 只供渲染 key）；
+ * `id` = 会话内单调序号（撤回按 `index` 定位，不按 id——index 是数组位置）。
+ * ⚠️ 预留字段：当前渲染每帧按 `index` 重建、未把 id 用作 key；保留它是为「撤回精确定位 /
+ * 未来去重」留位，**不是**在用的判据（别据此推导已有 id 寻址能力）。
  * `text` 随投影下发，撤回时 webview 据此乐观回填输入框，不等宿主回执文本。
  * 形状定义在此（协议 DTO 单点），helper 与两侧渲染都 import 它，禁止各自复述。
  */

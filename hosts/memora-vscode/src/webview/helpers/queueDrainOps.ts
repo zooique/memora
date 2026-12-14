@@ -4,8 +4,11 @@
  * 从 chatPanel 外置（贴 max-lines 基线）。判据在 `queueDrainGate.shouldDrainQueue`，
  * 本模块只做副作用：出队一条 → 发新轮 → 成功才 commit。注入窄依赖，便于单测。
  *
- * 失败策略（F3，同族 `flushPendingTurnEndTasks` 先例）：**成功才清槽**——撞 `chatLock` busy
- * 等异常保留队列文本 + 告警，顺延下一安全点，绝不随 catch 丢失用户那条输入。
+ * 失败策略（F3，同族 `flushPendingTurnEndTasks` 先例）：**成功才清槽**——两种失败都保留
+ * 队列文本 + 告警：(a) 面板 `sendInput` 同步拒收（返回 `false`，本条根本没落到任何地方）；
+ * (b) `send` 抛错。⚠️ 进入执行后的失败（如内核 chatLock busy）由 `runFlow` 内部 catch 转
+ * error 通道、`sendInput` 仍返回 `true`，此处**不重排**——重排会重复开轮；该轮用户原文已
+ * 上屏可见，失败经既有 error 消息暴露。
  * 一次只发一条——新轮收场后钩子再自然触发下一条（方案 R7 逐条开轮）。
  */
 import type { ChatRef, InjectionSource, SessionRef } from '../../shared/protocol.js';
@@ -14,7 +17,7 @@ import type { InputQueue, QueuedInput } from './inputQueue.js';
 import { shouldDrainQueue, type QueueDrainInput } from './queueDrainGate.js';
 
 /** 发新轮所需参数（与 sendInput 参数同形，会话 id 由队列归属提供） */
-export type SendQueued = (sessionId: string, input: QueuedInput) => Promise<void>;
+export type SendQueued = (sessionId: string, input: QueuedInput) => Promise<boolean | void>;
 
 /** 出队执行面依赖（窄口：队列 + 发送 + 投影 + 告警，全由面板注入） */
 export interface QueueDrainDeps {
@@ -30,6 +33,7 @@ export interface QueueDrainDeps {
  * 组装出队依赖（面板只留一行；QueuedInput → send 的载荷展开收在此处防 chatPanel 超行）
  *
  * `sendRaw` 与面板 `sendInput` 同签名（会话 id 在末位附近）；本地化文案由面板注入。
+ * 返回值透传面板 `sendInput` 的成功态：`false` = 进入执行前被同步拒收（见 L7）。
  */
 export function createQueueDrainDeps(input: {
   queue: InputQueue;
@@ -41,7 +45,7 @@ export function createQueueDrainDeps(input: {
     attachments?: ImageRef[],
     sessionId?: string,
     sessionRefs?: SessionRef[],
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   postNotice: (sessionId: string, message: string) => void;
   retryNotice: string;
   syncProjection: (sessionId: string) => void;
@@ -94,7 +98,15 @@ export async function drainOneQueuedInput(
   const next = deps.queue.peek(sessionId);
   if (!next) return false;
   try {
-    await deps.send(sessionId, next);
+    const sent = await deps.send(sessionId, next);
+    // L7：`send` 返回 false = 进入执行前被同步拒收（Agent 未就绪 / 图片限额 / ask 挂起 /
+    // 切会话失败）。此时本条**没有落到任何地方**，必须保留在队列里并告警，不能 commit。
+    // `undefined` 视为成功（旧注入方/桩未返回值，保持既有语义）。
+    if (sent === false) {
+      console.warn('Memora 排队输入被同步拒收，文本保留待重试', sessionId);
+      deps.postNotice(sessionId, deps.retryNotice);
+      return false;
+    }
     deps.queue.commit(sessionId); // 成功才清槽（F3）
     deps.syncProjection(sessionId);
     return true;

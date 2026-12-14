@@ -270,7 +270,7 @@ describe('M4 输入收口：handleInput 相位路由（R2 单一判据）', () =
     h.cast.runtimeFor().streaming = true;
     h.cast.runtimeFor().abortController = new AbortController();
     h.cast._turnStates.set(h.cast._currentSessionId, { phase: 'running' });
-    // 上限 1（A6）：先占一条
+    // 上限 1（A8）：先占一条
     expect(h.cast._queueFeature.enqueue(h.cast._currentSessionId, { text: '第一条' })).toBe(true);
 
     await h.cast.handleInput({ kind: 'send', text: '第二条' });

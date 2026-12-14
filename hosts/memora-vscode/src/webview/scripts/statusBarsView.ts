@@ -74,7 +74,7 @@ export interface StatusBarsView {
   pushDiscarded: (items: readonly string[]) => void;
   /** 当前待发送投影长度（sendMessage 插话满员预检用） */
   getPendingCount: () => number;
-  /** 当前默认档排队投影长度（sendMessage 单条上限预检用，A6） */
+  /** 当前默认档排队投影长度（sendMessage 单条上限预检用，A8） */
   getQueuedCount: () => number;
   /** 未确认文件改动条渲染（空数组=撤出） */
   updateFileChanges: (files: readonly string[]) => void;

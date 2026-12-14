@@ -90,7 +90,6 @@
   "Memora: only managed sessions can create sessions.": "Memora：只有助手代理可以开新会话。",
   "Memora: role pack not found or unavailable: {0}": "Memora：角色包不存在或不可用：{0}",
   "Memora: could not create the session.": "Memora：新建会话失败。",
-  "Memora: {0}": "Memora：{0}",
   "Memora: answer the question card above": "Memora：请在上方提问卡作答",
   "Memora memory search failed: {0}": "Memora 记忆搜索失败：{0}",
   "{0} directory is not configured": "{0}目录未配置",

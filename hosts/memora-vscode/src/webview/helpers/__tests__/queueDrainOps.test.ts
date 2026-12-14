@@ -48,6 +48,21 @@ describe('drainOneQueuedInput', () => {
     expect(sync).not.toHaveBeenCalled(); // 未变则不推
   });
 
+  it('发送被同步拒收（send 返回 false）⇒ 保留队列文本 + 告警 + 不推投影（L7）', async () => {
+    const { deps, queue, notices, sync } = makeDeps(async () => false);
+    await expect(drainOneQueuedInput(deps, 's1')).resolves.toBe(false);
+    expect(queue.peek('s1')?.text).toBe('next'); // 本条根本没发出去，不得出队
+    expect(queue.size('s1')).toBe(1);
+    expect(notices).toHaveLength(1);
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('发送返回 undefined（旧注入方未返回值）仍视为成功，保持既有语义', async () => {
+    const { deps, queue } = makeDeps(async () => undefined);
+    await expect(drainOneQueuedInput(deps, 's1')).resolves.toBe(true);
+    expect(queue.size('s1')).toBe(0);
+  });
+
   it('队列空 ⇒ no-op，不发送不告警', async () => {
     const send = vi.fn(async () => {});
     const { deps, notices, sync } = makeDeps(send);

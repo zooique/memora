@@ -38,7 +38,7 @@ export interface QueuedInput {
 /** 输入队列外露面（窄口：只暴露路由 / 收场 / 投影三处用到的能力） */
 export interface InputQueue {
   /**
-   * 入队：返回新序号；**满员返回 null 且不入队**（A6：上限 `MAX_QUEUED_INPUTS`）
+   * 入队：返回新序号；**满员返回 null 且不入队**（A8：上限 `MAX_QUEUED_INPUTS`）
    *
    * 满员判据落在队列内部而非调用方：上限是队列自身属性，散写 `size() >= 1` 会让
    * 「容量」出现第二处定义（改上限时必漏一处）。
@@ -85,7 +85,7 @@ export function createInputQueue(): InputQueue {
   return {
     enqueue(sessionId, input) {
       const slot = slotOf(sessionId);
-      // 满员拒收（A6 上限 1）：返回 null 让调用方给可见提示，绝不静默丢用户输入
+      // 满员拒收（A8 上限 1）：返回 null 让调用方给可见提示，绝不静默丢用户输入
       if (slot.items.length >= MAX_QUEUED_INPUTS) return null;
       const id = slot.nextId++;
       slot.items.push({ ...input, id });

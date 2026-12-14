@@ -37,7 +37,7 @@ export interface QueueFeatureDeps {
     attachments?: ImageRef[],
     sessionId?: string,
     sessionRefs?: SessionRef[],
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   /** 会话定向投递（告警 notice / 停止撤回同走这一口；助手窗按 sid 定向，不串台） */
   post: (sessionId: string, msg: ExtensionToWebviewMessage) => void;
   retryNotice: string;
@@ -48,7 +48,7 @@ export interface QueueFeatureDeps {
 export interface QueuedInputFeature {
   isRunActive: (sessionId: string) => boolean;
   /**
-   * 入队（上限 1 条，A6）：返回 false = 已有排队项、本条未入队（调用方须给可见提示）
+   * 入队（上限 1 条，A8）：返回 false = 已有排队项、本条未入队（调用方须给可见提示）
    *
    * 满员不静默吞：入口在 webview 已按投影预检，这里是竞态兜底。
    */
@@ -103,6 +103,16 @@ export function createQueueFeatureFor(
 /** 组装默认档排队 feature（队列 + 出队依赖 + 全部面板回调，一处收口） */
 export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFeature {
   const queue = createInputQueue();
+  /**
+   * 在途会话集合（防重入）
+   *
+   * 为什么必须有：`send` 内部会跑**完整一轮**，该轮收场又调用 `drain`；此刻被送出的条目
+   * 还没 `commit`（commit 在 await 之后），`peek` 仍返回同一条 ⇒ 同一条排队输入会被
+   * 重复发送（实测：1 条排队变成 2 次开轮）。这不是"两把锁"问题，是执行面重入，
+   * 故锁在 feature（唯一执行入口），队列真源不持执行态。
+   * 覆盖两条消费路径：收场出队（drain）与「补到本轮」（supplement 走 resume 也会跑一轮）。
+   */
+  const inFlight = new Set<string>();
   /** 告警（重试 / 失败）成帧点：level 与文案组合只在 helper 内一份，面板不拼消息 */
   const postNotice = (sid: string, message: string) =>
     deps.post(sid, { type: 'notice', level: 'error', message });
@@ -125,13 +135,24 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
   const supplementAt = async (sid: string, index: number): Promise<void> => {
     const item = queue.snapshot(sid)[index];
     if (!item) return;
+    // 该会话已有一条在途发送（这条正被送出）⇒ 不重复发表
+    if (inFlight.has(sid)) return;
+    inFlight.add(sid);
     try {
-      await drainDeps.send(sid, item);
+      const sent = await drainDeps.send(sid, item);
+      // L7：同步拒收（进入执行前被拒）⇒ 本条没落到任何地方，保留在队列并告警，绝不出队。
+      if (sent === false) {
+        console.warn('Memora 排队项补充到本轮被同步拒收，文本保留', sid);
+        postNotice(sid, deps.retryNotice);
+        return;
+      }
       queue.removeAt(sid, index);
       deps.syncProjection(sid);
     } catch (err) {
       console.warn('Memora 排队项补充到本轮失败，文本保留待重试', sid, err);
       postNotice(sid, deps.retryNotice);
+    } finally {
+      inFlight.delete(sid);
     }
   };
   return {
@@ -145,7 +166,14 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
       return true;
     },
     drain: async (sid, status, aborted, pausedOnPurpose) => {
-      await maybeDrainQueue(drainDeps, sid, { status, aborted, pausedOnPurpose });
+      // 重入防护（见 inFlight 注释）：本轮收场时上一条还在 drive 一整轮 ⇒ 跳过本次
+      if (inFlight.has(sid)) return;
+      inFlight.add(sid);
+      try {
+        await maybeDrainQueue(drainDeps, sid, { status, aborted, pausedOnPurpose });
+      } finally {
+        inFlight.delete(sid);
+      }
     },
     onQueuedMessage: (msg, sessionId) => {
       const sid = sessionId ?? deps.currentSessionId();

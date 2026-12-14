@@ -132,6 +132,8 @@ function flowAgentStub(opts: FlowStubOptions = {}): Agent {
 interface PanelHandle {
   provider: MemoraChatViewProvider;
   posted: { type: string; message?: string; state?: unknown }[];
+  /** 真实轮存储（INPUT-DUAL-TRACK-1 收场钩子用例要按 id 伪造盘面终态） */
+  roundStore: WorkspaceRoundStore;
   cast: {
     _agent: Agent;
     /** E4 批 1：原 _streaming 单份字段已按会话命名空间化 */
@@ -178,10 +180,14 @@ function setupPanel(agent: Agent): PanelHandle {
     onDidReceiveMessage: () => ({ dispose: () => {} }),
   };
   (provider as unknown as { _viewLoader: unknown })._viewLoader = () => [];
+  // 真轮存储注入：默认档收场钩子（INPUT-DUAL-TRACK-1）的终态判据读它取 `status`；
+  // 不注入时 `settledRound` 恒 undefined，钩子永不触发（不是缺口，是「盘面未知不触发」）。
+  provider.setRoundStore(roundStore);
   provider.setAgent(agent);
   return {
     provider,
     posted,
+    roundStore,
     cast: provider as unknown as PanelHandle['cast'],
   };
 }
@@ -336,6 +342,69 @@ describe('chatPanel · prepare 期归轮（LIVE-ROUND-BLOCK-LOST-1）', () => {
       type: 'interrupted',
       roundId: 'round-born-abort',
     });
+  });
+});
+
+describe('chatPanel · 默认档收场钩子（INPUT-DUAL-TRACK-1 自动开新轮）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** 组装「可计数 chat」的替身：每次开流追加一条调用记录，返回同一形态的正常流 */
+  function countingAgent(): { agent: Agent; calls: string[] } {
+    const agent = flowAgentStub() as unknown as Record<string, unknown>;
+    const calls: string[] = [];
+    agent.chat = (input: string) => {
+      calls.push(input);
+      return normalFlow('round-1');
+    };
+    return { agent: agent as unknown as Agent, calls };
+  }
+
+  /** 把盘面终态伪造成指定 status（真实轮文件不参与；这里只验钩子判据与接线） */
+  const fakeStatus = (h: PanelHandle, status: 'complete' | 'interrupted' | 'pending') =>
+    vi.spyOn(h.roundStore, 'getById').mockReturnValue({ id: 'round-1', status } as never);
+
+  const queueOf = (h: PanelHandle) =>
+    (
+      h.provider as unknown as {
+        _queueFeature: {
+          enqueue(sid: string, i: { text: string }): boolean;
+          view(sid: string): readonly { id: number; text: string }[];
+        };
+      }
+    )._queueFeature;
+
+  it('盘面终态收场 → 排队那条自动发成新轮（同一会话，第二次 chat）', async () => {
+    const { agent, calls } = countingAgent();
+    const h = setupPanel(agent);
+    h.cast._currentSessionId = '2026-10-17-s1';
+    const sid = '2026-10-17-s1';
+    fakeStatus(h, 'complete');
+    expect(queueOf(h).enqueue(sid, { text: '排队那条' })).toBe(true);
+
+    await h.cast.sendInput('第一轮');
+    // 钩子是 fire-and-forget：等它把第二轮拉起来（微任务 + 一次会话对齐）
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain('排队那条');
+    expect(queueOf(h).view(sid)).toEqual([]); // 成功才清槽
+  });
+
+  it('盘面未收场（pending）→ 不发新轮，排队项原样保留', async () => {
+    const { agent, calls } = countingAgent();
+    const h = setupPanel(agent);
+    const sid = '2026-10-17-s1';
+    h.cast._currentSessionId = sid;
+    fakeStatus(h, 'pending');
+    queueOf(h).enqueue(sid, { text: '别急着发' });
+
+    await h.cast.sendInput('第一轮');
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(calls).toHaveLength(1); // 只有用户这一轮
+    expect(queueOf(h).view(sid)).toHaveLength(1);
   });
 });
 

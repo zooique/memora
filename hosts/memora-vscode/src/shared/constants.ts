@@ -138,7 +138,7 @@ export const MAX_ASK_ANSWER_CHARS = 4000;
  *  import 内核包），与内核真源的同值关系由 chatPanelInput 守卫测试锁定，改值须两处同步。 */
 export const MAX_PENDING_INTERJECTIONS = 5;
 
-/** 默认档排队条数上限（INPUT-DUAL-TRACK-1 · A6 收敛）：**1 条**。
+/** 默认档排队条数上限（INPUT-DUAL-TRACK-1 · A8 收敛）：**1 条**。
  *
  *  为什么是 1：排队区的唯一价值是「这条先记着，等本轮收场再发」。多于一条时用户要记
  *  「我排了几条、第几条是什么」，而排队区本身成了第二份待办清单——心智成本超过收益。

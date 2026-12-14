@@ -43,7 +43,7 @@ export interface InputRoutingDeps {
   providerStale: () => boolean;
   /** 补做模型配置（失败不拦发送；返回值不消费） */
   applyProviderRefresh: () => Promise<unknown>;
-  /** 发起输入（目标会话） */
+  /** 发起输入（目标会话）。返回值 = 是否进入执行（false = 进入前同步拒收，见 L7） */
   sendInput: (
     sessionId: string,
     text: string,
@@ -52,19 +52,20 @@ export interface InputRoutingDeps {
     injections?: Exclude<InjectionSource, 'active-file'>[],
     attachments?: ImageRef[],
     sessionRefs?: SessionRef[],
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   /**
    * 目标会话是否有活跃流（默认档排队分流的**必要条件**，非充分条件）
    *
    * 只报流事实、不判等待态：`pausePending` 窗口与 ask 挂起期本值也可能为真，故分流点
    * 还须并联 `isWaiting` 两项排除（见 `case 'send'`）——两判据各司其职，不合并成第二份
-   * 相位真源。`sendInput` 的 streaming 分支与本值同源。
+   * 相位真源。`sendInput` 的插话分支**复用同一实现**（`_queueFeature.isRunActive`），
+   * 不在两处各写一遍 `streaming && abortController`。
    */
   isRunActive: (sessionId: string) => boolean;
   /**
    * 默认档：把本条输入入宿主队列（等本轮终态收场后自动发新轮）并推投影
    *
-   * 返回 false = 已有排队项（上限 1，A6）。调用方须给可见提示——本函数的契约是
+   * 返回 false = 已有排队项（上限 1，A8）。调用方须给可见提示——本函数的契约是
    * **不静默吞输入**：返回 false 时本条没有落到任何地方。
    */
   enqueue: (sessionId: string, input: QueuedInput) => boolean;

@@ -34,7 +34,7 @@ import { resolveAttachmentsDir } from '../../extension/host/projectDataDir.js';
 import { salvageInterruptedRounds } from '../../extension/host/interruptedSalvage.js';
 import { ingestImage } from '../../extension/host/imageIngest.js';
 // IMG-8 宿主兜底：三维聚合限额裁决（判据单点 shared/imageTurnLimits，token 走内核 imageTokens）
-import { imageTurnRejection } from '../../extension/host/imageTurnGuard.js';
+import { attachmentSendRefusal } from '../helpers/sendAttachmentGuard.js';
 import { userEcho, stampRoundAttachmentUris } from '../../extension/host/attachmentUris.js';
 import { ingestImageFiles, pickAndIngestImages } from '../../extension/host/imagePick.js';
 import { scanWorkspaceTextFiles } from '../../extension/host/workspaceTextScan.js';
@@ -3018,6 +3018,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 会话级事实（实例 / 运行态 / 相位 / ask）全部按 `sessionId` 取：助手窗输入进助手会话，
    * 不读侧栏那份当前状态。`origin='user'` 恒为用户发起——助手派发走 `dispatchHostedInput`，
    * 两者在数据上可分（判据 ②）。目标会话缺省 = 侧栏当前会话（既有调用方零改动）。
+   *
+   * `@returns` true = 已进入执行；false = 进入执行前同步拒收（Agent 未就绪 / 图片限额 / ask /
+   * 切会话失败），调用方须保留排队文本（L7）。进入执行后的失败仍返回 true——经 error 通道，
+   * 不重排以免重复开轮。
    */
   private async sendInput(
     input: string,
@@ -3027,37 +3031,32 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     attachments?: ImageRef[],
     sessionId: string = this._currentSessionId,
     sessionRefs?: SessionRef[],
-  ): Promise<void> {
+  ): Promise<boolean> {
     // 防御守卫（单一路由下 handleInput 已前置检查 Agent 就绪；此处局部收窄供 TS 控制流使用）
     const agent = this.agentFor(sessionId);
-    if (!agent) return;
-    // 图片只随**新轮**发出（D13）+ IMG-8 三维限额兜底（同判据 shared/imageTurnLimits）：
-    // 续接通道（插话/回答/暂停补充）内核不收 attachments ⇒ 整条拒发；新轮查张数/总字节/token。
-    // webview 已前置拦（保留输入框），此处防竞态漏网；拒收必须可见（webview 清框后才 post，
-    // 静默丢整条 = 背刺）。窗口从 providerStore 真源取（不信 webview 传值）。
+    if (!agent) return false;
+    // 图片只随**新轮**发出（D13）+ IMG-8 三维限额兜底：判据链外置在 `sendAttachmentGuard`
+    // （续接通道整条拒发 / 新轮张数·字节·token），此处只负责上屏 + 拒绝。
+    // 拒收必须可见（webview 清框后才 post，静默丢整条 = 背刺）。
     if (attachments?.length) {
-      if (
-        this.runtimeFor(sessionId).streaming ||
-        this.isWaitingFor(sessionId, 'ask') ||
-        this.isWaitingFor(sessionId, 'pause')
-      ) {
-        void vscode.window.showWarningMessage(l10n.t('Memora: images go with a new message'));
-        return;
+      const refusal = await attachmentSendRefusal(attachments, {
+        streaming: this.runtimeFor(sessionId).streaming,
+        waitingAsk: this.isWaitingFor(sessionId, 'ask'),
+        waitingPause: this.isWaitingFor(sessionId, 'pause'),
+        getActive: () => this._providerStore.getActive(),
+      });
+      if (refusal) {
+        void vscode.window.showWarningMessage(refusal);
+        return false;
       }
-      const cfg = await this._providerStore.getActive();
-      const reason = imageTurnRejection(
-        attachments,
-        cfg ? resolveContextWindow(cfg.contextWindow) : undefined,
-      );
-      if (reason)
-        return void vscode.window.showWarningMessage(vscode.l10n.t('Memora: {0}', reason));
     }
     // 无缝插话（SSOT）：生成中 Enter 补充 → agent.interject() 排队，内核下一 step 边界并入为
     // user 消息续跑（不 abort 旧流、不新开 chat）；pausePending 窗口发补充 = interject + 取消暂停。
     // 实现收口到运行控制域 interjectInput（远程桥命中同一方法，不另写一份插话语义）。
-    if (this.runtimeFor(sessionId).streaming && this.runtimeFor(sessionId).abortController) {
+    // 判据复用 `_queueFeature.isRunActive`（与 routeInput 分流同一实现，不写第二份表达式）。
+    if (this._queueFeature.isRunActive(sessionId)) {
       await this._runOps.interjectInput(sessionId, input);
-      return;
+      return true;
     }
     // ask 等待期：composer 的单条文本不是合法答题载荷——内核 answerQuestion 按序一对一，
     // 单条只能配第 1 题、其余题落 [ASK_ABORTED]；一条文本也无法定位到具体哪一题。
@@ -3065,7 +3064,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // webview sendMessage 已同判据前置拦截，此处为宿主兜底（旧 bundle / 竞态漏网）。
     if (this.isWaitingFor(sessionId, 'ask')) {
       void vscode.window.showWarningMessage(l10n.t('Memora: answer the question card above'));
-      return;
+      return false;
     }
     // 暂停态补充输入（waiting/pause，相位判据）→ 不发起新 chat()
     // → 走 resumeExecution 路由（保留闭环节点归属，不分裂）
@@ -3078,7 +3077,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         undefined,
         sessionId,
       );
-      return;
+      return true;
     }
     // 确保 Agent 对齐到目标会话：用户可能打开面板后直接发送，未显式切换会话。
     // 若 Agent 内部会话与目标不一致，先 switchToSession 对齐，否则内核 appendUser 会写入错误会话。
@@ -3094,7 +3093,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
             level: 'error',
             message: toNoticeText(err),
           });
-          return;
+          return false;
         }
       }
     }
@@ -3243,6 +3242,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       },
       sessionId,
     );
+    return true;
   }
 
   /**

@@ -42,7 +42,7 @@ describe('默认档排队区 · webview 投影与撤回', () => {
   });
 
   it('宿主投影多于一条时照常全渲染（上限在宿主队列，webview 不做第二份容量判断）', () => {
-    // 防御性：容量真源 = 宿主 `inputQueue`（A6 上限 1）；webview 只忠实渲染收到的投影，
+    // 防御性：容量真源 = 宿主 `inputQueue`（A8 上限 1）；webview 只忠实渲染收到的投影，
     // 不在这里再写一遍 `<= 1` 的判据（第二份容量口径）。
     pushQueued([
       { id: 1, text: '甲' },
@@ -99,6 +99,24 @@ describe('默认档排队区 · webview 投影与撤回', () => {
     input.value = '旧上下文';
     dispatch({ type: 'prefill_input', text: '以新角色视角继续' });
     expect(input.value).toBe('以新角色视角继续');
+  });
+
+  it('重放帧携带排队项 → 排队条仍可见（resetChatView 不得把它抹掉）', () => {
+    // 实测回归：重放分支首行 resetChatView 会 updateQueuedInputs([], false)；
+    // 若排队区渲染排在重放**之前**，同一帧画了又抹 ⇒ bar.hidden === true，
+    // 宿主队列里还有这条、界面却看不见（满员预检也一起归零）。
+    dispatch({
+      type: 'turn_update',
+      rounds: [],
+      state: { phase: 'idle' },
+      replay: true,
+      queuedInputs: [{ id: 1, text: '重放中也该看得见' }],
+      canSupplement: false,
+    });
+    const bar = document.querySelector<HTMLElement>('.queued-input-bar');
+    expect(bar).not.toBeNull();
+    expect(bar!.hidden).toBe(false);
+    expect(bar!.querySelector('.queued-input-bar__badge')?.textContent).toBe('1');
   });
 
   it('与 pendingQueue 同帧并存：两条 bar 各自渲染，撤回发各自通道（F6 不偷换）', () => {

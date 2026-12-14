@@ -2792,6 +2792,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     // 视图复位 = 队列投影清空（新会话无插话排队，防残留长度误拦 sendMessage 预检）
     statusBars.reset(); // 待发送投影缓冲随视图复位清空（防跨会话残留误拦 sendMessage 预检）
     statusBars.updateQueuedInputs([], false); // 默认档排队区同样撤出（空数组 → dock 裁决隐藏）
+    canSupplement = false; // 视图级布尔同属旧会话，随复位归零；下一帧 turn_update 重新下发
     // 注入挂载与本轮回执一并复位（HOST-CTX-4 ③）：清空 / 切会话后旧的注入 chip 与本轮
     // 注入量都是上一会话的残留，留着会把「本轮注入 N」按到新会话第一轮头上。
     currentInjections = [];
@@ -3014,17 +3015,6 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       if (msg.pendingQueue) {
         statusBars.updatePendingQueue(msg.pendingQueue);
       }
-      // 补充键可用性：判据只在宿主算（isRoundSettled 单点），webview 不复制终态口径。
-      // **必须先于排队区渲染**：同一帧同时携带 queuedInputs 与 canSupplement 时，
-      // 若先渲染排队区，补充键会吃到上一帧的旧布尔（首帧恒 false ⇒ 键不显）。
-      if (msg.canSupplement !== undefined) {
-        canSupplement = msg.canSupplement;
-        syncSendEnabled();
-      }
-      // 默认档排队区投影（与 pendingQueue 两套语义，F6）：缺省 = 不刷新，空数组 = 撤出。
-      if (msg.queuedInputs) {
-        statusBars.updateQueuedInputs(msg.queuedInputs, canSupplement);
-      }
       // 会话重放快照（replay:true）→ 整批渲染 rounds。
       // ⚠ 顺序契约（必须排在提问渲染之前）：renderReplayFromRounds 首行 resetChatView 会清掉
       // .ask-inline；而宿主 postTurnUpdate(undefined, true) 一条消息同时携带 replay:true 与
@@ -3054,6 +3044,16 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         (msg.state.questions?.length ?? 0) > 0
       ) {
         renderAskPhase(msg.state.questions!);
+      }
+      // 默认档排队区投影（与 pendingQueue 两套语义，F6）：缺省 = 不刷新，空数组 = 撤出。
+      // ⚠ 顺序契约（与提问卡同因）：必须排在重放之后——renderReplayFromRounds 首行
+      // resetChatView 会 updateQueuedInputs([], false) 撤条；先渲后重放会「同一帧画了又抹」，
+      // 宿主队列里还有这条、界面却看不到（排队条与满员预检一起失灵）。实测回归：replay 帧
+      // 携带 queuedInputs 时 bar.hidden === true。
+      // canSupplement 先赋值再渲（同一帧同时携带两字段时，否则键吃上一帧旧布尔）。
+      if (msg.canSupplement !== undefined) canSupplement = msg.canSupplement;
+      if (msg.queuedInputs) {
+        statusBars.updateQueuedInputs(msg.queuedInputs, canSupplement);
       }
     } else if (msg.type === 'pending_discarded') {
       // 插话丢弃信号：压入缓冲，随下一帧队列快照 diff 消耗（消失条目命中缓冲 = 丢弃不上屏）。
@@ -3847,7 +3847,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     // 插话满员预检（INPUT-LIMIT-1）：满员时宿主整条拒收，若先清框用户文本随警告消失（丢内容=背刺）
     // ⇒ **清框前**用队列投影预检，满员即拒发。paused 带补充 / done 走 chat 不入队，不预检（宿主闸门兜底）。
     const isInterjectRoute = deriveSessionUiState(skeletonState) === 'thinking';
-    // 默认档单条上限预检（A6）：与上一条同一条纪律——**清框前**拦，文本留在输入框。
+    // 默认档单条上限预检（A8）：与上一条同一条纪律——**清框前**拦，文本留在输入框。
     // 上限只在排队真源（宿主 inputQueue）与镜像常量两处定义；此处读投影条数，不另算容量。
     if (isInterjectRoute && statusBars.getQueuedCount() >= MAX_QUEUED_INPUTS) {
       activityDrawerView.showActivity(
