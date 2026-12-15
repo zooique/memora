@@ -54,7 +54,8 @@ const FINGERPRINT_SEPARATOR = '\u0000';
  *
  * 取原文全文（非截断值）：截断面内相同、截断面外不同 → 严格不等 → 放行生成
  * （宁可放行一条轻微重复，不误杀——判据取严，仅铁重复时跳过）。
- * 摘要生成器只吃这两个原料（上下文差异最终体现为回复差异），故原料全等 ⇒ 摘要无增量。
+ * 指纹只覆盖这两个原料；角色包提炼视角 `focus` 参与提示词但不入指纹（视角变更不触发重生成），
+ * 原料全等即按现行口径跳过，属刻意取舍。
  *
  * @param input 用户输入原文（不截断）
  * @param assistantContent 助手回复原文（不截断）
@@ -115,7 +116,10 @@ ${SUMMARY_JSON_CONTRACT}`;
 
 // ─── 类 ──────────────────────────────────────────────────
 
-/** 轮次摘要生成器：在 Agent.postProcess 中调用，LlmProvider 生成摘要 + IMemoryStorage 持久化。 */
+/**
+ * 轮次摘要生成器：由 `seed/orchestrator.ts` 的 `runSummary` 在后处理阶段调用，
+ * LlmProvider 生成摘要 + IMemoryStorage 持久化。
+ */
 export class RoundSummaryGenerator {
   /** 当前使用的 Provider（后台优先，降级到默认） */
   private provider: LlmProvider;
@@ -140,7 +144,7 @@ export class RoundSummaryGenerator {
   private _onMemoryAdded:
     ((info: { id: string; source: string; name: string; content: string }) => void) | null = null;
 
-  /** 绑定记忆写入回调（Agent.init 调用）；传 null 解除绑定 */
+  /** 绑定记忆写入回调（由 `assembler.ts` 装配时调用）；传 null 解除绑定 */
   setOnMemoryAdded(
     fn: ((info: { id: string; source: string; name: string; content: string }) => void) | null,
   ): void {
