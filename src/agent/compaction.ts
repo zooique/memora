@@ -33,7 +33,7 @@ export class ResultReplacementStrategy implements ICompactionStrategy {
   private readonly keepRecent: number;
   /** 摘要替代回调：给定 read_file 的 path，返回应写入占位的台账摘要；无摘要返回 undefined → 回退空占位。
    *  由 loop 装配注入（取 `FileExposureLedger` 的覆盖度摘要），压缩时把 read_file 结果换成它**自己的**摘要，
-   *  而非空 `[Previous: used read_file]`（摘要替代，非空占位；摘要只产一次、三处同源）。 */
+   *  而非空 `[Previous: used read_file]`（摘要替代，非空占位；摘要只产一次、两处消费语境共用，见 toolLedger.ts）。 */
   private readonly readFileReplacement?: (path: string) => string | undefined;
 
   /**

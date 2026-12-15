@@ -77,7 +77,7 @@ export class SessionStateMachine {
     return { from: 'running', to: 'paused', reason: `${source} 暂停：${reason}`, allowed: true };
   }
 
-  /** 恢复会话；仅 PAUSED 可恢复，恢复前确认无阻塞条件（如无未完成工具调用） */
+  /** 恢复会话；仅 PAUSED 可恢复。阻塞条件（如暂停超时）由上层 SessionManager 在调用前判，本方法只校验状态 */
   resume(): StatusTransition {
     const from = this.currentStatus;
     if (from !== 'paused') {
