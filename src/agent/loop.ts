@@ -783,6 +783,7 @@ export class AgentLoop {
    * @param userInput - 用户输入
    * @param signal - 可选 AbortSignal，宿主导入 controller 触发取消
    * @param roundId - 外部已分配轮次 ID（保证 user/assistant/摘要同 roundId），未传自生成
+   * @param attachments - 本 turn 附图引用（随 user 消息入史，出站视图与读图判定读它）
    */
   async *processUserInput(
     userInput: string,
@@ -1171,7 +1172,7 @@ export class AgentLoop {
     return this.contextCompacted;
   }
 
-  /** 输出"达到最大迭代/步数预算"提示并结束（turn act 收尾兜底，多入口共享） */
+  /** 输出"达到最大迭代/步数预算"提示并结束（turn act 收尾兜底；调用点唯一 = runIterationLoop 撞顶） */
   private async *emitMaxIterationsReached(): AsyncGenerator<AgentChunk, void, unknown> {
     // 撞线收尾前消费排队插话（与 done 分支同一语义）：
     // 步数已到顶不会再产生下一轮迭代去消费 interruptQueue，插话若不在此入史将被静默丢弃；
@@ -1187,7 +1188,9 @@ export class AgentLoop {
     yield { type: 'done' };
   }
 
-  /** 重置本轮运行计数状态（反思/重复检测/软暂停/自审查/工具步，每轮独立；续跑入口同样调用） */
+  /** 重置本轮运行计数与轮级瞬态（反思/重复检测/软暂停/自审查/工具步/搜索护栏/防重缓存与文件覆盖度/
+   *  规划 nudge/挂起标记等；续跑入口同样调用）。例外三条：askCount 归 processUserInput（见 resetAskBudget），
+   *  roundStepIndex 归 beginRound，providerRouteCache 与 executionTemp 归闭环入口。 */
   private resetTurnState(): void {
     this.reflectionCountThisTurn = 0;
     this.lastToolCallsHash = '';
@@ -1279,7 +1282,7 @@ export class AgentLoop {
 
   /** 处理一次迭代结果（processUserInput/continueAfterPause 共享）。
    *  continue→继续；paused→终止（step 边界挂起待续跑）；aborted→终止（硬中止，排队插话已留档）；
-   *  done→有自审查/排队插话待注入则继续，否则终止。返回 false 表示调用方应终止循环 */
+   *  done→有自审查 / 排队插话 / 后台命令回流待注入则继续，否则终止。返回 false 表示调用方应终止循环 */
   private handleIterationResult(result: 'aborted' | 'done' | 'continue' | 'paused'): boolean {
     // continue（工具结果已回填）无需特殊处理
     if (result === 'continue') return true;
@@ -1338,8 +1341,8 @@ export class AgentLoop {
     return true;
   }
 
-  /** 单次迭代编排：编排中断检查 → 上下文准备 → LLM 调用 → 结果路由。
-   *  按抽象层拆分为 _handleInterrupt / _prepareContext / _callAndRoute，
+  /** 单次迭代编排：编排中断检查 → 任务项折叠边界 → 上下文准备 → LLM 调用 → 结果路由。
+   *  按抽象层拆分为 _handleInterrupt / _maybeEmitPlanItemBoundary / _prepareContext / _callAndRoute，
    *  编排者只保留顺序，各阶段职责内聚在小方法（保持单轮 turn 结构完整）。 */
   private async *handleIteration(
     iteration: number,
