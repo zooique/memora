@@ -59,7 +59,8 @@ export function detectNeedsPlanning(text: string): boolean {
 }
 
 /**
- * 命令式强引导文案（needsPlanning 为真时由 loop 在首迭代一次性注入 executionTemp）。
+ * 命令式强引导文案（needsPlanning 为真**且无在途任务表**时，由 loop 在首迭代一次性注入 executionTemp；
+ * 已有任务表——会议骨架 / 续会——时跳过，避免与本轮已有步进重复）。
  *
  * 与 TURN_START_STRATEGY_PROMPT（assembler 软提示）区分：本文案只在确定性判定命中后才注入，
  * 语气是命令式而非建议式（对齐 Claude Code「必须维护任务表」引导强度）；且仅首迭代一次、不污染后续轮。
