@@ -22,7 +22,7 @@
  *      （新一轮浏览回到默认分组，即 `openFresh`）。数据下发（含归档/移回后的
  *      列表刷新）只按**当前视图**渲染——若在下发时机强制重置，留存区里点
  *      「移回」会把用户踢回会话记录，连续管理被打断。
- *   ③ 时间真源 = `updatedAt`（宿主登记新轮时刷新 = 该会话最后 turn 时间）：
+ *   ③ 时间真源 = `updatedAt`（已有 meta 时随新轮登记刷新；占位会话取 ID 日期）：
  *      日期分组、组间顺序、条目相对时间同消费这一字段；不按 sessionId 创建日期前缀
  *      （旧会话被重新活跃后必须进新日期组并置顶），也不新加协议字段。
  *   ④ 空态两分：搜索无匹配 ≠ 分组为空，文案必须区分（否则搜不到会被误读成「分组是空的」）。
@@ -42,7 +42,7 @@ import { getIconSvg } from './icons.js';
 export interface SessionSummaryDto {
   sessionId: string;
   title: string;
-  /** 最后 turn 时间（宿主登记新轮时刷新）；排序 / 日期分组 / 相对时间唯一同源 */
+  /** 排序 / 日期分组 / 相对时间同源；刷新与占位口径见 protocol.ts 的 session_list_data。 */
   updatedAt: string;
   keyTopics?: string[];
   summary?: string;

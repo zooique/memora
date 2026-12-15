@@ -963,11 +963,9 @@ export class WorkspaceSessionStore implements ISessionStore {
   // ─── 私有辅助方法 ─────────────────────────────────────
 
   /**
-   * 更新 round-based 会话的消息计数
-   *
-   * SSOT 边界（与 inMemorySessionStore 同口径）：*2 是「每个已收场轮 = User+AI」的固有语义缓存，
-   * 在 append 时点轮已收场，与精确 countMessagesInRounds 等价（两者判据同为 isRoundSettled）；
-   * 免加载物理 Round（O(1)）。真源取自 roundIdsStore（meta 不持有 roundIds）。
+   * 更新已有 meta 的计数与 updatedAt；无 meta 时直接返回，占位项由 getSessionMeta 派生。
+   * 计数沿用 roundIds.length * 2，不读取 Round 状态，因此 pending 轮也按两条计，
+   * 不等于 countMessagesInRounds 对 pending 只计 user 的真实消息数。
    */
   private updateRoundBasedMessageCount(sessionId: string): void {
     const meta = this.metas.get(sessionId);

@@ -244,8 +244,8 @@ export class InMemorySessionStore implements ISessionStore {
   // ─── 私有辅助方法 ─────────────────────────────────────
 
   /**
-   * 更新会话的消息计数（round-based 固有语义缓存：每个完整轮 = User+AI 2 条）。
-   * 派生逻辑单一真源 = deriveMessageCount（本方法仅做「写回 meta」副作用）。
+   * 更新已有 meta 的消息计数；deriveMessageCount 对每个 roundId 固定按两条计，不读取 Round 状态，
+   * 因而 pending 轮也不按实际消息数修正。本方法只负责写回 meta 与 updatedAt。
    */
   private updateMessageCount(sessionId: string): void {
     const meta = this.metas.get(sessionId);

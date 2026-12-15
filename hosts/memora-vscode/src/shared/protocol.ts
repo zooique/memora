@@ -1708,9 +1708,9 @@ export type ExtensionToWebviewMessage =
   /**
    * 历史会话列表（对 session_list 的应答）
    *
-   * host 返回非当前会话的历史列表（按 updatedAt 降序 = 该会话最后 turn 时间），webview
-   * 据此渲染历史模态浮层；日期分组、组间顺序与条目相对时间同用该字段，不按 sessionId
-   * 创建日期。当前会话不进历史记录，故 sessions 不含当前会话——天然规避「删除当前会话」边界。
+   * webview 的 session_list 应答不含当前会话；同一 DTO 的远程列表可传空 currentSessionId，
+   * 因而不排除当前项。列表按 updatedAt 降序，日期分组、组间顺序与相对时间同用该字段；
+   * 刷新与占位口径见下方 updatedAt 字段注释，不按 sessionId 创建日期分组。
    *
    * **分组（三组）**：会话记录 / 留存区 / 助手建的，数据只有一份——
    * `sessions` 是**全量**，`archivedIds` 标出留存区成员，`origin` 标出助手派发的
@@ -1726,9 +1726,16 @@ export type ExtensionToWebviewMessage =
       sessions: {
         sessionId: string;
         title: string;
-        /** 最后 turn 时间（宿主登记新轮时刷新）；宿主排序与 webview 分组 / 显示唯一同源 */
+        /**
+         * 列表排序 / 分组 / 相对时间的同一时间字段。
+         * 已有 meta 的会话在新轮登记时刷新；无 meta 的占位会话取会话 ID 日期，改名不刷新。
+         */
         updatedAt: string;
-        /** 会话消息数（User+AI 各计一条；宿主读时从 Round 真源现场派生）。历史菜单条目展示「N 条」 */
+        /**
+         * 会话消息计数：每个已登记 roundId 按 User+AI 两条计，pending 轮也不按实际消息数修正。
+         * 列表投影直接取 SessionMeta.messageCount；新轮登记会更新已有 meta 的计数，
+         * 无 meta 的占位项由 getSessionMeta 从 roundIds 派生。并非所有列表项都在读时重算。
+         */
         messageCount?: number;
         /** 会话关键主题（内核写入；缺省 = 尚未生成）。FD-3-A 元数据搜索匹配域之一 */
         keyTopics?: string[];
