@@ -1,7 +1,8 @@
 /**
  * AgentLoop 运行时指标纯状态容器
  *
- * 零 AgentLoop 依赖的自包含值对象：9 个计数字段 + 3 个派生 getter。
+ * 零 AgentLoop 依赖的自包含值对象：纯计数字段 + 派生 getter（数量随观测项增删，
+ * 不在注释里写死——写过一次就会过期）。
  * 置入 `managers/` 而非 loop.ts 的理由：度量「定义」与度量「消费」应分离——
  * loop 只负责 `this.metrics.xxx++`，指标结构本身不属于编排逻辑。
  *
@@ -34,7 +35,8 @@ export class LoopMetrics {
   unparsedToolIntentCount = 0;
 
   // ─── 任务级 SLO 度量 ──────────────────────
-  /** 任务总执行次数（每次 processUserInput 算一次） */
+  /** 任务总执行次数（每次进入 `_runWithSlo` 算一次——`processUserInput` 与续跑路径都会经过它，
+   *  不是「只算用户新输入」） */
   taskTotalCount = 0;
   /** 任务成功次数 */
   taskSuccessCount = 0;
