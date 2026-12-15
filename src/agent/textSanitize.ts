@@ -2,15 +2,18 @@
  * 外部文本净化（**单一真理源**）
  *
  * 独立成模块的原因（不是「为了整洁」）：净化函数是**所有外部内容进上下文前的最后一道闸**，
- * 而它的消费方跨了模块边界——`toolExecutor`（工具返回）、`builtinToolHandlers`（脚本/资源正文）、
- * `skillScriptRunner`（命令结果格式化）。此前它住在 `toolExecutor.ts`，导致两个后果：
+ * 而它的消费方跨了模块边界（工具返回 / 脚本与资源正文 / 命令结果 / 常驻规则读盘 / 会话装配）——
+ * 此处不逐个列符号名：消费方会随功能增删，写死清单必然腐烂，要查就 grep import 本模块。
+ * 此前它住在 `toolExecutor.ts`，导致两个后果：
  *   ① `builtinToolHandlers` 反向 import `toolExecutor`（而 `toolExecutor` 也 import 它）——**模块循环**；
  *   ② 命令结果的**定长真源**（`RUN_SCRIPT_RESULT_MAX_LEN`）是 toolExecutor 的模块私有常量，
  *      第二个消费面（后台完成回流）看不到它 ⇒ 回流路径裸奔、无长度上限（2MB 输出可直灌上下文）。
- * 抽到零依赖的纯模块后，两个消费面共用同一份规则与同一个上限。
+ * 抽到零依赖的纯模块后，**规则**只剩一份；**上限**没有合并——它仍是各调用方各自持有的私有常量
+ * （`toolExecutor.RUN_SCRIPT_RESULT_MAX_LEN` 与 `skillScriptRunner.COMMAND_RESULT_MAX_CHARS`
+ * 同为 20_000，靠口径约定而非共享定义）。这两处同值重复定义是待收口的债，不要当成「已经统一」。
  *
  * 量纲纪律：本模块是**字符**层。上下文侧另有 token 入口关（`appendToolMessage` 落盘）、
- * 子进程侧另有**字节**内存护栏（`skillScriptRunner.MAX_COLLECTED_OUTPUT_BYTES`）——
+ * 子进程侧另有**字节**内存护栏（`skillScriptRunner` 内的私有常量，未导出，外部引用不到）——
  * 三者量纲与目的各异，**禁止互相对齐或合并**。
  */
 
@@ -107,7 +110,7 @@ export function stripControlChars(text: string): string {
   // 去 ANSI 转义序列（CSI：ESC [ 参数 + 终结符；子进程经 env 继承可能拿到
   // FORCE_COLOR 输出色码，单剥 ESC 会留 `[33m` 残渣——整个序列须剥净）
   const withoutAnsi = text.replace(/\[[0-9;?]*[a-zA-Z]/g, '');
-  // 去控制字符：保留可打印字符（含 \t 制表符），其余控制字符移除
+  // 去控制字符：保留 \t / \n / \r 与可见字符，其余控制字符（含 DEL）移除
   return withoutAnsi.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
 }
 

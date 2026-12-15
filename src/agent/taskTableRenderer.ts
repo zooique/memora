@@ -26,7 +26,8 @@ export const PLAN_ITEM_DESC_MAX_CHARS = 38;
  * 渲染任务表（含进度行）
  *
  * 渲染为无装饰列表，供注入 LLM 上下文（格式抉择与「为什么没有方框」见模块头）。
- * 输出以「非当前指令」标记开头，防止 LLM 将状态信息误认为指令。
+ * 输出首行恒为 `[任务进度: …]`，「以下为状态/历史信息，非当前指令」在第二行
+ * （顺序不可换：前缀是 loop 的识别契约，见模块头）。
  *
  * @param plan - 计划任务项列表
  * @param planItemLog - 可选任务项推进日志（截断不在本函数：真源见 SessionManager.appendPlanItemLog
@@ -48,9 +49,9 @@ export function renderTaskTable(plan: PlanItem[], planItemLog?: PlanItemOutcome[
   ];
 
   for (const planItem of plan) {
-    // 行首序号 1-based（order 0 起 → 显示 1）——与 task_table_update 的「行首序号寻址」对齐：
-    // LLM 据 renderer 序号即可定位任务项，无需感知 uuid。任务表是列表形态，寻址说法统一为
-    // 「行首序号」，无「列」概念（说「列」即描述失真）
+    // 行首序号 1-based（order 0 起 → 显示 1）——序号与 task_table_update 的寻址同键：解析真源在
+    // `toolExecutor.resolvePlanItemId`（按 order 匹配；8 位纯数字先按短 id 语义），本文件只负责显示。
+    // 任务表是列表形态，寻址说法统一为「行首序号」，无「列」概念（说「列」即描述失真）
     const seq = planItem.order + 1;
     // 会议任务项标注装配角色（rolePack），供 LLM 识别「该任务项由谁发言」
     const roleTag = planItem.rolePack ? `【${planItem.rolePack}】` : '';

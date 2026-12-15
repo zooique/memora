@@ -247,7 +247,7 @@ function normalizeScriptRuntime(language: string): ScriptRuntime {
  * 脚本 / 命令单次结果最大长度（防刷屏撑爆上下文；对齐 run_code 的 RUN_CODE_RESULT_MAX_LEN）
  *
  * ⚠️ 这是**上下文层**的字符上限，与收集侧的**内存护栏**不是一回事：
- * `skillScriptRunner.MAX_COLLECTED_OUTPUT_BYTES`（字节量纲，防 Node 进程内存膨胀）。
+ * `skillScriptRunner` 内的私有常量 `MAX_COLLECTED_OUTPUT_BYTES`（未导出，字节量纲，防 Node 进程内存膨胀）。
  * 两者量纲不同（字符 / 字节 / token 三层各司其职），**禁止互相对齐或合并**——
  * 合并会让「内存护栏」退化成「上下文截断」，或让后者在 CJK 下实际越界。
  */

@@ -1,7 +1,7 @@
 /**
  * 流式累积工具 — 纯函数，累积 LLM 流式响应的 chunk.content（消除各 Manager 重复的 for await 拼接）。
- * 纯工具不持业务逻辑：不解析 JSON、不处理 null、不捕获异常，均由调用方决定。
- * 与 judgeWithLlm 关系：本函数是容错累积；judgeWithLlm 是严格封装（累积+parseLlmJson+null 抛 configError），内部复用本函数。
+ * 纯工具不持业务逻辑：不解析 JSON、不处理 null、不捕获异常，均由调用方决定——需要结构化结果
+ * （如标题/摘要的 JSON）的调用方自己接 `parseLlmJson`，本函数只保证「拼完返回字符串」。
  */
 
 import type { LlmProvider, Message } from '@/llm/provider.js';
