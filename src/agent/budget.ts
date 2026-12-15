@@ -14,7 +14,8 @@
  * 注：本模块无记忆维度——记忆走纯工具召回（`search_memories`），prepare 不注入任何记忆、
  * 预算无记忆分段（无记忆自动注入通道、无记忆层 cap 常量）。
  *
- * 纯函数、零依赖：token 估算由调用方（AgentLoop/ContextManager）提供，本模块只做数值派生。
+ * 纯函数、仅依赖 `AGENT_CONSTANTS` 的窗口缺省值：token 估算由调用方（AgentLoop/ContextManager）
+ * 提供，本模块只做数值派生。
  * 装配前判负（洞 3）亦基于本模块的剩余预算阈值判定。
  */
 import { AGENT_CONSTANTS } from '@/agent/constants.js';
@@ -22,8 +23,8 @@ import { AGENT_CONSTANTS } from '@/agent/constants.js';
 /**
  * 输出预留比例默认值（**预留比例**：`可用预算 = 窗口 × (1 − 该值) − 固定开销`）。
  *
- * ⚠️ 与 `constants.ts` 的 `CONTEXT_TOKENS_BUFFER_RATIO = 0.9` **不可直接比较**——两者基准不同、
- * 语法相反（同属「给模型回答的预留」，但阶段与依据均不同）：
+ * ⚠️ 与 `constants.ts` 的 `CONTEXT_TOKENS_BUFFER_RATIO = 0.9` **不可直接比较**——两者基准同为
+ * 窗口总量，但语法相反（减法预留 ↔ 乘法保留）、阶段与依据均不同：
  *   · 本常量（**装配线**）：`computeContextBudget` 决定「装多少」，语义 = **预留 15%**（减法）。
  *   · `CONTEXT_TOKENS_BUFFER_RATIO`（**截断线**）：`truncateMessages` 决定「超了砍到多少」，
  *     语义 = **保留 90%**（乘法）。二者恰好互余纯属巧合，勿据此推导关联或试图统一。
@@ -86,8 +87,10 @@ export interface ContextBudget {
  * 「动态注入」= `messages[0]` 之外的**全部** system 消息（最近对话块 / 情报区 / 任务表 /
  *   软上限与压力提示 / 搜索收敛提示 / 反思与自审查提示等运行时注入）——必须计入占用，
  *   否则 free 系统性偏大、指示器偏乐观（用户按圆环判断"还能贴多少"必踩坑）。
- * 单一真理源 = 内核 prepare 计算（contextPreparer 经 loop.recordOccupancy 写入），
- * 宿主/webview 只渲染、不重算。free 非负收敛（窗口过小/输入过大时各段归零，free 不出现负值）。
+ * 单一真理源 = 内核 prepare 计算（contextPreparer 经 loop.recordOccupancy 写入）；
+ * 宿主/webview 在历史会话与角色包切换场景复用本函数重算（`occupancyPost.ts` 的
+ * `pushHistoryOccupancy` / `panelSnapshots.ts` 的 `postOccupancy`，同一 SSOT，不另写公式）。
+ * free 非负收敛（窗口过小/输入过大时各段归零，free 不出现负值）。
  */
 export interface ContextOccupancy {
   /** 窗口总容量（token）= maxContextTokens（SSOT 容量来源，见 resolveContextWindow） */

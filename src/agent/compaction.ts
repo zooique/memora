@@ -208,7 +208,8 @@ export class ReplaceRoundsStrategy implements ICompactionStrategy {
       const summary = this.getSummary(roundId);
       if (!summary) continue; // 无已存摘要 → 该轮不替换（交第二级压缩）
 
-      // 整轮正文替换为一条摘要 system 消息（roundId 经 onReplaced 上报供 trace_summary 回溯）
+      // 整轮正文替换为一条摘要 system 消息（roundId 经 onReplaced 上报供装配 exclude 记账，
+      // 防下次装配二次召回；此处不负责 trace_summary 溯源）
       const replacement: Message = {
         role: 'system',
         content:
