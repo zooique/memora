@@ -163,9 +163,9 @@ describe('会话视图加载器', () => {
     });
 
     it('中断轮同样计 2 条——与宿主 O(1) 缓存（roundIds.length * 2）口径等价', () => {
-      // 会话的 roundIds 只登记已收场轮（appendAssistant / appendInterrupted 均仅在终态登记），
-      // 故「每已收场轮 = User+AI 两条」的 O(1) 缓存与本节精确口径必须恒等；
-      // 若只认 'complete'，中断轮在精确口径算 1 条、在缓存口径算 2 条 → 上下文占用指示器口径分叉。
+      // 中断轮属已收场，本节精确口径计 User+AI 两条，与宿主派生口径在此重合。
+      // roundIds 含 pending 轮（登记时机见 registerRoundInSession / ADR-044），
+      // 该状态下两口径不重合——本用例只锁此重合点，不推断所有轮状态恒等。
       const round = createPendingRoundFixture('被取消的提问');
       const interrupted: Round = {
         ...completeRoundFixture(round, '半截回答'),
