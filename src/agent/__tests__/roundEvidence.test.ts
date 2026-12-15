@@ -9,6 +9,8 @@
  *    loop.recordWebSearchEvidence 产 web_search_result 证据（query/endpoint/count/titles）——
  *    「搜不准」归因的第一现场：结果页之外，query 本身落盘可裁。
  * 4. **会议轮判据**（操作化单点 isMeetingRound）：任务表 active 任务项声明 rolePack 才算会议轮。
+ * 5. **正文截断写点**（output_truncated）：finish_reason='length' 但**已有正文** → 轮仍以
+ *    complete 收场、盘面看不出被切成两半，故必须单独留证（真机症状 = 汇报只剩开头几个字）。
  *
  * 突变验证：写点处的 appendRoundEvidence 回调被摘除 → 本文件全部变红（证据归零）；
  * recordWebSearchEvidence 被摘除 → web_search 两条变红（事件构造归 loop 单点）。
@@ -165,6 +167,60 @@ describe('AgentLoop · 裁决证据写点', () => {
 
     expect(collected).toHaveLength(1);
     expect(collected[0]?.meetingRound).toBe(true);
+  });
+
+  it('输出预算截断但有正文：产 output_truncated 证据（contentChars/thinkingChars/attempts）+ done.incomplete', async () => {
+    // 真机症状格：模型吐了几个字就被输出上限切断，轮仍以 complete 收场 ⇒
+    // 没有本证据时「汇报为什么只有开头几个字」在盘面上不可裁决。
+    const collected: RoundEvidenceEvent[] = [];
+    const loop = new AgentLoop({
+      // 同一条 chunk 里既有正文又有 finish_reason='length'（思考 5 字符 + 正文 5 字符）
+      provider: mockMultiTurnProvider([
+        [{ thought: 'abcde', content: '已完成前半', finishReason: 'length' }],
+      ]),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn().mockResolvedValue('ok'),
+    });
+    loop.appendRoundEvidence = (ev) => collected.push(ev);
+
+    const chunks = await collect(loop, '汇报');
+
+    expect(collected).toHaveLength(1);
+    expect(collected[0]).toMatchObject({
+      type: 'output_truncated',
+      meetingRound: false,
+      // 有正文不触发空响应重试 ⇒ attempts=1；contentChars 量「切掉了多少」的量纲
+      payload: {
+        iteration: 1,
+        finishReason: 'length',
+        thinkingChars: 5,
+        contentChars: 5,
+        attempts: 1,
+      },
+    });
+    // 结构化标志同时下发给消费方（宿主据此上屏「本轮不完整」，不靠正文长度猜）
+    expect(chunks.find((c) => c.type === 'done')).toMatchObject({
+      type: 'done',
+      incomplete: true,
+    });
+  });
+
+  it('对照：正常收场（无 finishReason）不产 output_truncated（证据不得泛化成「有正文就落」）', async () => {
+    const collected: RoundEvidenceEvent[] = [];
+    const loop = new AgentLoop({
+      provider: mockMultiTurnProvider([[{ content: '完整汇报' }]]),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn().mockResolvedValue('ok'),
+    });
+    loop.appendRoundEvidence = (ev) => collected.push(ev);
+
+    const chunks = await collect(loop, '汇报');
+
+    expect(collected).toEqual([]);
+    expect(chunks.find((c) => c.type === 'done')).toMatchObject({
+      type: 'done',
+      incomplete: false,
+    });
   });
 
   it('台账替身回显：二次整读被摘要顶替 → 产 ledger_stub_echo 证据（path/覆盖区间/请求区间齐备）', async () => {

@@ -106,6 +106,8 @@ import { createSanitizer } from '../helpers/sanitizer.js';
 import { createPlanBarView } from './planBarView.js';
 import { insertBeforeBody } from '../helpers/insertBeforeBody.js';
 import { setCursorStatus, setTerminus, type CursorStatus } from '../helpers/statusAttrs.js';
+// 正文截断判据（轮证据 output_truncated）：展示层只消费判据，不自己按正文长度猜
+import { isTruncatedReply } from '../helpers/replyTruncation.js';
 import {
   buildMemoryHitsEvidenceResolver,
   buildSearchEvidenceResolver,
@@ -3399,6 +3401,13 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // 回填底栏时间戳 + 容器 footer 显形收口（commitTurnTs 前置契约已内嵌于
       // settleRoundWithFooter，无需调用方记顺序——时间戳补建读首段 ts）
       settleRoundWithFooter(msg.roundId, activeAssistantEl);
+      // 正文被输出预算截断 → 明确上屏（判据 = 轮证据 output_truncated，见 replyTruncation）：
+      // 这种轮仍以 complete 收场、终态仍是「已完成」，不单独提示就只剩「几个字 + 已完成」
+      if (isTruncatedReply(msg.evidence))
+        activityDrawerView.showActivity(
+          'info',
+          l10n.t('Reply cut off by the output limit — raise it and retry.'),
+        );
     } else if (msg.type === 'interrupted') {
       // 用户主动停止（mvp-scope 打断能力）：清除归档兜底定时器 + 等待指示器同步收尾
       // ③：done/error 均清，唯独中断漏清——残留的 pending-wait 会悬挂

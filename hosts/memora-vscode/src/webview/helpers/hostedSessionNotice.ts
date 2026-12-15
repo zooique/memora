@@ -28,6 +28,8 @@
  *   - 事件带身份 + 结论（+ 失败 / 中断原因），成功轮另带**落盘原文的截断投影**（交付摘录，
  *     上限与工作台末轮摘要共用 `textClip`）；**不带重新生成的摘要**——摘录只剪不改写，
  *     失败 / 中断轮不带（半截回答不能冒充交付）。
+ *   - 正文被**输出预算截断**时（内核证据 `output_truncated`）另追加一句不完整告警：
+ *     这种轮照样以 `complete` 收场，不标注主控就会把半截报告当完整交付转述给用户。
  *
  * 第六切片（HOSTED-ASK-ROUTE-1）：除落定外再发一档「等你拍板」（`needs-answer`）——
  * 托管子会话挂上 ask_user 提问时，同样走本投递器叫醒创建者（题面 + 选项随事实带出），
@@ -241,6 +243,20 @@ function deriveSettlement(
     text: verdict === 'failed' ? `失败（${reason}）` : `中断（${reason}）`,
   };
 }
+
+/**
+ * 交付被输出预算截断时追加的事实句（判据唯一 = 内核 `Round.evidence` 的 `output_truncated`）
+ *
+ * 为什么必须显式标注：截断轮**照样以 `complete` 收场**（有正文、有完成标记），
+ * 落定结论仍是「成功」——不标注的话主控会把「被切成两半的报告」当完整交付转述给用户，
+ * 真机症状即「长会话收尾的汇报只吐出开头几个字」。摘录本身也对不上：
+ * `clipSummaryText` 只剪前半截，模型无法从摘录看出原文还有后半截。
+ *
+ * 措辞纪律：只说事实与后果，不替主控写汇报（汇报话术归角色包 rules）。
+ */
+const TRUNCATION_SUFFIX =
+  '（注意：本轮输出被模型输出上限截断，正文只到一半，未闭合项可能被切掉；' +
+  '不许当完整交付转述给用户，可在模型设置里调大输出上限后重派）';
 
 /**
  * 拼一条通知正文（会话标题 + 落定结论 + 交付摘录 + sid/round，人不能只靠 id 认会话）
@@ -468,13 +484,16 @@ export class HostedSessionNotifier {
     const delivered = isRoundSuccessful(round.status)
       ? clipSummaryText(round.assistantMessage?.content ?? '')
       : '';
-    const text = formatNotice(
-      target.title,
-      input.sessionId,
-      round.id,
-      settlement.text,
-      delivered || undefined,
-    );
+    // 输出截断标记（内核证据为唯一判据，宿主不按正文长度猜；见 TRUNCATION_SUFFIX）
+    const truncated = (round.evidence ?? []).some((e) => e.type === 'output_truncated');
+    const text =
+      formatNotice(
+        target.title,
+        input.sessionId,
+        round.id,
+        settlement.text,
+        delivered || undefined,
+      ) + (truncated ? TRUNCATION_SUFFIX : '');
     return this.deliver({
       creator: target.creator,
       text,

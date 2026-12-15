@@ -1389,6 +1389,39 @@ describe('chatView 打断能力（mvp-scope stop / 插话）', () => {
     expect(activityBar.textContent).toContain('Stopped generating');
   });
 
+  it('done 带 output_truncated 证据 → 提示「输出被截断」（轮仍是已完成，不静默）', () => {
+    mountChatView();
+    dispatch({
+      type: 'done',
+      roundId: 'r-trunc',
+      roundStatus: 'complete',
+      evidence: [
+        {
+          type: 'output_truncated',
+          ts: '2026-12-15T00:00:00.000Z',
+          meetingRound: false,
+          payload: {
+            iteration: 1,
+            finishReason: 'length',
+            thinkingChars: 900,
+            contentChars: 2,
+            attempts: 1,
+          },
+        },
+      ],
+    });
+    const activityBar = document.getElementById('activityBar') as HTMLElement;
+    expect(activityBar.hidden).toBe(false);
+    expect(activityBar.textContent).toContain('cut off by the output limit');
+  });
+
+  it('对照：done 无截断证据 → 不提示（不泛化成「每轮都提醒」）', () => {
+    mountChatView();
+    dispatch({ type: 'done', roundId: 'r-ok', roundStatus: 'complete', evidence: [] });
+    const activityBar = document.getElementById('activityBar') as HTMLElement;
+    expect(activityBar.textContent ?? '').not.toContain('cut off by the output limit');
+  });
+
   it('输入为空时发送按钮禁用（空闲态），输入后解除禁用', () => {
     mountChatView();
     const input = document.getElementById('input') as HTMLTextAreaElement;

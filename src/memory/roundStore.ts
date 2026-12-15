@@ -433,6 +433,37 @@ export type RoundEvidenceEvent =
       };
     }
   | {
+      /**
+       * 输出预算截断且**已产出正文**（`finish_reason='length'` + 非空 content）
+       *
+       * 与 `empty_response` 分属两格：那里是「一个字都没吐出来」（用户一眼看出不对），
+       * 这里是「吐了前几字就断了」——交付形态看着成立（轮仍以 complete 收场、有正文），
+       * 最容易被当成完整汇报。真机症状即此格：长会话收尾的汇报只剩开头几个字。
+       *
+       * 落盘价值：轮状态判不出这件事（`complete` 与「被切一半的 complete」同态），
+       * 消费方只有两条可靠路径——① 宿主据本证据在可见面提示「本轮不完整」；
+       * ② 托管落定通知据本证据拦住「把切掉的报告当完整交付转述给上级」。
+       * 不落则事后只能从「报告为什么这么短」反推，且重启即失忆。
+       */
+      type: 'output_truncated';
+      /** 事件时刻（ISO 8601） */
+      ts: string;
+      /** 事件时刻是否会议轮（判据见类型注释） */
+      meetingRound: boolean;
+      payload: {
+        /** 轮内第几次 LLM 迭代（定位截断发生在闭环什么位置） */
+        iteration: number;
+        /** 末次 chat 尝试回传的 finish_reason（本变体只为 'length' 落盘，保留原文便于复核） */
+        finishReason?: string;
+        /** 末次 chat 尝试的 thinking 字符数（思考吃满预算的首要嫌疑，与 empty_response 同口径） */
+        thinkingChars: number;
+        /** 截断点已产出的正文字符数（量「切掉了多少」的唯一量纲） */
+        contentChars: number;
+        /** 收场前的 chat 尝试总数（1 = 首试即截断；重试属同一步内多次尝试） */
+        attempts: number;
+      };
+    }
+  | {
       /** read_file 台账替身回显命中（摘要顶替整读，防重拦截） */
       type: 'ledger_stub_echo';
       /** 事件时刻（ISO 8601） */

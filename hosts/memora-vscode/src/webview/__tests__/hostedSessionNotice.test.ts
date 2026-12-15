@@ -248,6 +248,50 @@ describe('HostedSessionNotifier', () => {
     expect(text).not.toContain('甲'.repeat(281));
   });
 
+  it('输出预算截断（内核证据 output_truncated）→ 落定通知追加不完整告警，阻止把半截报告当完整交付', () => {
+    const h = harness();
+    h.metas.set(CHILD, meta(CHILD, 'hosted', '长报告任务'));
+    // 真机症状格：轮以 complete 收场（判据仍算成功）、正文只有开头几个字，
+    // 盘面唯一能区分「完整」与「被切一半」的痕迹就是这条证据。
+    h.rounds.set('r-cut', {
+      ...round('r-cut', 'complete', [], '已完'),
+      evidence: [
+        {
+          type: 'output_truncated',
+          ts: TS,
+          meetingRound: false,
+          payload: {
+            iteration: 1,
+            finishReason: 'length',
+            thinkingChars: 900,
+            contentChars: 2,
+            attempts: 1,
+          },
+        },
+      ],
+    });
+    h.notifier.remember(CHILD, CREATOR);
+
+    expect(h.notifier.noteSettledFlow(CHILD, 'r-cut', false, false)).toBe(true);
+    const text = h.creatorQueue.mock.calls[0][0] as string;
+    // 结论照旧（截断不是失败），但必须带「不许当完整交付」的事实句
+    expect(text).toContain('成功');
+    expect(text).toContain('被模型输出上限截断');
+    expect(text).toContain('不许当完整交付转述给用户');
+  });
+
+  it('对照：无截断证据 → 通知不带该告警（证据不得泛化成「成功轮都提醒」）', () => {
+    const h = harness();
+    h.metas.set(CHILD, meta(CHILD, 'hosted', '长报告任务'));
+    h.rounds.set('r-whole', round('r-whole', 'complete', [], '五项都做完了。'));
+    h.notifier.remember(CHILD, CREATOR);
+
+    expect(h.notifier.noteSettledFlow(CHILD, 'r-whole', false, false)).toBe(true);
+    const text = h.creatorQueue.mock.calls[0][0] as string;
+    expect(text).toContain('交付摘录：五项都做完了。');
+    expect(text).not.toContain('输出上限截断');
+  });
+
   it('中断轮即使有半截正文也不带交付摘录（半截回答不冒充交付）', () => {
     const h = harness();
     h.metas.set(CHILD, meta(CHILD, 'hosted', '被停的任务'));

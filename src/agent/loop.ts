@@ -2183,6 +2183,23 @@ export class AgentLoop {
     //   - droppedToolCalls：provider 丢弃的半截 tool_calls（length 截断 / 无完成标志的 EOF）
     const truncatedByLength = llmResult.finishReason === 'length';
     const droppedToolCalls = llmResult.droppedToolCalls ?? 0;
+    // 输出预算截断且已有正文 → 落取证证据（与空响应截断分属两格，见 RoundEvidenceEvent 注释）。
+    // 必须在 appendAssistant 收场**之前**写：轮状态届时会置 complete，事后从盘面判不出
+    // 「这份汇报是被切成两半的」。写点与 empty_response 同构（ts/meetingRound 归 loop 构造）。
+    if (truncatedByLength && llmResult.fullContent) {
+      this.appendRoundEvidence?.({
+        type: 'output_truncated',
+        ts: nowIso(),
+        meetingRound: this.isMeetingRound(),
+        payload: {
+          iteration,
+          finishReason: llmResult.finishReason,
+          thinkingChars: llmResult.thinkingChars,
+          contentChars: llmResult.fullContent.length,
+          attempts: llmResult.attempts,
+        },
+      });
+    }
     if (nonSkeletonText !== null) {
       logger.warn(
         `检测到未解析的文本工具意图（无原生 toolCalls），已从正文剔除并计数。原正文：${llmResult.fullContent}`,

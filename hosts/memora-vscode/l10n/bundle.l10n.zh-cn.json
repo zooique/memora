@@ -1116,6 +1116,7 @@
   "Session cannot be resumed: {0}": "会话无法恢复：{0}",
   "Session pause timed out; please start again": "会话暂停超时，请重新开始",
   "Context truncated: {0} skipped, {1} kept": "上下文已截断：跳过 {0} 条，保留 {1} 条",
+  "Reply cut off by the output limit — raise it and retry.": "本轮回复被模型输出上限截断，内容不完整；可调大输出上限后重试。",
   "Context compressed: {0}, {1} messages replaced, summary {2} tokens": "上下文已压缩：{0}，替换 {1} 条消息，摘要 {2} token",
   "Memory archiving failed ({0}): {1}": "记忆归档失败（{0}）：{1}",
   "Input too large ({0} characters); remaining budget is insufficient. {1}": "输入过大（{0} 字符），剩余预算不足。{1}",

@@ -1116,6 +1116,7 @@
   "Session cannot be resumed: {0}": "",
   "Session pause timed out; please start again": "",
   "Context truncated: {0} skipped, {1} kept": "",
+  "Reply cut off by the output limit — raise it and retry.": "",
   "Context compressed: {0}, {1} messages replaced, summary {2} tokens": "",
   "Memory archiving failed ({0}): {1}": "",
   "Input too large ({0} characters); remaining budget is insufficient. {1}": "",
