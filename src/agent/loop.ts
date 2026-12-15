@@ -1496,7 +1496,8 @@ export class AgentLoop {
     return null;
   }
 
-  /** LLM 调用 + 结果路由：上下文准备 → 调 LLM → 按 abort/工具/纯文本 分支路由。
+  /** LLM 调用 + 结果路由：上下文准备 → 调 LLM → abort / 工具分支 / 纯文本分支 三路收尾
+   *  （工具分支另发 narrate 与 step_boundary，纯文本分支交 handleTextResponse 定终态）。
    *  effectiveSignal 是 `_handleInterrupt` **原样透传**的父 signal（不是合并产物），此处直接使用。 */
   private async *_callAndRoute(
     iteration: number,
@@ -1615,7 +1616,9 @@ export class AgentLoop {
    *
    *  与 `onPlanItemBoundary`（写 planItemLog）的**时序分叉仍是设计语义**：后者在 LLM 调用后、
    *  工具前读 active（= 本迭代 LLM 实际服务的任务项），本处在迭代开始读（= 以下内容将归属的
-   *  任务项）。两者读同一真相源 `sessionManager.getCheckpoint().plan`，只是读取时刻不同。
+   *  任务项）。两者读同一真相源（装配层从 `sessionManager.getCheckpoint().plan` 取出后注入），
+   *  只是读取时刻不同。loop 侧只认注入回调 `getActivePlanItemMeta` / `onPlanItemBoundary`，
+   *  本文件不持有 checkpoint 路径——别在 loop 里找 `getCheckpoint`。
    *
    *  落点还必须在 `_handleInterrupt` 之后：挂起/中止的迭代不应先产一条边界再退出。
    *  roundId 由 withRound 统一附加（chunk 归属 SSOT），此处不再自带。 */
@@ -1662,7 +1665,9 @@ export class AgentLoop {
     if (result === 'continue') yield { type: 'step_boundary' };
   }
 
-  /** 上下文准备：摘要截断 → 同步工作记忆 → 微压缩 → 任务表注入。
+  /** 上下文准备（出站前唯一的装配点）：工具清单对齐 → 摘要截断与工作记忆同步 → 两级空间压缩 →
+   *  情报区 / 搜索收敛 / 软上限·压力提示 / 任务表 / planning nudge 依次注入 → 尾部合成读图消息。
+   *  注入面还会继续长，具体种类以本方法正文为准，此处不逐条维护清单。
    *  返回 { chatOpts, safeMessages } 供调用方送 LLM。
    *  截断/压缩改造 this.messages 的工作记忆，是"资源边界"职责的收敛点。
    *  上下文规模上限由**有效窗口**（min(provider 窗口, 角色包 contextLimit)）在截断层生效；
