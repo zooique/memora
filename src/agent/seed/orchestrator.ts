@@ -27,7 +27,8 @@ import { TRACE_SPANS, NOOP_TRACER } from '@/agent/tracer.js';
  * ask_user 提问超时未答的交互记录正文：
  * 宿主计时超时 → cancelAsk（tool result 注入 [ASK_ABORTED]）+ resumeExecution('timeout')
  * → 本常量作为该交互输入的 content 落盘（重放渲染「问 + 未回答」行的正文）。
- * 宿主侧镜像同文案 post 给 webview 即时渲染（运行时 = 重放同构），改此须同步 chatPanel.ts。
+ * 宿主侧镜像同文案 post 给 webview 即时渲染（运行时 = 重放同构），改此须同步
+ * 宿主 `askCoordinator.ts` 的 `ASK_TIMEOUT_NOTICE` 镜像。
  *
  * **一个字符串服务两个语境**（渲染气泡给用户看 + 作 user 消息进模型上下文），故措辞必须
  * 两端都成立：前半句陈述事实（用户可见），后半句给出代选指令（模型可见，同时让用户知道
@@ -36,8 +37,8 @@ import { TRACE_SPANS, NOOP_TRACER } from '@/agent/tracer.js';
  * **为什么要显式要求「代选 + 声明」**（生产实证 round-1791449684099）：旧文案只说「已自动
  * 继续」，模型据此**暗中**替用户决策——写完第 4 章后直接写死「下一步默认开工第 5 章」，
  * 全程未声明这是它代选的，用户回来只看到既定事实，无从否决。代选本身是既定保底语义
- * （ask 超时自动继续，与 confirm 超时自动拒绝**刻意不同**——详见 chatPanel ASK_TIMEOUT_MS
- * 注释，勿统一），本常量补的是**可观测性**：代选必须说出来，且交代理由，用户回来看得见、
+ * （ask 超时自动继续，与 confirm 超时自动拒绝**刻意不同**——详见 `askCoordinator.ts` 的
+ * `ASK_TIMEOUT_MS` 与 `confirmCoordinator.ts` 的 `CONFIRM_TIMEOUT_MS` 注释，勿统一），本常量补的是**可观测性**：代选必须说出来，且交代理由，用户回来看得见、
  * 改得动。
  */
 export const ASK_TIMEOUT_NOTICE =

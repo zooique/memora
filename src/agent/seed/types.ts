@@ -108,8 +108,9 @@ export interface SeedDeps {
     signal?: AbortSignal,
   ): AsyncGenerator<AgentChunk, StreamConsumeResult, unknown>;
   /**
-   * 后台 Provider（难度分级等「回答前视图」轻量判定用；运行时可变，故取函数式）；
-   * 为 null 表示后台不可用 → 判定降级为 unknown，不影响主回答。
+   * 宿主配置的后台 Provider（运行时可变，故取函数式）；供后台通道（轮次摘要 / 会话归档 /
+   * 文本润色）的解析使用，判据真源在 `llm/backgroundProvider.ts` 的 `resolveBackgroundProvider`。
+   * 为 null 表示宿主未配置后台通道 → 解析结果回退前台 Provider，不影响主回答。
    */
   getBackgroundProvider(): LlmProvider | null;
   /**
