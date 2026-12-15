@@ -52,8 +52,8 @@ export const AGENT_CONSTANTS = {
 
   /**
    * 暂停超时阈值（毫秒）。判据 = 仅 paused 态、距暂停起点 `pausedAt` 超过本值（缺失才回退
-   * `lastHeartbeat`）；心跳与暂停起点显式解耦，暂停后刷新心跳不推迟判定。超时会话自动清理
-   * 检查点 + 重置状态机 + 标记超时（经 `SessionManager.checkPauseTimeout`），不可恢复。
+   * `lastHeartbeat`）；心跳与暂停起点显式解耦，暂停后刷新心跳不推迟判定。超时即清检查点
+   * + 重置状态机 + 标记超时（经 `SessionManager.checkPauseTimeout`），不可恢复。
    */
   PAUSE_TIMEOUT_MS: 30 * 60 * 1000,
 
