@@ -1,6 +1,6 @@
 /**
  * 记忆管理器 — 统一的记忆读写入口。
- * 写方法 writeXxx 前缀区分写操作。同步返回避免数据不一致；每层只返回前 N 条 + 总数（轻量）。
+ * 写方法多以 writeXxx 前缀区分写操作（`softDeleteRoundSummaries` 是联动软删例外）。同步返回避免数据不一致；每层只返回前 N 条 + 总数（轻量）。
  * 职责边界：本类只做存储读写与查询。**记忆的写时治理**（supersede 取代判定）不在此——
  * 它在 `roundSummaryGenerator` 的写入路径上。曾有「语义去重归 DedupManager、冲突检测/建议归
  * MemoryAdvisor」的分工，二者已随 GOVERNANCE-SRC-1（2026-10-18）整链退役，勿按旧注释查找。
@@ -73,7 +73,7 @@ export interface ArchiveSnapshot {
 
 /** Agent 记忆搜索结果（cli 友好的扁平结构） */
 export interface AgentSearchHit {
-  /** 记忆唯一标识（${source}:${name} 格式） */
+  /** 记忆唯一标识（存储层 memory.id 原样透传；round-summary 为三段式 `round-summary:${sessionName}:${roundId}`，见 roundSummaryMemoryId） */
   id: string;
   name: string;
   /** 来源标签 */
@@ -128,7 +128,7 @@ export class MemoryInspector {
     return this.index.getById(id);
   }
 
-  /** 按来源标签获取记忆列表（如 'persona'、'rule'、'round-summary'） */
+  /** 按来源标签获取记忆列表（生产唯一实指 = 'round-summary'；'persona'/'rule' 等为残留兼容标签，不写入记忆库） */
   getBySource(source: string): Memory[] {
     return this.index.getBySource(source);
   }
@@ -153,7 +153,8 @@ export class MemoryInspector {
     const working = workingFull.slice(-WORKING_PREVIEW);
 
     // 第 2 层 Bootstrap 恒空：设定记忆唯一归角色包，索引不再新增，rolePackPrompt 承载规则注入。
-    // 保留空壳形状。宿主治理面走 stats/list/searchByKeyword，不消费本层。
+    // 保留空壳形状。本快照方法当前无生产消费（宿主治理面走 stats/list/searchByKeyword），
+    // 此层仅为三段形状兼容保留，勿当作活跃数据源。
 
     // 第 3 层：归档记忆计数（round-summary，记忆库唯一对话记忆）
     const roundSummaryCount = this.index.countBySource(SOURCE_LABELS.ROUND_SUMMARY);
