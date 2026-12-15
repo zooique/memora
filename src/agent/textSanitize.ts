@@ -8,9 +8,10 @@
  *   ① `builtinToolHandlers` 反向 import `toolExecutor`（而 `toolExecutor` 也 import 它）——**模块循环**；
  *   ② 命令结果的**定长真源**（`RUN_SCRIPT_RESULT_MAX_LEN`）是 toolExecutor 的模块私有常量，
  *      第二个消费面（后台完成回流）看不到它 ⇒ 回流路径裸奔、无长度上限（2MB 输出可直灌上下文）。
- * 抽到零依赖的纯模块后，**规则**只剩一份；**上限**没有合并——它仍是各调用方各自持有的私有常量
- * （`toolExecutor.RUN_SCRIPT_RESULT_MAX_LEN` 与 `skillScriptRunner.COMMAND_RESULT_MAX_CHARS`
- * 同为 20_000，靠口径约定而非共享定义）。这两处同值重复定义是待收口的债，不要当成「已经统一」。
+ * 抽到零依赖的纯模块后，**规则**只剩一份；**上限**仍留在各自消费面，且两头分属不同域、**不要合并**：
+ * 脚本结果走 `toolExecutor.RUN_SCRIPT_RESULT_MAX_LEN`，命令结果走
+ * `skillScriptRunner.formatCommandResult` 内的 `COMMAND_RESULT_MAX_CHARS`——两者都是 20_000，
+ * 但服务的是「脚本」与「命令」两个面（同值异义，合并即让一侧的错误口径覆盖另一侧）。
  *
  * 量纲纪律：本模块是**字符**层。上下文侧另有 token 入口关（`appendToolMessage` 落盘）、
  * 子进程侧另有**字节**内存护栏（`skillScriptRunner` 内的私有常量，未导出，外部引用不到）——

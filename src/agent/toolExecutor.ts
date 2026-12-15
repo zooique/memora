@@ -244,7 +244,11 @@ function normalizeScriptRuntime(language: string): ScriptRuntime {
 
 // ─── run_skill_script / run_command 注入防御常量 ─────────────────
 /**
- * 脚本 / 命令单次结果最大长度（防刷屏撑爆上下文；对齐 run_code 的 RUN_CODE_RESULT_MAX_LEN）
+ * 脚本单次结果最大长度（防刷屏撑爆上下文；对齐 run_code 的 RUN_CODE_RESULT_MAX_LEN）
+ *
+ * 只管**脚本**面（`run_skill_script` / `run_project_script`）。命令面不在此处收口——
+ * `run_command` 的结果由 `skillScriptRunner.formatCommandResult` 自带定长
+ * （`COMMAND_RESULT_MAX_CHARS`，同值但异义，两处**禁止合并**）。
  *
  * ⚠️ 这是**上下文层**的字符上限，与收集侧的**内存护栏**不是一回事：
  * `skillScriptRunner` 内的私有常量 `MAX_COLLECTED_OUTPUT_BYTES`（未导出，字节量纲，防 Node 进程内存膨胀）。
