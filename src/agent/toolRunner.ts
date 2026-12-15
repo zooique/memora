@@ -4,9 +4,10 @@
  * 承载一个工具的完整生命周期：执行前检查（两层闸门）→ 并发/中断竞争执行 → 异常转结构化错误串。
  * 状态独立（不触碰 loop 工作记忆 / 指标 / 自主步标志），输入工具调用元素、输出结构化
  * ToolOutcome（status 为判据面真源）并触发 onToolExecuted，故可独立单测。
- * loop 的 executeToolCalls 只做批量编排，逐工具委托本执行器。
+ * loop 的 executeToolCalls 做批量编排与执行前判定：护栏拦截 / 台账替身回显 / read_image 未暴露 /
+ * compress_context 与 remember_intel 等 loop 自有通道就地产出 outcome，只有放行到执行的调用才委托本执行器。
  *
- * 依赖经 deps 注入（execute / preExecutionCheck / onToolExecuted / getStrategy / tracer），
+ * 依赖经 deps 注入（execute / allTools / preExecutionCheck / onToolExecuted / getStrategy / tracer），
  * 其中 getStrategy 每次执行读最新策略——setStrategy 的动态更新在此依然生效。
  */
 

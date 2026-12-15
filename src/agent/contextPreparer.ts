@@ -9,7 +9,7 @@
  * 设计原则：
  *   - 只依赖 Agent 注入的稳定能力（deps），不反向依赖 Agent 私有状态（与 AgentHooks 同构）
  *   - 管线逻辑单一真理源：对话层注入/占用快照随管线走
- *   - Agent 门面保留编排骨架（thinking 阶段 yield 与调用点），叶子逻辑在此唯一实现
+ *   - 编排骨架在 `seed/prepare.ts` 的 `SeedPrepare.run`（thinking 阶段 yield 与调用点），叶子逻辑在此唯一实现
  *   - 事件发射（inputTooLarge）经 emit 回调由 Agent 承接
  */
 
@@ -29,15 +29,15 @@ import type { ITracer } from '@/agent/tracer.js';
  * 不传可变私有状态。
  */
 export interface ContextPreparerDeps {
-  /** AgentLoop（最近对话注入 + 召回互斥排除集派生） */
+  /** AgentLoop（最近对话注入 + 预算/占用写入口：estimateTokens / recordBudget / recordOccupancy） */
   loop: AgentLoop;
-  /** 角色包管理器（策略来源；可为空） */
+  /** 角色包管理器（装配期透传；本类当前零读取，L2 策略解析在 seed/prepare 侧） */
   rolePackManager: RolePackManager | null;
-  /** 懒取项目记忆索引（requirePctx.index 等价物，避免持有可变 ProjectContext 引用） */
+  /** 项目记忆索引（装配期透传；本类当前零读取——记忆检索走 search_memories 工具） */
   getIndex: () => IMemoryStorage;
   /** 宿主可观测性 / 存储 / 文案配置 */
   config: {
-    /** 可观测性 Tracer（可选，缺省 Noop） */
+    /** 可观测性 Tracer（装配期透传；本类当前零读取） */
     tracer: ITracer | null;
     /** 界面文案（最近对话 / 用户 / 助手标签） */
     messages: UIMessages | undefined;
@@ -51,8 +51,8 @@ export interface ContextPreparerDeps {
 /**
  * 输入增强管线协调器
  *
- * 承载 chat() 回答前的输入增强：记忆召回 + 固定轮次注入。Agent.prepareChatContext
- * 保留编排骨架，本类唯一实现叶子逻辑。
+ * 承载回答前的上下文装配（预算派生 + 动态轮次对话层注入 + 占用快照）；记忆不经本类注入。
+ * 编排骨架在 `seed/prepare.ts` 的 `SeedPrepare.run`，本类唯一实现叶子逻辑。
  */
 export class ContextPreparer {
   /** 依赖注入集合（Agent 稳定能力窄面） */
@@ -79,8 +79,8 @@ export class ContextPreparer {
    * 上下文装配（纯上下文装配，无自动召回）
    *
    * 记忆检索由 LLM 经 search_memories 工具主动触发（builtinToolHandlers.searchMemories），
-   * 本方法不代模型猜测"此刻需要什么记忆"，只做纯**上下文装配**：预算派生 + roundId 互斥 +
-   * 对话层注入 + 上下文占用快照，不返回任何自动召回的注入记忆。
+   * 本方法不代模型猜测"此刻需要什么记忆"，只做纯**上下文装配**：预算派生 + 对话层注入 +
+   * 上下文占用快照，不返回任何自动召回的注入记忆。
    * 对话层注入恒走 hybrid（最近对话摘要注入），无 fixed/query 分支。
    *
    * @param input 用户输入（仅作顶级锚点预算估算，不再作为召回 query）
@@ -107,7 +107,7 @@ export class ContextPreparer {
 
     // ── 装配前判负（独立路径） ──
     // 顶级锚点划走后剩余预算低于最小可运行阈值 → 该输入无法支撑至少一轮正文，
-    // 装配前确定性降级（跳过召回与完整对话层注入），并通知宿主提示放文件用 read_file 读。
+    // 装配前确定性降级（跳过完整对话层注入与占用快照），并通知宿主提示放文件用 read_file 读。
     // 与软上限（摘要饱和）是不同失败原因，不占用软上限统计。
     if (isInputTooLarge(budget)) {
       deps.emit(AGENT_EVENTS.inputTooLarge, {
@@ -143,7 +143,8 @@ export class ContextPreparer {
     }
 
     // ── 上下文占用快照（预算可视化）：记录各层实际用量，供输入区指示器展示 ──
-    // 单一真理源 = 本 prepare 已算出的实际值；宿主/webview 只渲染、不重算。
+    // 单一真理源 = 本 prepare 已算出的实际值；宿主历史会话与角色包切换场景复用内核
+    // estimateOccupancy 重算（occupancyPost / panelSnapshots），不另写公式。
     //   rolePackBase  = fixedOverheadTokens（system prompt：persona+rules+技能L1+工具schema）
     //   dynamicSystem = messages[0] 之外的 system 消息 token（最近对话块/情报区/任务表/提示等
     //                   运行时注入）——计入占用，否则 free 系统性偏大、指示器偏乐观（P1-1）
