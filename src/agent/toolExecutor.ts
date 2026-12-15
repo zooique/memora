@@ -277,7 +277,7 @@ const SCRIPT_RESULT_TAIL_CHARS = 4_000;
 const PROJECT_SEARCH_QUERY_MAX_LEN = 500;
 /** search_project 的 include/exclude glob 最大长度（防超长模式滥用） */
 const PROJECT_SEARCH_GLOB_MAX_LEN = 1000;
-/** search_project 单次返回最大条数（防结果刷屏撑爆上下文；对齐 list_dir 的条目上限；导出供宿主实现方对齐） */
+/** search_project 单次返回最大条数（防结果刷屏撑爆上下文；与 builtinTools 的 maxResults 上限 100 同源；导出供宿主实现方对齐） */
 export const PROJECT_SEARCH_RESULT_MAX_LEN = 100;
 
 /**
@@ -844,7 +844,7 @@ export class ToolExecutor {
    */
   private toolGroupSurface: ToolGroupSurface | null = null;
 
-  /** 安全守卫（构造参数转存，run_code/run_project_script 执行前确认用） */
+  /** 安全守卫（构造参数转存；本类直接用于 confirmByEntry 的命令/脚本闸与自定义工具 confirmPolicy 审批闸） */
   private readonly security: SecurityGuard;
 
   /** 网络搜索提供者（可选，注入时启用 web_search 工具） */
@@ -1051,7 +1051,7 @@ export class ToolExecutor {
     this.projectSearchProvider = projectSearchProvider;
     // 脚本执行 node 路径：存实例属性，run_project_script 分支透传给内核执行器
     this.scriptNodePath = scriptNodePath;
-    // 转存 SecurityGuard 引用：执行型工具（run_code/run_project_script）执行前确认用
+    // 转存 SecurityGuard 引用：命令闸 / 脚本闸（confirmByEntry）与自定义工具 confirmPolicy 审批闸共用
     this.security = security;
     // 内置工具实现 + 路径安全委托给 BuiltinToolHandlers
     // 构造参数仅用于初始化 BuiltinToolHandlers，ToolExecutor 自身不再持有这些引用
@@ -1556,9 +1556,9 @@ export class ToolExecutor {
    * @param name 工具名称
    * @param argsJson 参数 JSON 字符串
    * @param extensions 写入扩展（可选，用于 diff 确认等）
-   * @param emitOutcome 原生结构化结果回调（可选 · SCRIPT-2 outcome 通道）：
+   * @param emitOutcome 原生结构化结果回调（可选 · 执行事实 outcome 通道）：
    *   已切族工具在**返回字符串的同点**按执行事实产出 `ToolOutcome`（status 不读文本前缀）；
-   *   未切族不调用 ⇒ ToolRunner 回落文本判据。每调用独立回调，无并发相关性问题。
+   *   未切族不调用 ⇒ runOne 兜底 ok（不扫文本前缀）。每调用独立回调，无并发相关性问题。
    * @param toolCallId 本次工具调用的唯一 ID（可选 · 证据配对通道）：web_search 执行时随
    *   观测留痕一并携带，使宿主渲染能把证据唯一配对回工具行（不再按 query 文本猜）。
    *   非 web_search 工具忽略此参；缺省 = 证据不带 ID，宿主回退 query 启发式（保不带伤）。
