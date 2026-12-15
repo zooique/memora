@@ -19,7 +19,7 @@
  *
  * ⚠ **唯一的同步例外** = `jumpToBottom`（一键到底按钮）：不包 rAF。用户点击是低频单次动作，
  * 无节流必要；且它需要**同步返回**重算后的吸底标记供调用方立即显隐按钮（既有测试在 click 后
- * 同步断言 scrollTop 与 hidden ⇒ 包 rAF 会破坏该契约）。四个导出语义互不取代，见各自 jsdoc。
+ * 同步断言 scrollTop 与 hidden ⇒ 包 rAF 会破坏该契约）。四个滚动动作语义互不取代，见各自 jsdoc。
  *
  * 从容器 ownerDocument 派生 window，不引入全局 document/window 引用（与依赖注入的
  * 环境隔离策略统一，可 jsdom 测试）。
@@ -39,7 +39,7 @@ function isSticky(container: HTMLElement): boolean {
 /**
  * 滚动事件处理器：更新容器的吸底状态
  *
- * 由 chatView 的滚动监听调用（同时驱动「一键到底」按钮显隐）。记录的是本次滚动后
+ * 由滚动事件监听调用（同时驱动「一键到底」按钮显隐）。记录的是本次滚动后
  * 的状态，后续 scrollToBottom 依据它决定是否自动吸底。
  *
  * @param container 滚动容器（如消息区）

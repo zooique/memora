@@ -9,7 +9,7 @@ Webview 渲染层纯函数 / 工具（时间格式化、工具名映射、上下
 不再都属于纯函数面——能否无副作用复用，看模块自己的头注，不要按目录推。
 
 已实现：
-- `fmtTime.ts` — 时间格式化（ISO → HH:MM），导出 `fmtTime`。
+- `fmtTime.ts` — 时间格式化（ISO → HH:MM）与月日缩写，导出 `fmtTime` / `fmtMonthDay`。
 - `toolNameMap.ts` — 工具名展示映射（read_file → Read file，值 = 英文源键 / l10n 键，由消费侧过各自 `t()`），导出 `getToolDisplayName`。
 - `capabilityLabels.ts` — 角色能力名映射（file:read → Read files，值为英文源键），导出 `capabilityLabel`。
   注意：文件本身不做 l10n。host 侧投递路径（`rolePackListView` / `chatPanel`）只取源键原样推送，
@@ -31,8 +31,9 @@ Webview 渲染层纯函数 / 工具（时间格式化、工具名映射、上下
   写入与剥离**同文件对偶**，防两侧格式漂移）。
 - `scrollToBottom.ts` — 智能吸底滚动（rAF 节流，仅吸底时滚动，上滚阅读不被拽走），
   chatView 共用；导出 `scrollToBottom` + `trackScroll`（滚动事件处理器，更新吸底状态）。
-- `cardList.ts` — 列表分区渲染纯函数（`createGroupTitle` + `createEmptyState`），
-  SSOT 收敛 configView 与 rolesView 的列表级同构 DOM 构建（分组标题 + 空态引导）。
+- `cardList.ts` — 列表分区渲染纯函数（`createGroupTitle` + `createEmptyState`），列表级同构
+  DOM 构建（分组标题 + 空态引导）的单点：`createGroupTitle` 收敛 configView / rolesView，
+  `createEmptyState` 另含 memoryView；卡片本体各面板自建，不入此件。
 - `renderMarkdown.ts` — AI 回复 Markdown 渲染（半截子补全 + marked 解析），纯函数；
   消毒不在此 import（Node 端安全），经 `SanitizeFn` 回调注入。
 - `sanitizer.ts` — DOMPurify 构造单一真源：`createSanitizer(win)` 仅在 webview 浏览器
