@@ -33,10 +33,11 @@ export const AGENT_CONSTANTS = {
 
   /**
    * AgentConfig.maxContextTokens 默认值。120K tokens。
-   * ⚠️ **本键为真源**；镜像一处须同步 = `src/config/loader.ts` 的 `DEFAULT_MAX_CONTEXT_TOKENS`
-   * （同语义同值：配置层默认窗口，分层不可 import，按本仓既有做法「重复 + 注释对冲」）。
-   * 注意：`strategyKeys.MIN_CONTEXT_LIMIT` **不是镜像**——它是角色包 contextLimit 的声明
-   * 下限语义（正数声明不得低于默认窗口，「收紧」无意义），取值依赖本键但不得随本键联动改。
+   * ⚠️ **本键为真源**；镜像两处须同步 = `src/config/loader.ts` 的 `DEFAULT_MAX_CONTEXT_TOKENS`
+   * 与 `src/role-pack/strategyKeys.ts` 的 `MIN_CONTEXT_LIMIT`（分层不可 import，按本仓既有做法
+   * 「重复 + 注释对冲」）。`constants.test.ts` 的跨模块护栏断言三者同值，改本键须同步两处否则测试红。
+   * `MIN_CONTEXT_LIMIT` 同时承载角色包 contextLimit 的声明下限语义（正数声明不得低于默认窗口，
+   * 「收紧」无意义），语义与镜像身份并存、不互斥。
    */
   DEFAULT_MAX_CONTEXT_TOKENS: 120_000,
 
@@ -49,7 +50,11 @@ export const AGENT_CONSTANTS = {
   /** 召回记忆数量上限。5 条记忆兼顾上下文窗口与召回质量。 */
   DEFAULT_RECALL_LIMIT: 5,
 
-  /** 暂停超时阈值（毫秒）。30 分钟内无心跳则视为超时，自动归档清理。 */
+  /**
+   * 暂停超时阈值（毫秒）。判据 = 仅 paused 态、距暂停起点 `pausedAt` 超过本值（缺失才回退
+   * `lastHeartbeat`）；心跳与暂停起点显式解耦，暂停后刷新心跳不推迟判定。超时会话自动清理
+   * 检查点 + 重置状态机 + 标记超时（经 `SessionManager.checkPauseTimeout`），不可恢复。
+   */
   PAUSE_TIMEOUT_MS: 30 * 60 * 1000,
 
   /**
@@ -110,8 +115,8 @@ export const LOOP_CONSTANTS = {
   /**
    * 上下文截断时保留的窗口比例（**保留系数**：乘 `maxContextTokens` 得目标上限）。0.9 = 留 10% 缓冲。
    *
-   * ⚠️ 与 `budget.ts` 的 `DEFAULT_OUTPUT_RESERVE_RATIO = 0.15` **不可直接比较**——两者基准不同、
-   * 语法相反（同属「给模型回答的预留」，但阶段与依据均不同）：
+   * ⚠️ 与 `budget.ts` 的 `DEFAULT_OUTPUT_RESERVE_RATIO = 0.15` **不可直接比较**——两者基准同为
+   * 窗口总量，但语法相反（同属「给模型回答的预留」：本键乘法保留、彼键减法预留），阶段与依据不同：
    *   · 本常量（**截断线**）：`ContextManager.truncateMessages` 触发于 `token > maxContextTokens`，
    *     把 payload 压到 `maxContextTokens × 0.9`。基准 = **窗口总量**；语义 = **保留 90%**（乘法）。
    *   · `DEFAULT_OUTPUT_RESERVE_RATIO`（**装配线**）：`computeContextBudget` 的
@@ -156,7 +161,7 @@ export const LOOP_CONSTANTS = {
    *
    * `read_file` 的分段预算 = `SINGLE_TOOL_RESULT_MAX_TOKENS` − 本键，使**含包裹**的输出仍 ≤ 单条上限
    * （不变量在生产者侧成立）。实测模板固定开销 ≈30 tokens（两行 ASCII 标签 + 一句 26 字中文提示）
-   * + 工具名（≤ 十余字符），100 已宽裕覆盖超长自定义工具名。
+   * + 工具名（自定义名上限由 `strategyKeys.MAX_TOOL_NAME_LENGTH` = 64 字符约束），100 已宽裕覆盖该上限。
    *
    * ⚠️ 扣除方向不可反：若 `read_file` 直接以 `SINGLE_TOOL_RESULT_MAX_TOKENS` 作预算，其 wrapped 输出
    * 会超出单条上限 → 被入口关落盘 → LLM 每次读文件只看得到路径（荒谬行为，且无测试会红）。
