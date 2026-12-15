@@ -82,7 +82,7 @@ export class ToolRunner {
    * 执行单个工具（并行独立执行单元，无共享状态，可安全并发）。
    * @param tc 工具调用元素
    * @param signal 中止信号（与工具执行 race，signal 先 abort 返回 ABORTED 错误串）
-   * @returns 结构化结果（`status` 为判据面唯一真源，`text` 为渲染面——B4 判据切换后
+   * @returns 结构化结果（`status` 为判据面唯一真源，`text` 为渲染面——判据切到 status 后
    *   编排层全部决策读 `status`，文本只喂 LLM / 渲染，不再参与成败判定）
    */
   async runOne(tc: ToolCall, signal?: AbortSignal): Promise<ToolOutcome> {
@@ -121,9 +121,8 @@ export class ToolRunner {
         // 工具调用唯一 ID 透传：web_search 执行时随证据一并留痕，供宿主唯一配对渲染
         tc.id,
       );
-      // SCRIPT-2 B5 后无文本判据：失败事实一律由执行器在同点显式 emit（结构化产出，
-      // status 与 text 同源）；未 emit = 工具正常完成（裸文本含软降级说明与成功输出），
-      // runOne 统一兜底 ok——兜底不再扫文本前缀。
+      // 失败事实一律由执行器在同点显式 emit（结构化产出，status 与 text 同源）；
+      // 未 emit = 工具正常完成（裸文本含软降级说明与成功输出），runOne 统一兜底 ok——兜底不扫文本前缀。
       const outcome = nativeOutcome ?? okOutcome(result);
       // 通知上层工具执行完成（供 outbox 幂等模式记录是否已执行）；
       // ok 判据单点 = outcome.status（与文本派生/native 产出同源，无第二次独立判断）
@@ -176,7 +175,8 @@ export class ToolRunner {
 
   /**
    * 执行前检查：按顺序叠加两层闸门——只读 → 宿主 preExecutionCheck，任一命中提前返回。
-   * （内核不提供"审批"闸门：无"需审批"标签与回调，审批决策统一归宿主 preExecutionCheck。）
+   * （本执行器只叠加这两层；自定义工具的 confirmPolicy 审批闸由更内层 toolExecutor
+   * 转 security 确认闸处理（'always' 经宿主确认回调、'audit' 自动放行仍落审计），不在本层叠加。）
    */
   private applyPrechecks(tc: ToolCall): PreCheckDecision {
     const name = tc.function.name;

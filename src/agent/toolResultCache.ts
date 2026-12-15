@@ -167,7 +167,7 @@ export const DEDUP_SUBJECT_EXTRACTORS: Readonly<Record<string, DedupSubjectExtra
     const query = a ? nonEmptyString(a.query) : undefined;
     return query ? { query } : undefined;
   },
-  /** web_fetch 主体 = 规范化 URL（搜索→抓取闭环第二段；同 URL 抓取两次正文无增量） */
+  /** web_fetch 主体 = URL 去首尾空白（只 trim、不 normalize 路径；搜索→抓取闭环第二段，同 URL 抓取两次正文无增量） */
   web_fetch: (argsJson) => {
     const a = parseArgs(argsJson);
     const url = a ? nonEmptyString(a.url) : undefined;
@@ -227,7 +227,7 @@ export function extractArgsPathTarget(argsJson: string): string | undefined {
   return raw ? normalizePathKey(raw) : undefined;
 }
 
-/** 主体 → 缓存 key（本模块唯一的 key 构造点；用不可打印分隔符，避免与路径 / query / item 内容冲突） */
+/** 工具结果缓存的 key 构造点（本文件的 failureSubjectKey 另造计数聚合键，不同用途）；用不可打印分隔符，避免与路径 / query / item 内容冲突 */
 function keyOf(toolName: string, subject: DedupSubject): string {
   return [
     toolName,
