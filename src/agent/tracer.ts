@@ -19,7 +19,7 @@ export interface ISpan {
   setAttribute(key: string, value: SpanAttributeValue): void;
   /** 标记 Span 结束 */
   end(): void;
-  /** 记录异常（不中断 span，标记错误状态） */
+  /** 记录异常意图（不中断 span；是否落错误状态由实现决定——当前宿主实现为空操作） */
   recordException(error: Error): void;
 }
 
@@ -79,9 +79,9 @@ export const TRACE_SPANS = {
   TOOL_EXEC: 'tool.execute',
   /** 最终响应生成 */
   RESPONSE: 'response.generate',
-  /** 上下文摘要生成——消息超 maxContextTokens 触发截断时调 LLM 生成"遗忘补偿"摘要；观察截断频率/耗时/失败率 */
+  /** 上下文摘要生成——消息超 maxContextTokens 触发截断时生成"遗忘补偿"摘要：优先复用已存 round-summary，仅无已存摘要才调 LLM；观察截断频率/耗时/失败率 */
   CONTEXT_SUMMARY: 'context.summary',
-  /** 对话后归档处理——每轮 chat() 后 postProcess（round-summary 生成、角色/技能匹配）；观察归档耗时/失败率 */
+  /** 对话后归档 span——铺在回答后的 round-summary 生成路径（策略门控 off 时零产出）；观察归档耗时/失败率。角色/技能匹配不在此 span */
   POST_PROCESS: 'archive.postProcess',
   /** 难度分级——**预留名**：规划能力（回答前判定简单/复杂），内核当前**零 emit 点** */
   DIFFICULTY: 'round.difficulty',
@@ -110,8 +110,9 @@ export interface AgentMetrics {
     /** 实际 API 返回的输出 token 累计值（仅在 Provider 支持 usage 时填充，否则为 0） */
     actualOutputTokens: number;
     /**
-     * LLM 空响应兜底次数：200 但 0 token 时用户看到兜底文案、
+     * LLM 空响应兜底次数：provider 返回无文本且无工具调用（重试耗尽后）时用户看到兜底文案、
      * 任务零产出却被 success 盖章。宿主据此识别「瞬态抽风」（可期望重试救回）vs「模型拒绝」（重试也空）。
+     * 判据是结果内容为空、非 HTTP 状态码；重试内部的瞬时空响应不计入（仅最终仍空落账）。
      */
     emptyResponseCount: number;
     /**
@@ -134,7 +135,8 @@ export interface AgentMetrics {
     /** 工具调用总次数 */
     callCount: number;
     /**
-     * 失败次数（判据 = `ToolOutcome.status === 'failed'`，SCRIPT-2 B4 判据切换）。
+     * 失败次数（主判据 = `ToolOutcome.status === 'failed'`，SCRIPT-2 B4 判据切换）。
+     * 另有后台任务自然终局失败（timedOut / 退出码非 0）不经 ToolOutcome 直接落账。
      * **口径变更（Breaking）**：执行层闸门（宿主审批拒绝 / 只读拒绝 / 幂等跳过）归
      * `blocked`、不再计入本值 ⇒ 数字较双轨期下降且历史不可比；主动挡下看 `toolBlockedCount`。
      */
