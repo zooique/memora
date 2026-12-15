@@ -41,7 +41,7 @@ export class DefaultDuplicateCallInterceptor implements DuplicateCallInterceptor
     this.threshold = threshold;
   }
 
-  /** 当前阈值（loop 据此 SSOT 取阈值，不硬编码） */
+  /** 当前阈值（loop 经本方法取阈值；未实现此方法的自定义拦截器由 loop 退化默认 3） */
   getThreshold(): number {
     return this.threshold;
   }

@@ -1609,7 +1609,7 @@ export class ToolExecutor {
     // （`searchDisabled`）。同批内搜索限额置真后，web_search 仍判 exposed，由 search_limit
     // 护栏挡下；若把逐轮屏蔽并入本闸，会出现「模型本轮刚看到、执行时却判未暴露」的假拒。
     if (this.assembledTools.some((t) => t.name === name) && !this.isToolExposed(name)) {
-      // 文案构造收口到 notExposedOutcome（与 loop 的 ask_user / remember_intel 旁路共用同一前缀）
+      // 文案构造收口到 notExposedOutcome（与 loop 的 read_image / remember_intel 旁路共用同一前缀）
       // cause 给**中性归因**：`isToolExposed` 有四条收窄轴（组面 / allow-only / deny / 能力位白名单），
       // 任一都能让本闸命中——单点写「白名单未开启」会把子会话只读、宿主封闭面的拒绝说成另一回事
       // （谎报位点：模型据错因去自查，方向必然错）。精确到轴的成本高于收益，故如实指路而非猜因。

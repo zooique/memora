@@ -2,7 +2,7 @@
  * 工具调用辅助纯函数 —— 工具调用的确定性计算面：参数解析 / 结果包装 / 错误码判定。
  *
  * 零 IO、零 LLM、零 loop 状态（仅输入 → 输出）；工具的执行与编排分属 `toolRunner.ts`（执行单个）
- * 与 `toolExecutor.ts`（注册分发），**不在此处**。故本文件 grep `llm.chat(` 应为 0。
+ * 与 `toolExecutor.ts`（注册分发），**不在此处**。故本文件零 LLM 调用。
  */
 
 import { isRetryableErrorCode, type ToolErrorCodeValue } from '@/utils/errors.js';
@@ -101,7 +101,8 @@ export function unwrapToolResultBody(wrapped: string): string | undefined {
  * 服务端对 tool_call 函数名的约束 —— **字符集逐字取自 OpenAI 兼容端 400 错文**
  * （`function.name does not match pattern '^[a-zA-Z0-9_-]+$'`）。
  *
- * **定义期判据 ≠ 服务端判据**：定义期规则（`toolExecutor` 的 `^[a-zA-Z_][a-zA-Z0-9_]*$`）
+ * **定义期判据 ≠ 服务端判据**：定义期规则（`strategyKeys.TOOL_NAME_PATTERN` 的 `^[a-zA-Z_][a-zA-Z0-9_]*$`，
+ * `toolExecutor` / `validator` 同源引用）
  * **不容连字符**——拿它当判据会把服务端**接受**的 `read-file` 误判非法（血的教训，勿收严至此）。
  * 本判据 = 服务端判据的完整面（字符集 + 长度上界 64）。内置工具名最长的也远小于该上界，全部满足；
  * 无守卫锁死该事实——未来新增超长名应在此回归。
@@ -161,7 +162,7 @@ export function isRetryableToolError(input: ToolOutcome | string): boolean {
  * · `failed` —— 真的跑了但失败（非零退出 / 超时 / 抛异常 / 参数非法 / 资源不存在）
  * · `blocked` —— **我们主动挡下的**（护栏 / 只读拒绝 / 幂等跳过 / fail-closed），
  *   依据纪律「主动挡下的 ≠ 工具跑失败的」：它既非成功也非失败。
- *   产出点：执行层闸门 ⇒ `ToolRunner` 直报；loop 护栏 / 台账替身 ⇒ 分发段就地构造；
+ *   产出点：执行层闸门 ⇒ `ToolRunner` / `ToolExecutor` 直报；loop 护栏 / 台账替身 ⇒ 分发段就地构造；
  *   loop 内旁路（compress_context / remember_intel）⇒ 各自实现内构造。
  */
 export type ToolStatus = 'ok' | 'failed' | 'blocked';
@@ -279,7 +280,7 @@ export function blockedOutcome(
 /**
  * 构造「工具本轮未暴露」的 blocked 结果（**执行闸与 loop 自执行旁路共用**）。
  *
- * 为什么抽出来：`ask_user` / `remember_intel` 不走 `ToolExecutor.execute`（在 loop 内直接分派），
+ * 为什么抽出来：`read_image` / `remember_intel` 不走 `ToolExecutor.execute`（在 loop 内直接分派），
  * 若各自手抄 `[ERR:TOOL:NOT_EXPOSED]` 前缀，改一处漏一处即文案漂移。
  * `cause` 由调用方按真实原因给（白名单未开启 / 当前会话禁用），本函数不猜。
  *

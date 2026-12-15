@@ -14,7 +14,7 @@
  * **同步实现（有意为之，勿改异步）**：`AgentLoop.answerQuestion()` 是**同步公开 API**（宿主调用后
  * 立即 `continueAfterPause()`），异步落盘会沿 `appendToolMessage → answerQuestion` 传染成内核公开
  * API 破坏性变更。落盘是罕见路径（仅超阈时）、单次 ≤ 数百 KB，同步写阻塞可忽略；内核已有同步 fs
- * 生产先例（`security/pathGuard.ts: realpathSync`、`logging/logger.ts: mkdirSync`）。同步还使
+ * 生产先例（`security/pathGuard.ts` 的 `realpathSync`）。同步还使
  * **写失败可当场降级**（返回原文入上下文 + warn），不引入「悬空引用」这一新失败模式。
  *
  * **落盘内容 = 传入内容原样**（即 wrapped 后的那条消息全文）：不做 unwrap —— 剥离包裹需要一份与
@@ -51,7 +51,8 @@ export interface ToolResultOffloadOptions {
   offloadDir: string;
   /**
    * 落盘阈值（token，**含包裹判据口径**）。
-   * 默认 `LOOP_CONSTANTS.SINGLE_TOOL_RESULT_MAX_TOKENS` —— 与 `read_file` 分段上限同键同源。
+   * 默认 `LOOP_CONSTANTS.SINGLE_TOOL_RESULT_MAX_TOKENS` —— 与 `read_file` 分段预算同键同源
+   * （后者另扣 `TOOL_RESULT_WRAP_OVERHEAD_TOKENS` 包裹预留）。
    */
   thresholdTokens?: number;
   /** 预览字符数（默认 1,000） */
