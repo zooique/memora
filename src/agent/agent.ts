@@ -327,7 +327,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
     // 标记初始化完成
     this._initialized = true;
 
-    // 注册暂停超时归档（同进程暂停超时：30min 无心跳则归档清理）
+    // 注册暂停超时归档（同进程暂停超时：paused 逾 30min 即清检查点 + 重置状态机 + 归档；
+    // 判据看暂停时长，心跳已与判据解耦、刷新心跳不推迟超时）
     this.registerPauseTimeoutArchiver();
     // 注册会话离场归档（切换/分叉使会话脱离当前态时归档其摘要元数据）
     this.registerSessionArchiveOnLeave();
