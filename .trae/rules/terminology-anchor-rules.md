@@ -92,6 +92,21 @@ description: 领域术语唯一定义处（turn / loop / step / planItem / round
 | **引用计数** | 一个 Round 被多少个 Session 引用 |
 | **GC** | 垃圾回收：清理无引用的孤立 Round |
 
+### 5.2 轮终态词（`successful` / `settled` / `incomplete` / `failed`）
+
+> 四个词回答四个不同问题，**不可互换**；判据真源是内核两谓词（`src/memory/roundStore.ts`），他处一律调函数，禁止自写 `status === 'complete'`。
+
+| 词 | 回答什么 | 判据真源 | 载体 |
+| - | - | - | - |
+| **settled（已收场）** | 这轮还能不能当上下文用 | `isRoundSettled` = `complete \| interrupted` | `Round.status` |
+| **successful（成功）** | 这轮算不算跑成功 | `isRoundSuccessful` = 仅 `complete` | `Round.status` |
+| **failed（失败）** | 有没有发生不可交付的错误 | `done.failed` + `error` 过程事件（`emitDeliveryFailure`） | **不在** `Round.status` |
+| **incomplete（未完整）** | 跑完了，但有内容没给全（步数撞顶 / 输出截断） | text chunk 的 `limitReached` / 证据上的截断标记 | **不在** `Round.status`（主会话侧尚未接入，见台账 `ROUND-INCOMPLETE-TERMINUS-1`） |
+
+- `RoundStatus` 四值 `pending / complete / interrupted / error`，其中 **`error` 是预留态、生产代码零写点**——不得据它推论存在失败流转；运行时失败一律并轨进 `interrupted`，并在事件流上报。
+- 故盘面**无法区分成败**：失败轮与正常中止轮同为 `interrupted`，失败事实只能从 `done.failed` + error 事件读回。「看 status 就知成败」的写法即第二真相源（`roundSettlement.ts` 盘面缺失时的进程内兜底是唯一允许的降级路径）。
+- **关系**：`successful ⊂ settled`；`failed` 与 `settled` 正交（失败轮必已收场，收场轮不必失败）；`incomplete` 与 `failed` 互斥——撞顶不是错，是「没给完」，**不得判失败**。
+
 ### 层级关系（勿并列）
 
 - **向下**：`step`（原子）⊂ `loop`（turn 内 Act 阶段的 step 编排）⊂ `turn`（Prepare + Act + Reflect）。**loop 不构成新层**。
