@@ -1,8 +1,9 @@
 /**
  * 流尾「本轮是否成功」的宿主侧单一判据（TERMINUS-SSOT-1 的流尾补充）
  *
- * 盘面 `Round.status` 是收场真源：内核 appendAssistant 成功才是 complete，
- * 失败 / 用户中断均为 interrupted。流尾读取必须以它为准，不能再用
+ * 盘面 `Round.status` 是收场真源：内核 appendAssistant 成功才是 complete；轮状态只有
+ * `complete` / `interrupted` 两态——失败与用户中断在盘面**同形**，区分靠 `done.failed` +
+ * error 过程事件（术语锚点 §5.2「轮终态词」）。流尾读取必须以盘面为准，不能再用
  * 「controller.signal.aborted」反推所有失败——LLM 空响应兜底、provider 丢弃半截
  * tool_calls、degrade 降级都不会 abort，旧判据会把它们误标成 completed。
  *

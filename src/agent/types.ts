@@ -254,6 +254,11 @@ export type AbortStopReason = 'user' | 'timeout' | 'interrupted' | 'connection';
  * 2. 重放：`ProcessEvent` 的 `error` 变体（`memory/roundStore.ts`）→ 回看历史时呈现失败原因。
  * 与 `AbortStopReason` 的分工：aborted 答「谁让它停的」（signal 触因），error 答「出了什么错」，
  * 两者语义不同、**禁互相承载**（见上方 aborted 的 'connection' 预留说明）。
+ *
+ * `unknown` 的语义 = 「**非传输类**失败，原因由 `message` 自身承载」（宿主
+ * `friendlyErrorMessage` 对 unknown 回退 rawMessage）：空响应、provider 丢弃半截 tool_calls、
+ * 降级撤回三类都归这一档。**不得**把它们塞进 `connection` / `timeout` 冒充传输错误——
+ * 展示层会据此说出「检查网络 / 稍后重试」这类与事实无关的归因（错误的原因比没有原因更坏）。
  */
 export type LlmErrorCategory = 'connection' | 'timeout' | 'unknown';
 
