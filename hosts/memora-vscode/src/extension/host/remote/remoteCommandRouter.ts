@@ -63,8 +63,9 @@ export type RemoteInputMessage = Extract<WebviewToExtensionMessage, { type: 'inp
  * 用判别联合而不是 `{ command, input }` 两字段：`kind` 只写一次，
  * 相位查表与投递必然指向同一条命令，杜绝「按 send 查表、投递 answer」的错配。
  * 其余命令各有落点：`confirm_answer` 走 `routeConfirmAnswer`（裁决面），
- * `stop` 走 `routeStopCommand`、`interject` 走 `routeInterjectCommand`（运行控制面）；
- * 只剩 `pause` / `remove_pending_item` / `clear_pending_queue` 三条未接入（桥直接回 `forbidden`）。
+ * `stop` 走 `routeStopCommand`、`interject` 走 `routeInterjectCommand`（运行控制面），
+ * `remove_pending_item` / `clear_pending_queue` 走 `routeQueueEdit`（队列编辑面）；
+ * 只剩 `pause` 未接入（命令面直接回 `forbidden`）。
  */
 export type RemoteInputCommand =
   | {
@@ -216,7 +217,7 @@ export interface RemoteDraftPorts {
    * 唯一写口（面板 `acceptAt`，冲突映射为固定码 `draft_conflict`）。
    *
    * 可选：未注入 = 本窗口还没接草稿写入面，按 `forbidden` 如实拒绝（fail-closed，
-   * 与 pause / 队列编辑两条未接入命令同款），不假装写成功、也不假装版本冲突。
+   * 与 `queueEdit` 端口未注入时同款），不假装写成功、也不假装版本冲突。
    */
   acceptDraft?: (sessionId: string, text: string, baseRevision: number) => 'ok' | 'conflict';
 }

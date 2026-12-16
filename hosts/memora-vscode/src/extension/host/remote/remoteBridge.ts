@@ -193,7 +193,7 @@ export interface RemoteBridgePorts {
    *
    * 实现必须就是面板的 `composerDrafts.acceptAt`（同一截断 / 同一删键 / 同一递增判据），
    * **不另造第二条写链**；`conflict` = 版本不符且未落盘，桥映射为 `draft_conflict`。
-   * 可选：未注入时该命令回 `forbidden`（fail-closed，与 pause / 队列编辑同款），
+   * 可选：未注入时该命令回 `forbidden`（fail-closed，与 `queueEdit` 同款），
    * 既有替身不必为一个新命令集体补字段。
    */
   acceptDraft?: (sessionId: string, text: string, baseRevision: number) => 'ok' | 'conflict';

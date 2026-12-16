@@ -143,8 +143,8 @@ function reject(code: RemoteCommandCode): RemoteCommandDecision {
  *   已暂停（`waiting-pause`）重复请求 = 目标态已达成，幂等放行；`idle` 无轮可暂停 ⇒ `stale_phase`。
  * - `stop`：**恒放行**——安全出口，必须任何相位都能按下去；且停止本身就是幂等的。
  * - `confirm_answer`：仅 `confirm-pending`；其余相位没有待裁决项 ⇒ `stale_phase`。
- * - `remove_pending_item` / `clear_pending_queue`：编辑的是插话队列，与相位无关
- *   （队列空时是 no-op），**恒放行**。
+ * - `remove_pending_item` / `clear_pending_queue`：编辑的是宿主下一轮排队队列
+ *   （`queuedInputs`，不是内核插话队列 `pendingQueue`），与相位无关（清空空队列是 no-op），**恒放行**。
  * - `draft_set`：写的是**未发送草稿**（输入框里还没发出去的字），与轮次相位无关——
  *   idle 时打字、running 时打字都是同一件事，故**恒放行**（与队列编辑同格）。
  *   它唯一的拒绝面是**版本**（`baseRevision` 不符 ⇒ `draft_conflict`），属执行期判据，
@@ -267,7 +267,7 @@ export function evaluateRemoteCommand(
  * 所以只写每一档**新增**的能力，再由 `TIER_COMMANDS` 逐级拼出全集：
  *   - `observe`：看会话列表 / 轮次 / 状态——**不含任何命令**（只读即无写入口径）；
  *   - `send`：发消息、插话、暂停/停止，以及同属「执行控制面」的 `resume`
- *     （只给 `pause` 不给 `resume` 会让设备卡在暂停态，故二者同档）与插话队列编辑
+ *     （只给 `pause` 不给 `resume` 会让设备卡在暂停态，故二者同档）与下一轮排队队列编辑
  *     （`remove_pending_item` / `clear_pending_queue` 改的是自己刚发的内容），
  *     以及 `draft_set`（写的是自己正在打的草稿，同属「自己刚写的内容」）；
  *     ——这三条都没有跨用户 / 跨会话副作用，`observe` 档看都不该看，`send` 档即可写。
