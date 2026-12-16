@@ -23,11 +23,13 @@
  *   - 握手层：`phoneFp` 必须与 TLS 指纹一致；未配对需一次性口令 + PC 人工批准；
  *   - 命令层：设备权限档由 `security.tierOf` 决定，档位门查 `evaluateTierGate`；
  *     **本轮已接入** `answer` / `send` / `resume`（落 `handleInput`）、`confirm_answer`
- *     （落 `ConfirmCoordinator.answerFor`，M3 审批裁决）、`stop`（落运行控制域 `handleStop`）
- *     与 `interject`（落运行控制域插话执行面，下一 step 边界消费）；
+ *     （落 `ConfirmCoordinator.answerFor`，M3 审批裁决）、`stop`（落运行控制域 `handleStop`）、
+ *     `interject`（落运行控制域插话执行面，下一 step 边界消费）与 `draft_set`
+ *     （落面板 `composerDrafts.acceptAt`，S2 草稿单写）；
  *     其余三条（`pause` / `remove_pending_item` / `clear_pending_queue`）
  *     虽在档位表内，但宿主尚无按 sid 的落点 ⇒ 一律回 `forbidden`
  *     （**未接入**，不是相位/档位拒绝）；
+ *   - 命令执行段本身外置在 `remoteCommandSurface`（本文件只留薄委托与连接态收窄）。
  *   - 会话生命周期：ctl 帧 `session_create`（跨会话，不属 `cmd.kind`）已接入，与 `send` 同档，
  *     落宿主 `chatPanel.createSession(..., { background: true })`，回 `session_created{rid,sid,title,role?}`；
  *     建会话前的角色包列表走 ctl 帧 `role_list`（只读，与 `session_list` 同档）；
@@ -39,21 +41,14 @@ import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import type { Server as HttpsServer } from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import {
-  routeConfirmAnswer,
-  routeDraftSet,
-  routeInterjectCommand,
-  routeRemoteCommand,
-  routeStopCommand,
-  type ConfirmAnswerCommand,
   type RemoteCommandAttachments,
   type RemoteImageProposal,
-  type RemoteInputCommand,
   type RemoteInputMessage,
   type RemoteInterjectOutcome,
   type RemoteStopOutcome,
 } from './remoteCommandRouter.js';
-// 载荷解析外置（守 max-lines；判据只此一份，见文件头）
-import { parseCommand } from './remoteCommandParse.js';
+// 命令执行段外置（守 max-lines；判据只此一份，见 remoteCommandSurface 文件头）
+import { executeCommandFrame } from './remoteCommandSurface.js';
 import {
   REMOTE_COMMAND_CODES,
   REMOTE_CTL_CODES,
@@ -1167,141 +1162,36 @@ export class RemoteBridge {
   }
 
   /**
-   * 业务命令
+   * 业务命令（**薄入口**：档位门 / 载荷解析 / 定址 / 相位 / 投递全在 `remoteCommandSurface`）
    *
-   * 顺序不可换：**先档位门、再载荷解析、最后定址/相位/投递**。
-   *   - 档位门：LAN 档查 `evaluateTierGate`（设备档由宿主设备表给出）；回环档保持
-   *     profile 2 能力边界——只放行 `answer`，不因「没有档位表」就默认高权限；
-   *   - 载荷解析：本切片的桥层职责（未知/未接入命令 → `forbidden`；写坏 → 断开连接）；
-   *   - 定址 + 相位 + 投递：全在 `routeRemoteCommand`，桥不自己再查一遍相位表，
-   *     避免「桥一套、路由一套」的两份判据。
-   *
-   * ⚠️ 未接入 ≠ 相位/档位拒绝：`pause / remove_pending_item / clear_pending_queue`
-   * 在档位表内是允许的，但宿主尚无按 sid 的落点，这里统一回 `forbidden`
-   * （固定错误码集合里没有「未实现」格，不新增码）。
-   * `confirm_answer` 已接入（M3）：走 `routeConfirmAnswer` → `answerFor`。
-   * `stop` 已接入：走 `routeStopCommand` → 运行控制域 `handleStop`（与输入 / 裁决都分开）。
-   * `interject` 已接入：走 `routeInterjectCommand` → 运行控制域插话执行面（见下）。
+   * 为什么只剩委托：命令段是每条新命令都要动的那一片，留在闸顶的桥里等于每次都要靠删注释过闸。
+   * 顺序不可换（先档位门、再解析、最后投递）与「未接入 ≠ 相位/档位拒绝」的口径见
+   * `executeCommandFrame` 的文件头；本方法只把连接态（指纹 / 订阅 / 关闭）收窄成函数交出去，
+   * 判据一份都没有搬过来。
    */
   private async handleCommand(
     conn: ClientConnection,
     frame: Extract<BridgeClientFrame, { t: 'cmd' }>,
   ): Promise<void> {
-    const { sid, rid, kind } = frame;
-    const security = this.options.security;
-    if (security) {
-      // 档位判定放在桥里是因为「这台设备能不能发这个命令」是桥的授权面（§5.6 L3），
-      // 但档位本身由宿主设备表给出（`tierOf`），桥只查表，不维护第二份权限表
-      const tier = conn.deviceFp ? security.tierOf(conn.deviceFp) : undefined;
-      if (!tier) {
-        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: REMOTE_COMMAND_CODES.FORBIDDEN });
-        return;
-      }
-      const gate = evaluateTierGate(tier, kind);
-      if (!gate.allow) {
-        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: gate.code });
-        return;
-      }
-    } else if (kind !== 'answer') {
-      // 回环档可能被任意本地进程连上：写命令一律拒绝（缺省拒绝写在分支里，不靠档位缺省值）
-      this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: REMOTE_COMMAND_CODES.FORBIDDEN });
-      return;
-    }
-    const parsed = parseCommand(kind, frame.p);
-    if (parsed === 'malformed') {
-      // 载荷写坏了 → 协议错误（不是相位问题，也不是权限问题）
-      conn.ws.close(1008, 'cmd payload malformed');
-      return;
-    }
-    if (!parsed) {
-      // 本切片未接入的命令：如实拒绝，不伪造执行
-      this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: REMOTE_COMMAND_CODES.FORBIDDEN });
-      return;
-    }
-    // 停止是独立的控制路由：不造 input 消息、不进 RemoteInputCommand（见 routeStopCommand 注释）
-    if (parsed.kind === 'stop') {
-      const decision = await routeStopCommand(sid, {
-        hasSession: (id) => this.ports.hasSession(id),
-        phaseOf: (id) => this.ports.phaseOf(id),
-        stopSession: (id) => this.ports.stopSession(id),
-      });
-      if (!decision.ok) {
-        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
-        return;
-      }
-      if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
-      return;
-    }
-    // 插话同样是独立控制路由：落运行控制域的在途轮，不造 input、不转成 send
-    if (parsed.kind === 'interject') {
-      const decision = await routeInterjectCommand(parsed, sid, {
-        hasSession: (id) => this.ports.hasSession(id),
-        phaseOf: (id) => this.ports.phaseOf(id),
-        interjectSession: (id, text) => this.ports.interjectSession(id, text),
-      });
-      if (!decision.ok) {
-        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
-        return;
-      }
-      // 受理即回推该会话：手机据此看到待发送队列 / 回执，无需再发 sub
-      if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
-      return;
-    }
-    // 草稿单写（S2）：独立控制路由，落的不是 handleInput（不产生轮次）
-    if (parsed.kind === 'draft_set') {
-      const decision = routeDraftSet(parsed, sid, {
-        hasSession: this.ports.hasSession,
-        phaseOf: this.ports.phaseOf,
-        acceptDraft: this.ports.acceptDraft,
-      });
-      if (!decision.ok) {
-        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
-        return;
-      }
-      // 受理即回推：手机从这次推送上拿到新 revision（不必为此再 sub 一次）
-      if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
-      return;
-    }
-    // 图片提案落盘换真：唯一发生点。先把提案换成真 ImageRef 再投递——
-    // 落盘失败时 proposals 丢弃、正文照发（不谎报图已到，也不因一张图拖垮整条消息）。
-    let command: RemoteInputCommand | ConfirmAnswerCommand = parsed;
-    if (parsed.kind === 'send' && parsed.proposals?.length) {
-      // 落盘链路异常不拖垮整条消息：图丢弃、正文照发，日志如实记（不谎报图已到）
-      let attachments: RemoteCommandAttachments = [];
-      try {
-        attachments = this.ports.ingestRemoteImages
-          ? await this.ports.ingestRemoteImages(parsed.proposals)
-          : [];
-      } catch (err) {
-        this.options.log?.(`[REMOTE-BRIDGE] image ingest failed: ${String(err)}`);
-      }
-      command = {
-        kind: 'send',
-        text: parsed.text,
-        ...(attachments.length ? { attachments } : {}),
-      };
-    }
-    // 两条投递面在此分流，判据仍各归其源（相位表只读一份、裁决只走 answerFor）
-    const decision =
-      command.kind === 'confirm_answer'
-        ? routeConfirmAnswer(command, sid, {
-            hasSession: (id) => this.ports.hasSession(id),
-            phaseOf: (id) => this.ports.phaseOf(id),
-            answerConfirm: (id, requestId, approved) =>
-              this.ports.answerConfirm(id, requestId, approved),
-          })
-        : routeRemoteCommand(command, sid, {
-            hasSession: (id) => this.ports.hasSession(id),
-            // 相位素材来自宿主投影（`remotePhaseOf` 是唯一折算点，桥不再从 TurnState 推第二遍）
-            phaseOf: (id) => this.ports.phaseOf(id),
-            deliverInput: (id, input) => this.ports.deliverInput(id, input),
-          });
-    if (!decision.ok) {
-      this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
-      return;
-    }
-    // 受理后立刻回推该会话变化：开发客户端无需再发一次 sub 就能看到相位变化
-    if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
+    await executeCommandFrame(frame, {
+      deviceFp: conn.deviceFp,
+      security: this.options.security,
+      hasSession: this.ports.hasSession,
+      phaseOf: this.ports.phaseOf,
+      stopSession: (id) => this.ports.stopSession(id),
+      interjectSession: (id, text) => this.ports.interjectSession(id, text),
+      acceptDraft: this.ports.acceptDraft,
+      ingestRemoteImages: this.ports.ingestRemoteImages,
+      answerConfirm: (id, requestId, approved) => this.ports.answerConfirm(id, requestId, approved),
+      deliverInput: (id, input) => this.ports.deliverInput(id, input),
+      sendErr: (code) =>
+        this.send(conn, { t: 'err', ch: 'cmd', rid: frame.rid, sid: frame.sid, code }),
+      repushIfSubscribed: () => {
+        if (conn.subs.has(frame.sid)) this.pushUpdate(conn, frame.sid);
+      },
+      closeMalformed: (reason) => conn.ws.close(1008, reason),
+      log: this.options.log,
+    });
   }
 
   /** 回推一次快照（两档共用的归零重建形态；构造唯一入口 = `buildSnapshotFrame`） */
