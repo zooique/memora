@@ -15,11 +15,13 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAppendTextDeltaFrame,
   buildProcessEventDeltaFrame,
+  buildQueueDeltaFrame,
   buildSessionListOkFrame,
   buildSnapshotFrame,
   serializeBridgeFrame,
   type SnapshotPayload,
 } from '../remoteBridgeProtocol.js';
+import type { QueuedInputView } from '../../../../shared/protocol.js';
 import type { ProcessEvent } from '@zooique/memora';
 import { TRIMMED_RECENT_EVENTS, TRIMMED_RECENT_LOG } from '../remoteSnapshotTrim.js';
 
@@ -35,6 +37,9 @@ function readJson(name: string): unknown {
 const CASES = [
   'snapshot.simple',
   'snapshot.trimmed',
+  'snapshot.queue',
+  'snapshot.queue_off',
+  'delta.queue',
   'delta.append_text',
   'delta.process_event',
   'session_list.ok',
@@ -52,6 +57,11 @@ interface ProcessEventInput {
   seq: number;
   roundId: string;
   event: ProcessEvent;
+}
+interface QueueDeltaInput {
+  sid: string;
+  seq: number;
+  items: readonly QueuedInputView[];
 }
 
 /** 帧的最小可检查形状（只声明断言用到的键，避免测试里造第二份完整协议类型） */
@@ -75,10 +85,26 @@ describe('远程契约 golden fixture', () => {
       const expected = readJson(`${name}.frame.json`);
       // 用与桥完全相同的构造 + 序列化函数重算，禁止在测试里手拼帧
       let actual: unknown;
-      if (name === 'snapshot.simple' || name === 'snapshot.trimmed') {
+      if (name.startsWith('snapshot.')) {
         const snapshotInput = input as { sid: string; snapshot: SnapshotPayload };
+        // 两态各一例：sample 声明「该用例的 caps 状态」，不在期望帧里反推
+        const options =
+          name === 'snapshot.queue'
+            ? { includeQueue: true }
+            : name === 'snapshot.queue_off'
+              ? { includeQueue: false }
+              : undefined;
         actual = JSON.parse(
-          serializeBridgeFrame(buildSnapshotFrame(snapshotInput.sid, snapshotInput.snapshot)),
+          serializeBridgeFrame(
+            buildSnapshotFrame(snapshotInput.sid, snapshotInput.snapshot, options),
+          ),
+        );
+      } else if (name === 'delta.queue') {
+        const queueInput = input as QueueDeltaInput;
+        actual = JSON.parse(
+          serializeBridgeFrame(
+            buildQueueDeltaFrame(queueInput.sid, queueInput.seq, queueInput.items),
+          ),
         );
       } else if (name === 'delta.append_text') {
         const richInput = input as AppendTextInput;
@@ -152,6 +178,30 @@ describe('远程契约 golden fixture', () => {
         ts: '2026-11-27T00:00:00.000Z',
         payload: { toolCallId: 'call-rich', name: 'read_file', args: '{"path":"a.txt"}' },
       },
+    });
+  });
+
+  it('排队读面两态分界：有键 / 无键，且与 pendingQueue 是两个字段', () => {
+    const on = readJson('snapshot.queue.frame.json') as {
+      p: Record<string, unknown>;
+    };
+    expect(on.p.queuedInputs).toEqual([
+      { id: 1, text: '排队一条' },
+      { id: 2, text: '排队二条' },
+    ]);
+    // 同一份输入、只关能力：帧内**零新增键**（旧手机拿到的形状与本批之前逐字节相同）
+    const off = readJson('snapshot.queue_off.frame.json') as { p: Record<string, unknown> };
+    expect('queuedInputs' in off.p).toBe(false);
+    // 两字段并存：pendingQueue 是内核 interject（字符串数组），不是排队投影的另一种写法
+    expect(on.p.pendingQueue).toEqual(['interject-item']);
+
+    const delta = readJson('delta.queue.frame.json') as DeltaFrameShape;
+    expect(delta.p).toEqual({
+      kind: 'queue',
+      items: [
+        { id: 1, text: '排队一条' },
+        { id: 2, text: '排队二条' },
+      ],
     });
   });
 });

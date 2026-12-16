@@ -65,12 +65,10 @@ import type { RemoteDeviceTier } from './remoteDevices.js';
 import type { RemoteRateLimitState } from './remoteRateLimiter.js';
 import type { PairingVerdict } from './remotePairing.js';
 import {
-  buildAppendTextDeltaFrame,
   buildConfirmAttentionFrame,
   buildFsDirFrame,
   buildFsReadOkFrame,
   buildFsRootsFrame,
-  buildProcessEventDeltaFrame,
   buildResetRequiredFrame,
   buildResumeOkFrame,
   buildSessionCreatedFrame,
@@ -78,9 +76,9 @@ import {
   buildSessionListOkFrame,
   buildSnapshotFrame,
   buildStatusDeltaFrame,
-  buildUserMessageDeltaFrame,
   DEFAULT_REMOTE_CAPS,
   hasProcessEventsCap,
+  hasQueueViewCap,
   parseBridgeFrame,
   serializeBridgeFrame,
   type BridgeClientFrame,
@@ -90,6 +88,7 @@ import {
   type EvtFrame,
   type SnapshotPayload,
 } from './remoteBridgeProtocol.js';
+import { buildRichDeltaFrame } from './remoteRichFrameDispatch.js';
 import { FS_FAILURE_TEXT, type RemoteFsListResult, type RemoteFsReadResult } from './remoteFs.js';
 import type { RemoteAttachmentReadResult } from './remoteAttachment.js';
 import { serveBlobGet, type BlobServeDeps } from './remoteBlob.js';
@@ -1287,6 +1286,7 @@ export class RemoteBridge {
       conn,
       buildSnapshotFrame(sid, this.ports.snapshot(sid), {
         includeProcessEvents: hasProcessEventsCap(this.options.caps),
+        includeQueue: hasQueueViewCap(this.options.caps),
       }),
     );
   }
@@ -1351,8 +1351,7 @@ export class RemoteBridge {
   }
 
   /**
-   * 只推富增量（append_text / process_event），**不含 status**
-   *
+   * 只推富增量（append_text / process_event / queue），**不含 status**
    * 抽成独立方法是为了让两条驱动共用一个执行面：
    *   - 生命周期通知（`pushDelta`）：先 status 再富增量；
    *   - 流中定时器（`onStreamTick`）：**只**富增量——相位没变就不该再发 status，
@@ -1378,21 +1377,8 @@ export class RemoteBridge {
     for (const spec of specs) {
       // §6.8 门控源头之二：不发明细，但游标照常推进（回放窗只缓存已发帧，自然无泄漏）
       if (spec.kind === 'process_event' && !hasProcessEventsCap(this.options.caps)) continue;
-      const richSeq = state.sentSeq + 1;
-      let richFrame: EvtFrame;
-      if (spec.kind === 'user_message') {
-        richFrame = buildUserMessageDeltaFrame(
-          sid,
-          richSeq,
-          spec.roundId,
-          spec.userMessage,
-          spec.createdAt,
-        );
-      } else if (spec.kind === 'append_text') {
-        richFrame = buildAppendTextDeltaFrame(sid, richSeq, spec.roundId, spec.text);
-      } else {
-        richFrame = buildProcessEventDeltaFrame(sid, richSeq, spec.roundId, spec.event);
-      }
+      if (spec.kind === 'queue' && !hasQueueViewCap(this.options.caps)) continue;
+      const richFrame = buildRichDeltaFrame(sid, state.sentSeq + 1, spec);
       this.recordDelta(state, richFrame);
       this.send(conn, richFrame);
     }

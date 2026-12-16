@@ -1,0 +1,21 @@
+{
+  "sid": "fixture-queue",
+  "snapshot": {
+    "state": {
+      "phase": "running",
+      "roundId": "rq"
+    },
+    "rounds": [],
+    "pendingQueue": ["interject-item"],
+    "queuedInputs": [
+      {
+        "id": 1,
+        "text": "排队一条"
+      },
+      {
+        "id": 2,
+        "text": "排队二条"
+      }
+    ]
+  }
+}

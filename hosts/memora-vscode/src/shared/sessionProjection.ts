@@ -18,7 +18,7 @@
  * （依赖 `toWebviewUri`）不在此处，由调用方在拿到 `rounds` 后自行施做。
  */
 
-import type { PendingQuestionDto, RoundView, TurnState } from './protocol.js';
+import type { PendingQuestionDto, QueuedInputView, RoundView, TurnState } from './protocol.js';
 import { deriveTurnState, mergeLiveRound, type PendingLiveRound } from './turnProjection.js';
 
 /**
@@ -51,14 +51,24 @@ export interface SessionProjection {
 }
 
 /**
- * 宿主出口的投影形状（投影 + 待发送队列）
+ * 宿主出口的投影形状（投影 + 两套队列快照）
  *
- * 与 `SessionProjection` 的差别只有 `pendingQueue`：它是宿主从内核 interject 队列取的快照，
- * 不属于「纯投影」的判据，但视图投递与远程桥快照都要带着它，故在此收成同一个出口形状。
+ * 与 `SessionProjection` 的差别是两个队列快照——它们都不是「纯投影」的判据，但视图投递
+ * 与远程桥快照都要带着它们，故在此收成同一个出口形状：
+ *  - `pendingQueue`：内核 interject 队列（写当前轮，待发送区渲染真源，宿主只透传）；
+ *  - `queuedInputs`：宿主侧排队（等本轮收场再开新轮，`InputQueue` 投影）。
+ * **两者不是同一队列的两个视图**（归属、收场语义、载荷都不同），见 `protocol.ts` 同名注释。
  */
 export interface SessionViewProjection extends SessionProjection {
   /** 待发送（插话）队列快照；渲染真源在内核，宿主只透传 */
   pendingQueue: readonly string[];
+  /**
+   * 宿主侧排队投影（缺省 = 未注入队列特性 / 非会话上下文）
+   *
+   * 可选而非必填：视图投递只在本会话用 `turn_update.queuedInputs`（既有必填路径），
+   * 远程快照按 §6.8 能力门控决定是否带它——强制必填会让所有既有替身与 fixture 都要补。
+   */
+  queuedInputs?: readonly QueuedInputView[];
 }
 
 /**

@@ -26,7 +26,7 @@ import {
   type RemoteCtlCode,
 } from './remoteCommandPolicy.js';
 import { trimRound } from './remoteSnapshotTrim.js';
-import type { RoundView, TurnState } from '../../../shared/protocol.js';
+import type { QueuedInputView, RoundView, TurnState } from '../../../shared/protocol.js';
 import type { ProcessEvent } from '@zooique/memora';
 
 /**
@@ -322,11 +322,35 @@ export const REMOTE_CAP_ROLE_LIST = 'role_list' as const;
  */
 export const REMOTE_CAP_FS = 'fs' as const;
 
+/**
+ * §6.8 能力名：PC 下发**宿主侧排队队列**投影（`snapshot.p.queuedInputs` + `delta.p.kind:'queue'`）
+ *
+ * 与 `pendingQueue`（内核 interject 队列）不是一回事：这一项是「等本轮收场即开新轮」的排队。
+ * 端点只带 `{ id, text }`（与 webview 的 `QueuedInputView` 同形），**不带** attachments / refs
+ * ——远端 origin 拿不到本地文件与图片 URL（同 `trimRound` 剥 `attachmentUris` 的口径）。
+ *
+ * **为什么不进 {@link DEFAULT_REMOTE_CAPS}**：与 `fs` 同一条纪律——取值域只列**手机真实消费**
+ * 的能力。S1 只落 PC 侧读面，手机还没有排队区渲染点；此刻默认声明就是「按声明给入口、
+ * 点了却什么都没有」的第二份谎言。故由 LAN 档启动参数显式追加（见 `remoteBridgeHost`），
+ * 等手机侧 S2/S3 落地再接进默认集。
+ */
+export const REMOTE_CAP_QUEUE_VIEW = 'queue_view' as const;
+
 /** §6.8 默认能力集：与 hello_ok 声明同源（**不含 `fs`**，原因见 {@link REMOTE_CAP_FS}） */
 export const DEFAULT_REMOTE_CAPS: readonly string[] = [
   REMOTE_CAP_PROCESS_EVENTS,
   REMOTE_CAP_ROLE_LIST,
 ];
+
+/**
+ * 该桥是否声明下发宿主侧排队队列（缺省 = 默认下发）
+ *
+ * 与 {@link hasProcessEventsCap} 同款：唯一判据 = `hello_ok.caps` 同一份取值，
+ * 门控落点只在两个生产源头（快照构造 / 富增量 spec），回放窗不再过滤。
+ */
+export function hasQueueViewCap(caps: readonly string[] | undefined): boolean {
+  return (caps ?? DEFAULT_REMOTE_CAPS).includes(REMOTE_CAP_QUEUE_VIEW);
+}
 
 /**
  * 该桥是否声明下发过程事件明细（缺省 = 默认下发）
@@ -752,6 +776,13 @@ export interface SnapshotPayload {
   rounds: readonly RoundView[];
   /** 待处理队列（宿主端口类型是 `readonly string[]`） */
   pendingQueue: readonly string[];
+  /**
+   * 宿主侧排队投影（**不是** pendingQueue 的另一个视图）
+   *
+   * 缺省 = 没有队列可投影（非会话上下文 / 未注入队列特性）；`buildSnapshotFrame` 在该键
+   * 缺省时不写任何东西，故旧形状逐字节不变（fixture 不漂移）。
+   */
+  queuedInputs?: readonly QueuedInputView[];
 }
 
 /**
@@ -762,12 +793,13 @@ export interface SnapshotPayload {
  *
  * @param sid 会话定址
  * @param snapshot 宿主只读投影（内部经 `trimRound` 统一裁剪）
- * @param options 能力门控；缺省 `includeProcessEvents: true`，故 golden fixture 形状不变
+ * @param options 能力门控；缺省 `includeProcessEvents / includeQueue: true`，故 golden fixture
+ *   形状不变（`includeQueue` 只在桥按 `queue_view` 声明关闭时才为 false）
  */
 export function buildSnapshotFrame(
   sid: string,
   snapshot: SnapshotPayload,
-  options: { includeProcessEvents?: boolean } = {},
+  options: { includeProcessEvents?: boolean; includeQueue?: boolean } = {},
 ): EvtFrame {
   return {
     t: 'evt',
@@ -784,6 +816,11 @@ export function buildSnapshotFrame(
         trimRound(round, options.includeProcessEvents !== false),
       ),
       pendingQueue: snapshot.pendingQueue,
+      // 宿主侧排队（§6.8 门控源头之一）：既有条目只含 { id, text }，无载荷可裁；
+      // 无队列可投影或能力未声明 ⇒ 整键不写（旧形状逐字节不变）
+      ...(options.includeQueue !== false && snapshot.queuedInputs
+        ? { queuedInputs: snapshot.queuedInputs }
+        : {}),
     },
   };
 }
@@ -799,6 +836,23 @@ export function buildStatusDeltaFrame(sid: string, seq: number, state: TurnState
   if (sid.length === 0) throw new Error('delta.sid must be non-empty');
   if (!isSeqNumber(seq) || seq < 1) throw new Error('delta.seq must be >= 1');
   return { t: 'evt', ch: 'events', sid, seq, kind: 'delta', p: { kind: 'status', state } };
+}
+
+/**
+ * 构造宿主侧排队队列增量帧（`evt` + `kind:'delta'` + `p.kind:'queue'`）
+ *
+ * **唯一构造点**：桥的富增量推送调用它。payload 是**整份替换**，不是增删项——手机不需要
+ * 队列状态机，收到就重画；`InputQueue` 的 `id` 是会话内递增序号，跨设备 / 重启不稳定，
+ * 拿它当「删第几条」的地址必然错位（S3 的手机侧撤回改用位置索引，届时另评）。
+ */
+export function buildQueueDeltaFrame(
+  sid: string,
+  seq: number,
+  items: readonly QueuedInputView[],
+): EvtFrame {
+  if (sid.length === 0) throw new Error('delta.sid must be non-empty');
+  if (!isSeqNumber(seq) || seq < 1) throw new Error('delta.seq must be >= 1');
+  return { t: 'evt', ch: 'events', sid, seq, kind: 'delta', p: { kind: 'queue', items } };
 }
 
 function assertDeltaHead(sid: string, seq: number, roundId: string): void {

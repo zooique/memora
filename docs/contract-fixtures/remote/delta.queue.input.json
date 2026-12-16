@@ -1,0 +1,14 @@
+{
+  "sid": "fixture-queue",
+  "seq": 21,
+  "items": [
+    {
+      "id": 1,
+      "text": "排队一条"
+    },
+    {
+      "id": 2,
+      "text": "排队二条"
+    }
+  ]
+}

@@ -17,7 +17,11 @@ import type { PairingVerdict } from '../remotePairing.js';
 import type { RemoteImageProposal, RemoteInputMessage } from '../remoteCommandRouter.js';
 import type { RemotePhase } from '../remoteCommandPolicy.js';
 import { TRIMMED_RECENT_EVENTS, TRIMMED_RECENT_LOG } from '../remoteSnapshotTrim.js';
-import { DEFAULT_REMOTE_CAPS, REMOTE_CAP_PROCESS_EVENTS } from '../remoteBridgeProtocol.js';
+import {
+  DEFAULT_REMOTE_CAPS,
+  REMOTE_CAP_PROCESS_EVENTS,
+  REMOTE_CAP_QUEUE_VIEW,
+} from '../remoteBridgeProtocol.js';
 
 /** 单帧等待上限（防用例挂死；正常应远小于它） */
 const FRAME_TIMEOUT = 2000;
@@ -1853,7 +1857,7 @@ describe('RemoteBridge — profile 3 delta 与水位补洞（§6.7 订正口径�
     ports: RemoteBridgePorts,
     security: RemoteBridgeSecurity,
     caps?: readonly string[],
-  ): Promise<{ bridge: RemoteBridge; client: TestClient }> {
+  ): Promise<{ bridge: RemoteBridge; client: TestClient; snap: Record<string, unknown> }> {
     const { bridge, port } = await startBridge(ports, security, caps);
     const client = await TestClient.connect(port);
     const entry = opened.find((item) => item.bridge === bridge);
@@ -1866,7 +1870,7 @@ describe('RemoteBridge — profile 3 delta 与水位补洞（§6.7 订正口径�
     expect(snap.t).toBe('evt');
     expect(snap.kind).toBe('snapshot');
     expect(snap.seq).toBe(0);
-    return { bridge, client };
+    return { bridge, client, snap: snap as unknown as Record<string, unknown> };
   }
 
   it('富增量端到端：订阅初始化游标 → 正文后缀与事件 seq 增量按水位顺序入窗', async () => {
@@ -1916,6 +1920,64 @@ describe('RemoteBridge — profile 3 delta 与水位补洞（§6.7 订正口径�
     expect((await client.next<{ seq: number }>()).seq).toBe(4);
     client.send({ t: 'ping' });
     expect((await client.next<{ t: string }>()).t).toBe('pong');
+  });
+
+  it('排队读面（queue_view 未声明）：快照不给键、不发 queue 帧，但游标照常推进', async () => {
+    const state: TurnState = { phase: 'running', roundId: 'r1' };
+    let queue: Array<{ id: number; text: string }> = [{ id: 1, text: '第一条排队' }];
+    const { security } = makeSecurity({ tier: 'observe' });
+    const { ports } = makePorts({
+      snapshot: () => ({ state, rounds: [], pendingQueue: [], queuedInputs: queue }),
+    });
+    const { bridge, client, snap } = await openLanSub(ports, security, [REMOTE_CAP_PROCESS_EVENTS]);
+    // 门控源头之一：未声明 ⇒ 快照整键不写（手机不得看见半套读面）
+    expect('queuedInputs' in (snap.p as Record<string, unknown>)).toBe(false);
+
+    queue = [...queue, { id: 2, text: '第二条排队' }];
+    bridge.notifyTurnUpdate('s1');
+    expect((await client.next<{ seq: number; p: unknown }>()).p).toMatchObject({ kind: 'status' });
+    // 门控源头之二：只有 status 一帧；ping 探底证明没有 queue 帧跟在后面
+    client.send({ t: 'ping' });
+    expect((await client.next<{ t: string }>()).t).toBe('pong');
+
+    // 游标已推进到新队列：下一拍不再重算同一次变化（否则「不发明细」会退化成「每拍空转」）
+    bridge.notifyTurnUpdate('s1');
+    expect((await client.next<{ seq: number }>()).seq).toBe(2);
+    client.send({ t: 'ping' });
+    expect((await client.next<{ t: string }>()).t).toBe('pong');
+    client.close();
+  });
+
+  it('排队读面（queue_view 已声明）：快照带整份投影，队列变化发 queue 增量（无 live 轮也算）', async () => {
+    // 无 live 轮 = 轮已收场：队列恰在这之后 drain / 被清空，早退分支不得吞掉这一变化
+    const state: TurnState = { phase: 'settled', roundId: 'r0', status: 'complete' };
+    let queue: Array<{ id: number; text: string }> = [];
+    const { security } = makeSecurity({ tier: 'observe' });
+    const { ports } = makePorts({
+      snapshot: () => ({ state, rounds: [], pendingQueue: [], queuedInputs: queue }),
+    });
+    const caps = [...DEFAULT_REMOTE_CAPS, REMOTE_CAP_QUEUE_VIEW];
+    const { bridge, client, snap } = await openLanSub(ports, security, caps);
+    // 空队列也要带键：手机据此知道「有队列特性、当前为空」，而不是「PC 不支持」
+    expect((snap.p as Record<string, unknown>).queuedInputs).toEqual([]);
+
+    queue = [{ id: 1, text: '第一条排队' }];
+    bridge.notifyTurnUpdate('s1');
+    expect((await client.next<{ seq: number }>()).seq).toBe(1);
+    const frame = await client.next<{ seq: number; kind: string; p: unknown }>();
+    expect(frame).toMatchObject({ kind: 'delta', seq: 2 });
+    expect(frame.p).toEqual({ kind: 'queue', items: [{ id: 1, text: '第一条排队' }] });
+
+    // 清空 → 空 items（手机清空显示），再触发零增量
+    queue = [];
+    bridge.notifyTurnUpdate('s1');
+    expect((await client.next<{ seq: number }>()).seq).toBe(3);
+    expect((await client.next<{ p: unknown }>()).p).toEqual({ kind: 'queue', items: [] });
+    bridge.notifyTurnUpdate('s1');
+    expect((await client.next<{ seq: number }>()).seq).toBe(5);
+    client.send({ t: 'ping' });
+    expect((await client.next<{ t: string }>()).t).toBe('pong');
+    client.close();
   });
 
   it('首轮气泡即时上屏：订阅时无 live 轮，轮锚确立后 status 后紧跟 user_message 帧', async () => {

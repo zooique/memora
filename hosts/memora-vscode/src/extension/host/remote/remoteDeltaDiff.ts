@@ -10,6 +10,7 @@
  */
 
 import type { ProcessEvent, RoundMessage } from '@zooique/memora';
+import type { QueuedInputView } from '../../../shared/protocol.js';
 import type { SnapshotPayload } from './remoteBridgeProtocol.js';
 
 /**
@@ -26,6 +27,14 @@ export interface RichCursor {
   roundId?: string;
   text: string;
   eventSeq: number;
+  /**
+   * 上次已发的排队队列签名（`id:text` 逐条拼接）
+   *
+   * 用签名而非数组：游标要能在重复快照上幂等（同签名 ⇒ 零增量），也避免把整份队列
+   * 常驻在每个设备的游标里。跨重启时签名可能偶然相同（`id` 从 1 起重排），但那种时刻
+   * 必然伴随重订阅 → 快照重建 → `initRichCursor` 以当前快照为基线，不会把旧队列当增量发。
+   */
+  queue: string;
 }
 
 /** 差分规格（载荷形状；帧由协议层唯一构造点落） */
@@ -43,7 +52,14 @@ export type RichDeltaSpec =
    * 时机边界：只在**轮切换**分支产出——订阅那刻的快照已含 userMessage（游标 roundId
    * 已初始化为该轮），重推等于把历史当用户新输入；首轮无 roundId 时不产（无锚气泡）。
    */
-  | { kind: 'user_message'; roundId: string; userMessage: RoundMessage; createdAt?: string };
+  | { kind: 'user_message'; roundId: string; userMessage: RoundMessage; createdAt?: string }
+  /**
+   * 宿主侧排队队列（**整份替换**，不是增删项）
+   *
+   * 与上面三类不同：它不是「某一轮的增量」——队列的生命周期跨轮（等本轮收场再开新轮），
+   * 所以 spec 不带 `roundId`，也**不受**「无 live 轮」早退影响（见 `diffRichDelta`）。
+   */
+  | { kind: 'queue'; items: readonly QueuedInputView[] };
 
 /** 一个 live 轮内的最大事件 seq（无事件返回 0） */
 function maxEventSeq(events: readonly ProcessEvent[] | undefined): number {
@@ -62,6 +78,15 @@ function liveText(snapshot: SnapshotPayload): string {
 }
 
 /**
+ * 排队队列签名（游标比较用；缺省与空队列同签名 = 都表示「没有排队」）
+ *
+ * @param items 排队投影（`{id,text}`）
+ */
+function queueSignature(items: readonly QueuedInputView[] | undefined): string {
+  return (items ?? []).map((item) => `${item.id}:${item.text}`).join('\n');
+}
+
+/**
  * 用当前快照初始化游标（`sub` / 重订阅必调）
  *
  * 不初始化会把订阅那刻已有的正文与历史事件当增量重发——手机刚拿到整帧 snapshot，
@@ -73,6 +98,7 @@ export function initRichCursor(snapshot: SnapshotPayload): RichCursor {
     roundId: live?.id,
     text: liveText(snapshot),
     eventSeq: maxEventSeq(live?.processEvents),
+    queue: queueSignature(snapshot.queuedInputs),
   };
 }
 
@@ -100,6 +126,12 @@ export function diffRichDelta(snapshot: SnapshotPayload, cursor: RichCursor): Ri
   const next = initRichCursor(snapshot);
   const live = snapshot.rounds.find((round) => round.live === true);
   const specs: RichDeltaSpec[] = [];
+  // 队列是与轮无关的维度：**必须在下面「无 live 轮」早退之前**算——否则「轮已收场、
+  // 队列还在（等收场钩子 drain）」这一最常见的排队时刻，手机永远收不到队列变化（fail-open）。
+  // 签名变化才发；`queuedInputs` 缺省（未注入队列）时不产 spec（不发空帧）。
+  if (next.queue !== cursor.queue && snapshot.queuedInputs) {
+    specs.push({ kind: 'queue', items: snapshot.queuedInputs });
+  }
   // 流已收场（无 live 轮）：富增量无可指轮，静默零增量；落盘内容由下一次 snapshot 覆盖。
   if (!live || !next.roundId) return { specs, next, resync: false };
   const roundId = next.roundId;

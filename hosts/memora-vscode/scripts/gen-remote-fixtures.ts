@@ -17,12 +17,14 @@ import path from 'node:path';
 import {
   buildAppendTextDeltaFrame,
   buildProcessEventDeltaFrame,
+  buildQueueDeltaFrame,
   buildSessionListOkFrame,
   buildSnapshotFrame,
   serializeBridgeFrame,
   type BridgeSessionSummary,
   type SnapshotPayload,
 } from '../src/extension/host/remote/remoteBridgeProtocol.js';
+import type { QueuedInputView } from '../src/shared/protocol.js';
 import type { ProcessEvent } from '@zooique/memora';
 import {
   TRIMMED_RECENT_EVENTS,
@@ -168,6 +170,30 @@ const SESSION_LIST_INPUT = {
 };
 
 /**
+ * 排队读面样本（§6.8 `queue_view`）——**两态各一份**，锁死「有键 / 无键」的分界
+ *
+ * 输入刻意同时含 `pendingQueue` 与 `queuedInputs`：两者常被看成一件事，这里让 fixture
+ * 证明它们是两个独立字段（前者字符串数组，后者 `{id,text}`）。
+ */
+const QUEUE_ITEMS: QueuedInputView[] = [
+  { id: 1, text: '排队一条' },
+  { id: 2, text: '排队二条' },
+];
+
+const QUEUE_SNAPSHOT_INPUT = {
+  sid: 'fixture-queue',
+  snapshot: {
+    state: { phase: 'running', roundId: 'rq' },
+    rounds: [],
+    pendingQueue: ['interject-item'],
+    queuedInputs: QUEUE_ITEMS,
+  },
+};
+
+/** 排队增量样本（整份替换语义；`items: []` 一例单列在单测里，不占 fixture） */
+const RICH_QUEUE_INPUT = { sid: 'fixture-queue', seq: 21, items: QUEUE_ITEMS };
+
+/**
  * 输入刻意是最小投影：`RoundView` 其余字段不参与裁剪（与桥单测同一手法）。
  * 这里只补类型，不让 TS 对未参与裁剪的字段提出必填要求。
  */
@@ -208,12 +234,23 @@ function collectTargets(options: GenerateOptions): {
   const mobileExists = existsSync(mobileDir);
 
   const targets: FixtureTarget[] = [];
-  const snapshotCases = [
+  const snapshotCases: Array<{
+    name: string;
+    input: { sid: string; snapshot: unknown };
+    options?: { includeQueue?: boolean };
+  }> = [
     { name: 'snapshot.simple', input: SIMPLE_INPUT },
     { name: 'snapshot.trimmed', input: buildTrimmedInput() },
+    // 排队读面两态：能力声明开启 ⇒ 带 `queuedInputs`；关闭 ⇒ 帧内零新增键
+    { name: 'snapshot.queue', input: QUEUE_SNAPSHOT_INPUT, options: { includeQueue: true } },
+    { name: 'snapshot.queue_off', input: QUEUE_SNAPSHOT_INPUT, options: { includeQueue: false } },
   ];
   for (const item of snapshotCases) {
-    const frame = buildSnapshotFrame(item.input.sid, asSnapshotPayload(item.input.snapshot));
+    const frame = buildSnapshotFrame(
+      item.input.sid,
+      asSnapshotPayload(item.input.snapshot),
+      item.options,
+    );
     const frameJson: unknown = JSON.parse(serializeBridgeFrame(frame));
     writeCaseTargets(
       targets,
@@ -245,6 +282,15 @@ function collectTargets(options: GenerateOptions): {
         RICH_PROCESS_EVENT_INPUT.seq,
         RICH_PROCESS_EVENT_INPUT.roundId,
         RICH_PROCESS_EVENT_INPUT.event,
+      ),
+    },
+    {
+      name: 'delta.queue',
+      input: RICH_QUEUE_INPUT,
+      frame: buildQueueDeltaFrame(
+        RICH_QUEUE_INPUT.sid,
+        RICH_QUEUE_INPUT.seq,
+        RICH_QUEUE_INPUT.items,
       ),
     },
   ];

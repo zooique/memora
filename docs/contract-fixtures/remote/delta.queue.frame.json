@@ -1,0 +1,20 @@
+{
+  "t": "evt",
+  "ch": "events",
+  "sid": "fixture-queue",
+  "seq": 21,
+  "kind": "delta",
+  "p": {
+    "kind": "queue",
+    "items": [
+      {
+        "id": 1,
+        "text": "排队一条"
+      },
+      {
+        "id": 2,
+        "text": "排队二条"
+      }
+    ]
+  }
+}
