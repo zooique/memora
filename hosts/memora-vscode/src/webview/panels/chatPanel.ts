@@ -2837,13 +2837,19 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 而本方法是只读路径（桥按任意 sid 反复取投影），用它就是往只读面塞写副作用
       pendingQuestions: this._asks.get(sessionId)?.pendingQuestions() ?? [],
     });
+    const entry = this._composerDrafts.readEntry(sessionId);
     return {
       state: projection.state,
       rounds: projection.rounds,
       pendingQueue,
-      // 宿主侧排队投影（与 pendingQueue 是两套语义）：远程快照按 §6.8 门控决定是否下发；
+      // 宿主侧排队投影（与 pendingQueue 是两套语义）。纯下行载荷、不设 caps；
       // view() 是只读投影（桥对任意 sid 反复取），不得在此制造入队/清理副作用
       queuedInputs: this._queueFeature.view(sessionId),
+      // 未发送草稿：空稿整键省略（「有没有草稿」由键在不在表达）。readEntry 只读不写，
+      // 不会把存量裸字符串升级落盘（见 composerDrafts 的「不迁移」纪律）
+      ...(entry.revision > 0 || entry.text.length > 0
+        ? { draft: { text: entry.text, revision: entry.revision } }
+        : {}),
     };
   }
 

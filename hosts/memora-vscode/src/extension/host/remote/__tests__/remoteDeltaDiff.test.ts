@@ -47,7 +47,7 @@ describe('remoteDeltaDiff — 宿主侧排队队列（§6.8 queue_view）', () =
     // 这是本读面最容易静默失效的一刻：轮已收场（无 live 轮 ⇒ 富增量早退），
     // 而队列恰在此刻被 drain / 被清空。若队列判据写在早退之后，手机永远看不到变化。
     const withQueue: SnapshotPayload = { ...snapshot(SETTLED), queuedInputs: QUEUE_A };
-    const cursor = { roundId: undefined, text: '', eventSeq: 0, queue: '' };
+    const cursor = { roundId: undefined, text: '', eventSeq: 0, queue: '', draft: '' };
     const { specs, next, resync } = diffRichDelta(withQueue, cursor);
     expect(specs).toEqual([{ kind: 'queue', items: QUEUE_A }]);
     expect(resync).toBe(false);
@@ -73,7 +73,7 @@ describe('remoteDeltaDiff — 宿主侧排队队列（§6.8 queue_view）', () =
   });
 
   it('队列被清空（有 → 空数组）要发空 spec；缺省键（未注入队列）不发', () => {
-    const cursor = { roundId: undefined, text: '', eventSeq: 0, queue: '1:第一条排队' };
+    const cursor = { roundId: undefined, text: '', eventSeq: 0, queue: '1:第一条排队', draft: '' };
     const emptied: SnapshotPayload = { ...snapshot(SETTLED), queuedInputs: [] };
     // 空数组是「有队列特性但队列空」= 手机必须清空显示，所以照发
     expect(diffRichDelta(emptied, cursor).specs).toEqual([{ kind: 'queue', items: [] }]);
@@ -96,7 +96,7 @@ describe('remoteDeltaDiff — 富增量不重不漏', () => {
       }),
     ]);
     const cursor = initRichCursor(snap);
-    expect(cursor).toEqual({ roundId: 'r1', text: '历史正文', eventSeq: 3, queue: '' });
+    expect(cursor).toEqual({ roundId: 'r1', text: '历史正文', eventSeq: 3, queue: '', draft: '' });
 
     const { specs, next } = diffRichDelta(snap, cursor);
     // 独立手写期望：订阅即重发历史（正文或事件）必须红
@@ -134,7 +134,13 @@ describe('remoteDeltaDiff — 富增量不重不漏', () => {
       { kind: 'append_text', roundId: 'r1', text: '世界' },
       { kind: 'process_event', roundId: 'r1', event: toolEvent(5, 'write_file') },
     ]);
-    expect(first.next).toEqual({ roundId: 'r1', text: '你好世界', eventSeq: 5, queue: '' });
+    expect(first.next).toEqual({
+      roundId: 'r1',
+      text: '你好世界',
+      eventSeq: 5,
+      queue: '',
+      draft: '',
+    });
 
     // 同一快照再差分：必须零增量（幂等），否则重复推送
     expect(diffRichDelta(grown, first.next).specs).toEqual([]);
@@ -180,7 +186,7 @@ describe('remoteDeltaDiff — 富增量不重不漏', () => {
 
   it('首轮从无锚到有锚：用户气泡随新轮带出；订阅快照已有的轮不重推', () => {
     // 开流首拍无 roundId（buildLiveTurnFromBuffer 护栏）⇒ 游标无轮身份
-    const noAnchor = { roundId: undefined, text: '', eventSeq: 0, queue: '' };
+    const noAnchor = { roundId: undefined, text: '', eventSeq: 0, queue: '', draft: '' };
     const firstRound = snapshot([
       liveRound({
         userMessage: {
@@ -275,11 +281,58 @@ describe('remoteDeltaDiff — 富增量不重不漏', () => {
       { kind: 'append_text', roundId: 'r1', text: '找一下项目里有没有这个文件。' },
     ]);
 
-    const emptyCursor = { roundId: 'r1', text: '', eventSeq: 0, queue: '' };
+    const emptyCursor = { roundId: 'r1', text: '', eventSeq: 0, queue: '', draft: '' };
     const fromEmpty = diffRichDelta(grown, emptyCursor);
     expect(fromEmpty.resync).toBe(false);
     expect(fromEmpty.specs).toEqual([
       { kind: 'append_text', roundId: 'r1', text: '先找一下项目里有没有这个文件。' },
     ]);
+  });
+});
+
+describe('remoteDeltaDiff — 未发送草稿（S2）', () => {
+  const SETTLED = [{ id: 'r1', status: 'complete' } as unknown as RoundView];
+  const EMPTY = { roundId: undefined, text: '', eventSeq: 0, queue: '', draft: '' };
+
+  it('无 live 轮时草稿变化仍产 spec：轮收场后继续打草稿是最常见的写入时刻', () => {
+    const withDraft: SnapshotPayload = {
+      ...snapshot(SETTLED),
+      draft: { text: '还没发的一句', revision: 3 },
+    };
+    const result = diffRichDelta(withDraft, EMPTY);
+    // 判据落在早退之前：否则「任务跑完、用户在输入框打字」这条路径手机永远看不到
+    expect(result.specs).toEqual([{ kind: 'draft', text: '还没发的一句', revision: 3 }]);
+    expect(result.next.draft).toBe('3:还没发的一句');
+  });
+
+  it('从有到无（草稿被发出 / 被清空）发空载荷：手机据此清掉显示', () => {
+    const before = initRichCursor({
+      ...snapshot(SETTLED),
+      draft: { text: '已发出的字', revision: 4 },
+    });
+    const after = snapshot(SETTLED); // 发送成功 ⇒ clear ⇒ 快照不再带 draft
+    // 空文本 + revision 0 是**合法载荷**（与 queue 的空 items 同族），不是「没内容所以不发」
+    expect(diffRichDelta(after, before).specs).toEqual([{ kind: 'draft', text: '', revision: 0 }]);
+  });
+
+  it('版本变、文本没变也要发：否则手机拿到的 baseRevision 会无预警过期', () => {
+    const before = initRichCursor({
+      ...snapshot(SETTLED),
+      draft: { text: '同一段字', revision: 1 },
+    });
+    const after: SnapshotPayload = {
+      ...snapshot(SETTLED),
+      draft: { text: '同一段字', revision: 2 },
+    };
+    // 直接把改后的同一份快照再触发一次：若签名只比文本就会零增量，手机永远停在 rev=1
+    const result = diffRichDelta(after, before);
+    expect(result.specs).toEqual([{ kind: 'draft', text: '同一段字', revision: 2 }]);
+  });
+
+  it('未注入草稿（旧宿主替身）：恒零增量，不得冒出一帧空草稿', () => {
+    const noDraft = snapshot(SETTLED);
+    expect(diffRichDelta(noDraft, initRichCursor(noDraft)).specs).toEqual([]);
+    // 游标里也没有草稿签名（空串 = 既没有草稿、也没有该能力）
+    expect(initRichCursor(noDraft).draft).toBe('');
   });
 });

@@ -1,0 +1,15 @@
+{
+  "sid": "fixture-draft",
+  "snapshot": {
+    "state": {
+      "phase": "running",
+      "roundId": "rq"
+    },
+    "rounds": [],
+    "pendingQueue": [],
+    "draft": {
+      "text": "还没发的一句",
+      "revision": 2
+    }
+  }
+}

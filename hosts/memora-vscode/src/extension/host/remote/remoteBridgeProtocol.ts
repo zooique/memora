@@ -780,6 +780,17 @@ export interface SnapshotPayload {
    * 缺省时不写任何东西，故旧形状逐字节不变（fixture 不漂移）。
    */
   queuedInputs?: readonly QueuedInputView[];
+  /**
+   * 未发送输入草稿投影（宿主 `ComposerDrafts.readEntry` 的只读拷贝）
+   *
+   * 空草稿（`text` 空 = revision 0）由调用方**整键省略**（不写空对象）：手机看到键即「有草稿」，
+   * 看不到即「输入框是空的」，不必再解析一层「有没有字」。
+   *
+   * 与 `queuedInputs` 同口径：不设 caps——它是纯下行载荷，手机对未知 `delta.p.kind` 自行兜底。
+   * `revision` 是单写凭证（见 `composerDrafts` 头注释），手机写入时用最近收到的这一份作
+   * `baseRevision`，不得自增、不得缺省。
+   */
+  draft?: { readonly text: string; readonly revision: number };
 }
 
 /**
@@ -817,6 +828,8 @@ export function buildSnapshotFrame(
       // 宿主侧排队：既有条目只含 { id, text }，无载荷可裁；
       // 无队列可投影 ⇒ 整键不写（旧形状逐字节不变）
       ...(snapshot.queuedInputs ? { queuedInputs: snapshot.queuedInputs } : {}),
+      // 未发送草稿同理：空草稿整键不写（「有没有草稿」由键在不在表达）
+      ...(snapshot.draft ? { draft: snapshot.draft } : {}),
     },
   };
 }
@@ -849,6 +862,36 @@ export function buildQueueDeltaFrame(
   if (sid.length === 0) throw new Error('delta.sid must be non-empty');
   if (!isSeqNumber(seq) || seq < 1) throw new Error('delta.seq must be >= 1');
   return { t: 'evt', ch: 'events', sid, seq, kind: 'delta', p: { kind: 'queue', items } };
+}
+
+/**
+ * 构造未发送草稿增量帧（`evt` + `kind:'delta'` + `p.kind:'draft'`）
+ *
+ * **唯一构造点**：桥的富增量推送调用它。载荷是**整份替换**（`text` + `revision`）——
+ * 草稿只有一份，没有可 diff 的条目结构；`revision` 随帧下发，手机据此拿到下次写入的
+ * `baseRevision`，不必为此专程重拉快照（否则每打几个字都要一次全量重建）。
+ *
+ * 空文本是**合法载荷**（= 草稿被发出 / 被清空，让手机清掉显示），与 `queue` 的空 `items`
+ * 同族；空 sid / seq<1 / 非整数 version 仍构造即抛（头校验与其它 delta 同源）。
+ */
+export function buildDraftDeltaFrame(
+  sid: string,
+  seq: number,
+  draft: { readonly text: string; readonly revision: number },
+): EvtFrame {
+  if (sid.length === 0) throw new Error('delta.sid must be non-empty');
+  if (!isSeqNumber(seq) || seq < 1) throw new Error('delta.seq must be >= 1');
+  if (!Number.isInteger(draft.revision) || draft.revision < 0) {
+    throw new Error('delta.draft.revision must be a non-negative integer');
+  }
+  return {
+    t: 'evt',
+    ch: 'events',
+    sid,
+    seq,
+    kind: 'delta',
+    p: { kind: 'draft', text: draft.text, revision: draft.revision },
+  };
 }
 
 function assertDeltaHead(sid: string, seq: number, roundId: string): void {

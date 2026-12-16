@@ -10,6 +10,7 @@
  */
 import {
   buildAppendTextDeltaFrame,
+  buildDraftDeltaFrame,
   buildProcessEventDeltaFrame,
   buildQueueDeltaFrame,
   buildUserMessageDeltaFrame,
@@ -32,6 +33,8 @@ export function buildRichDeltaFrame(sid: string, seq: number, spec: RichDeltaSpe
       return buildAppendTextDeltaFrame(sid, seq, spec.roundId, spec.text);
     case 'queue':
       return buildQueueDeltaFrame(sid, seq, spec.items);
+    case 'draft':
+      return buildDraftDeltaFrame(sid, seq, { text: spec.text, revision: spec.revision });
     case 'process_event':
       return buildProcessEventDeltaFrame(sid, seq, spec.roundId, spec.event);
   }

@@ -22,6 +22,7 @@ import {
   buildSessionListOkFrame,
   buildStatusDeltaFrame,
   buildUserMessageDeltaFrame,
+  buildDraftDeltaFrame,
   buildSnapshotFrame,
   DEFAULT_REMOTE_CAPS,
   hasProcessEventsCap,
@@ -581,6 +582,47 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
     // 空队列是合法载荷（= 让手机清空），但空 sid / seq<1 构造即抛
     expect(() => buildQueueDeltaFrame('', 1, [])).toThrow();
     expect(() => buildQueueDeltaFrame('s-1', 0, [])).toThrow();
+  });
+
+  it('S2 草稿读面：空稿整键省略、有稿恒写键；增量随帧带版本且拒非法版本', () => {
+    const base = {
+      state: { phase: 'idle' },
+      rounds: [{ id: 'r1' }],
+      pendingQueue: [],
+    } as unknown as SnapshotPayload;
+
+    // ① 输入框为空 ⇒ 整键不写（「有没有草稿」由键在不在表达，不写空对象）
+    const empty = JSON.parse(serializeBridgeFrame(buildSnapshotFrame('s', base))) as {
+      p: Record<string, unknown>;
+    };
+    expect('draft' in empty.p).toBe(false);
+
+    // ② 有草稿 ⇒ 不带任何门控地写键（与排队读面同口径）
+    const withDraft = { ...base, draft: { text: '还没发的一句', revision: 2 } } as SnapshotPayload;
+    const shown = JSON.parse(serializeBridgeFrame(buildSnapshotFrame('s', withDraft))) as {
+      p: Record<string, unknown>;
+    };
+    expect(shown.p.draft).toEqual({ text: '还没发的一句', revision: 2 });
+
+    // ③ 增量整份替换：空文本是合法载荷（= 手机清掉显示），版本随帧下发
+    expect(
+      JSON.parse(
+        serializeBridgeFrame(buildDraftDeltaFrame('s-1', 5, { text: '', revision: 0 })),
+      ) as Record<string, unknown>,
+    ).toEqual({
+      t: 'evt',
+      ch: 'events',
+      sid: 's-1',
+      seq: 5,
+      kind: 'delta',
+      p: { kind: 'draft', text: '', revision: 0 },
+    });
+
+    // ④ 版本必须是自然数：负数 / 小数都是写坏的凭证，构造即抛（不静默纠正成 0）
+    expect(() => buildDraftDeltaFrame('s-1', 1, { text: 'x', revision: -1 })).toThrow();
+    expect(() => buildDraftDeltaFrame('s-1', 1, { text: 'x', revision: 1.5 })).toThrow();
+    expect(() => buildDraftDeltaFrame('', 1, { text: 'x', revision: 0 })).toThrow();
+    expect(() => buildDraftDeltaFrame('s-1', 0, { text: 'x', revision: 0 })).toThrow();
   });
 
   it('快照随帧下发每轮派发记录（dispatchedTo）：过程事件明细被关闭时也保留', () => {

@@ -1,0 +1,12 @@
+{
+  "t": "evt",
+  "ch": "events",
+  "sid": "fixture-draft",
+  "seq": 22,
+  "kind": "delta",
+  "p": {
+    "kind": "draft",
+    "text": "还没发的一句改了几个字",
+    "revision": 3
+  }
+}

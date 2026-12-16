@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   buildAppendTextDeltaFrame,
+  buildDraftDeltaFrame,
   buildProcessEventDeltaFrame,
   buildQueueDeltaFrame,
   buildSessionListOkFrame,
@@ -193,6 +194,25 @@ const QUEUE_SNAPSHOT_INPUT = {
 /** 排队增量样本（整份替换语义；`items: []` 一例单列在单测里，不占 fixture） */
 const RICH_QUEUE_INPUT = { sid: 'fixture-queue', seq: 21, items: QUEUE_ITEMS };
 
+/** 草稿快照样本（S2：文本 + 版本；空草稿不写键，那态由 snapshot.simple 承担） */
+const DRAFT_SNAPSHOT_INPUT = {
+  sid: 'fixture-draft',
+  snapshot: {
+    state: { phase: 'running', roundId: 'rq' },
+    rounds: [],
+    pendingQueue: [],
+    draft: { text: '还没发的一句', revision: 2 },
+  },
+};
+
+/** 草稿增量样本（整份替换：文本 + 版本，手机据此拿到下次写入的 baseRevision） */
+const RICH_DRAFT_INPUT = {
+  sid: 'fixture-draft',
+  seq: 22,
+  text: '还没发的一句改了几个字',
+  revision: 3,
+};
+
 /**
  * 输入刻意是最小投影：`RoundView` 其余字段不参与裁剪（与桥单测同一手法）。
  * 这里只补类型，不让 TS 对未参与裁剪的字段提出必填要求。
@@ -243,6 +263,8 @@ function collectTargets(options: GenerateOptions): {
     { name: 'snapshot.trimmed', input: buildTrimmedInput() },
     // 排队读面只有一态：不设 caps，有队列即带 `queuedInputs`
     { name: 'snapshot.queue', input: QUEUE_SNAPSHOT_INPUT },
+    // 未发送草稿（S2）：同样不设 caps，空稿整键省略
+    { name: 'snapshot.draft', input: DRAFT_SNAPSHOT_INPUT },
   ];
   for (const item of snapshotCases) {
     const frame = buildSnapshotFrame(
@@ -291,6 +313,14 @@ function collectTargets(options: GenerateOptions): {
         RICH_QUEUE_INPUT.seq,
         RICH_QUEUE_INPUT.items,
       ),
+    },
+    {
+      name: 'delta.draft',
+      input: RICH_DRAFT_INPUT,
+      frame: buildDraftDeltaFrame(RICH_DRAFT_INPUT.sid, RICH_DRAFT_INPUT.seq, {
+        text: RICH_DRAFT_INPUT.text,
+        revision: RICH_DRAFT_INPUT.revision,
+      }),
     },
   ];
   for (const item of richCases) {

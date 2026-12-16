@@ -61,8 +61,9 @@ describe('composerDrafts — 按会话归属', () => {
 
     expect(drafts.accept('', '还没点发送的新会话草稿')).toBe(true);
     // 键是固定标记：不是空串，也不是任何会话 id（借用 id 才会让重启后的旧字落到别人身上）
+    // 值的形状 = `{ text, revision }`（首次写入即 1，不再是裸字符串）
     expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({
-      [DRAFT_PAGE_OWNER]: '还没点发送的新会话草稿',
+      [DRAFT_PAGE_OWNER]: { text: '还没点发送的新会话草稿', revision: 1 },
     });
     expect(drafts.read('')).toBe('还没点发送的新会话草稿');
     // 任何真会话都读不到它（「不许抢戏」的存储层保证）
@@ -112,6 +113,74 @@ describe('composerDrafts — 按会话归属', () => {
     expect(drafts.accept('session-a', '草稿')).toBe(true);
     expect(drafts.read('session-a')).toBe('');
     expect(() => drafts.clear('session-a')).not.toThrow();
+    // 无持久层 ⇒ 版本恒 0，故 base=0 的远端写入按「成功」处理（写入本身仍是空操作）
+    expect(drafts.acceptAt('session-a', '草稿', 0)).toBe('ok');
+  });
+});
+
+describe('composerDrafts — revision（远端单写的并发凭证）', () => {
+  it('初始 0；内容变化 +1，内容不变既不写也不递增（防抖上报不得顶高版本）', () => {
+    const { state, raw } = makeState();
+    const drafts = createComposerDrafts(() => state);
+
+    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 0 });
+    drafts.accept('s1', '第一版');
+    expect(drafts.readEntry('s1')).toEqual({ text: '第一版', revision: 1 });
+
+    // 同一段文本重复上报（webview 250ms 防抖同值）⇒ 不写盘、不递增
+    drafts.accept('s1', '第一版');
+    expect(drafts.readEntry('s1')).toEqual({ text: '第一版', revision: 1 });
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({ s1: { text: '第一版', revision: 1 } });
+
+    drafts.accept('s1', '第一版加字');
+    expect(drafts.readEntry('s1').revision).toBe(2);
+
+    // 空文本删键 ⇒ revision 随条目一起归零（不是「清空即 +1」，否则下一次写入没有基线）
+    drafts.accept('s1', '');
+    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 0 });
+  });
+
+  it('acceptAt 冲突：版本不符时不落盘，旧文本一字不动（判据①）', () => {
+    const { state } = makeState();
+    const drafts = createComposerDrafts(() => state);
+    drafts.accept('s1', 'PC 打的字');
+    drafts.accept('s1', 'PC 又打的字'); // revision = 2
+
+    // 手机拿着过期的 baseRevision=1 来写 ⇒ 拒绝，PC 文本与版本都不变
+    expect(drafts.acceptAt('s1', '手机打的字', 1)).toBe('conflict');
+    expect(drafts.readEntry('s1')).toEqual({ text: 'PC 又打的字', revision: 2 });
+  });
+
+  it('acceptAt 无冲突：一次写成功且 +1（判据②）', () => {
+    const { state } = makeState();
+    const drafts = createComposerDrafts(() => state);
+    drafts.accept('s1', 'PC 打的字'); // revision = 1
+
+    expect(drafts.acceptAt('s1', '手机接上的字', 1)).toBe('ok');
+    expect(drafts.readEntry('s1')).toEqual({ text: '手机接上的字', revision: 2 });
+
+    // 手机立刻再写一次（拿新版本）⇒ 继续成功，不需要重拉
+    expect(drafts.acceptAt('s1', '手机再改', 2)).toBe('ok');
+    expect(drafts.readEntry('s1').revision).toBe(3);
+
+    // 空稿也走同一口径：base 相符 ⇒ 清空（revision 归零，不是递增）
+    expect(drafts.acceptAt('s1', '', 3)).toBe('ok');
+    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 0 });
+  });
+
+  it('存量裸字符串按 revision 0 解读，且读取不触发落盘升级（不迁移）', () => {
+    const { state, raw } = makeState({ s1: '老数据草稿' });
+    const drafts = createComposerDrafts(() => state);
+
+    expect(drafts.readEntry('s1')).toEqual({ text: '老数据草稿', revision: 0 });
+    // 读一次没有任何写盘：存量数据形状原样（否则激活期就会写盘，违反恢复链只读纪律）
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({ s1: '老数据草稿' });
+
+    // 手机以 base=0 写入 ⇒ 成功，此时才升级成对象形状
+    expect(drafts.acceptAt('s1', '手机接管', 0)).toBe('ok');
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({
+      s1: { text: '手机接管', revision: 1 },
+    });
   });
 });
 

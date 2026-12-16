@@ -40,6 +40,19 @@ import { UI_COMPOSER_DRAFTS_KEY, UI_DRAFT_PAGE_KEY } from '../../shared/constant
 // 助手会话固定包名 = 宿主策略真源（与建档 / 矫正生产代码同一常量）
 import { ASSISTANT_ROLE_PACK } from '../../shared/rolePackKind.js';
 import { DRAFT_PAGE_OWNER } from '../helpers/composerDrafts.js';
+/**
+ * 从工作区持久层里取某归属的草稿文本
+ *
+ * 落盘值自 S2 起是 `{ text, revision }`（存量裸字符串仍可能出现在预置数据里），故断言一律
+ * 经本函数取 text——用例关心「文本落到哪个归属」，版本单调性由 `composerDrafts.test.ts` 单锁。
+ */
+function storedText(raw: Map<string, unknown>, owner: string): string | undefined {
+  const table = raw.get(UI_COMPOSER_DRAFTS_KEY) as
+    Record<string, string | { text: string }> | undefined;
+  const value = table?.[owner];
+  if (value === undefined) return undefined;
+  return typeof value === 'string' ? value : value.text;
+}
 import { ProviderStore } from '../../extension/providers/providerStore.js';
 import { WorkspaceSessionStore } from '../../extension/host/sessionStore.js';
 import { WorkspaceRoundStore } from '../../extension/host/workspaceRoundStore.js';
@@ -2430,7 +2443,7 @@ describe('未发送草稿按会话持久化（O5）', () => {
 
     // 用户输入（防抖后上行）→ 按 webview 回传的归属落盘（宿主不按「当前显示会话」猜）
     h.fireMessage({ type: 'composer_draft', sessionId: seat, text: '写到一半' });
-    expect((raw.get(UI_COMPOSER_DRAFTS_KEY) as Record<string, string>)[seat]).toBe('写到一半');
+    expect(storedText(raw, seat)).toBe('写到一半');
 
     // 视图重建（折叠侧栏再打开）→ 回放时把该会话的草稿填回。
     // 回放由 webview 的 ready 握手触发（不是 resolveWebviewView 本身），故按生产顺序补一次 ready。
@@ -2466,7 +2479,7 @@ describe('未发送草稿按会话持久化（O5）', () => {
     const h = setupPanel({}, [keep, gone], createEphemeralSessionModeStore(), ui);
     h.fireMessage({ type: 'composer_draft', sessionId: keep, text: '留着' });
     h.fireMessage({ type: 'composer_draft', sessionId: gone, text: '要删的' });
-    expect((raw.get(UI_COMPOSER_DRAFTS_KEY) as Record<string, string>)[gone]).toBe('要删的');
+    expect(storedText(raw, gone)).toBe('要删的');
 
     // 删除路径的确认框只认 confirmLabel（confirmModal 单向判据）：替身返回它才算点了删除
     const warn = mockedWindow.showWarningMessage as unknown as {
@@ -2476,9 +2489,8 @@ describe('未发送草稿按会话持久化（O5）', () => {
     h.fireMessage({ type: 'delete_session', sessionId: gone });
     await vi.waitFor(() => expect(h.store.getSessionMeta(gone)).toBeUndefined(), { timeout: 5000 });
 
-    const left = raw.get(UI_COMPOSER_DRAFTS_KEY) as Record<string, string>;
-    expect(left[keep]).toBe('留着');
-    expect(left[gone]).toBeUndefined();
+    expect(storedText(raw, keep)).toBe('留着');
+    expect(storedText(raw, gone)).toBeUndefined();
   });
 
   it('切会话：上一会话的「在打字」不带到新会话，恢复的草稿只填框', async () => {
@@ -2529,7 +2541,7 @@ describe('未发送草稿按会话持久化（O5）', () => {
     // 运行期：宿主判据先被置为「正在打字」，随后上报文本——文本搬运不看这个判据
     h.fireMessage({ type: 'composer_state', hasText: true });
     h.fireMessage({ type: 'composer_draft', sessionId: sid, text: '草稿H' });
-    expect((raw.get(UI_COMPOSER_DRAFTS_KEY) as Record<string, string>)[sid]).toBe('草稿H');
+    expect(storedText(raw, sid)).toBe('草稿H');
   });
 
   it('清空草稿 = 硬触发点：立刻把压着的落定汇报放出来（不依赖下一轮收场）', () => {
@@ -2569,7 +2581,7 @@ describe('未发送草稿按会话持久化（O5）', () => {
     const h = setupPanel({}, [sid], createEphemeralSessionModeStore(), ui);
 
     h.fireMessage({ type: 'composer_draft', sessionId: '2026-01-01-deleted', text: '别丢' });
-    expect((raw.get(UI_COMPOSER_DRAFTS_KEY) as Record<string, string>)[sid]).toBe('别丢');
+    expect(storedText(raw, sid)).toBe('别丢');
   });
 });
 
@@ -2591,7 +2603,7 @@ describe('空白草稿页的草稿（O5-B）', () => {
     expect(h.provider.getCurrentSessionId()).toBe('');
 
     h.fireMessage({ type: 'composer_draft', sessionId: '', text: '空白页的草稿' });
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({ [DRAFT_PAGE_OWNER]: '空白页的草稿' });
+    expect(storedText(raw, DRAFT_PAGE_OWNER)).toBe('空白页的草稿');
 
     // 视图重建 → 回放把空白页的草稿放回（归属仍是 ''）
     h.posted.length = 0;
@@ -2630,7 +2642,7 @@ describe('空白草稿页的草稿（O5-B）', () => {
     expect(h.provider.getCurrentSessionId()).toBe('');
     expect(h.cast._draft.isDraft).toBe(true);
     expect(raw.get(UI_DRAFT_PAGE_KEY)).toBe(true);
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({ [DRAFT_PAGE_OWNER]: '空白页打的字' });
+    expect(storedText(raw, DRAFT_PAGE_OWNER)).toBe('空白页打的字');
   });
 
   it('上次停在真会话 ⇒ 空白页的草稿不抢戏（回填的仍是该会话自己的草稿）', async () => {
@@ -2665,7 +2677,7 @@ describe('空白草稿页的草稿（O5-B）', () => {
     );
     h.provider.setAgentFactory(async (_projectPath, sid) => sessionAgent(sid));
     h.fireMessage({ type: 'composer_draft', sessionId: '', text: '没发出去的字' });
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({ [DRAFT_PAGE_OWNER]: '没发出去的字' });
+    expect(storedText(raw, DRAFT_PAGE_OWNER)).toBe('没发出去的字');
 
     await h.provider.switchToSession(seat);
     // 页面已不是空白页：旧字随页面作废，键与标记都必须复位
@@ -2683,7 +2695,7 @@ describe('空白草稿页的草稿（O5-B）', () => {
     // 真机时序：在 prev 里打字后 250ms 内点「＋」——定时器带的是「打字那一刻」的归属 prev。
     // 宿主不得按「当前是空白页」改写归属：否则 prev 最后一段字丢失、空白页多出别人的话。
     h.fireMessage({ type: 'composer_draft', sessionId: prev, text: '上一会话最后打的字' });
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({ [prev]: '上一会话最后打的字' });
+    expect(storedText(raw, prev)).toBe('上一会话最后打的字');
   });
 
   it('空白页的迟到回传（sessionId 为空）不许被改写成当前会话', () => {
@@ -2696,7 +2708,7 @@ describe('空白草稿页的草稿（O5-B）', () => {
 
     h.fireMessage({ type: 'composer_draft', sessionId: '', text: '空白页最后打的字' });
     // 空串照收：写空白页键，不写成当前会话的草稿（反向挪字同样不允许）
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({ [DRAFT_PAGE_OWNER]: '空白页最后打的字' });
+    expect(storedText(raw, DRAFT_PAGE_OWNER)).toBe('空白页最后打的字');
   });
 
   it('进入空白页必须下发归属（否则 webview 归属停在上一条会话）', () => {

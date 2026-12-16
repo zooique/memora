@@ -69,6 +69,14 @@ export interface SessionViewProjection extends SessionProjection {
    * 远程快照按 §6.8 能力门控决定是否带它——强制必填会让所有既有替身与 fixture 都要补。
    */
   queuedInputs?: readonly QueuedInputView[];
+  /**
+   * 未发送草稿投影（缺省 = 输入框为空 / 未注入草稿存取）
+   *
+   * 与 `queuedInputs` 同口径：可选而非必填。但它比队列多一个必须——**空稿整键省略**，
+   * 因为「有没有草稿」靠键在不在表达（写一个空对象会让每个快照都多一层空载荷）。
+   * `revision` 随投影一起走，远端写入时拿它当 `baseRevision`。
+   */
+  draft?: { readonly text: string; readonly revision: number };
 }
 
 /**

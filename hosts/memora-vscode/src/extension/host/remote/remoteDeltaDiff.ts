@@ -35,6 +35,14 @@ export interface RichCursor {
    * 必然伴随重订阅 → 快照重建 → `initRichCursor` 以当前快照为基线，不会把旧队列当增量发。
    */
   queue: string;
+  /**
+   * 上次已发的草稿签名（`revision:text`）
+   *
+   * 草稿只有一份，签名同时锁「版本」与「文本」。为什么必须带 revision：手机写草稿要带
+   * `baseRevision`，若签名只比文本，改一个字但版本变了（PC 侧 accept 递增）会被判成
+   * 「没有变化」而漏推版本 —— 手机拿旧版本去写就是必然冲突。
+   */
+  draft: string;
 }
 
 /** 差分规格（载荷形状；帧由协议层唯一构造点落） */
@@ -59,7 +67,15 @@ export type RichDeltaSpec =
    * 与上面三类不同：它不是「某一轮的增量」——队列的生命周期跨轮（等本轮收场再开新轮），
    * 所以 spec 不带 `roundId`，也**不受**「无 live 轮」早退影响（见 `diffRichDelta`）。
    */
-  | { kind: 'queue'; items: readonly QueuedInputView[] };
+  | { kind: 'queue'; items: readonly QueuedInputView[] }
+  /**
+   * 未发送草稿（**整份替换**：文本 + 版本）
+   *
+   * 与 `queue` 同族：跨轮、不受「无 live 轮」早退影响。但与 `queue` 有一处**故意不同**——
+   * 队列的「没有」= 该宿主不支持队列读面（缺省不发），草稿的「没有」= 输入框空了
+   * （必须发一帧空载荷让手机清掉显示）。故判据只比签名，不额外要求 `snapshot.draft` 存在。
+   */
+  | { kind: 'draft'; text: string; revision: number };
 
 /** 一个 live 轮内的最大事件 seq（无事件返回 0） */
 function maxEventSeq(events: readonly ProcessEvent[] | undefined): number {
@@ -87,6 +103,19 @@ function queueSignature(items: readonly QueuedInputView[] | undefined): string {
 }
 
 /**
+ * 草稿签名（游标比较用）
+ *
+ * 无草稿（`text` 空）与「宿主没注入草稿」都折算成空串：前者本来就等于空输入框，
+ * 后者是宿主替身场景（不该为此冒出一帧）。两者的差别只体现在会不会从「有」变成「空」。
+ *
+ * @param draft 宿主投影的草稿条目
+ */
+function draftSignature(draft: SnapshotPayload['draft']): string {
+  if (!draft || draft.text.length === 0) return '';
+  return `${draft.revision}:${draft.text}`;
+}
+
+/**
  * 用当前快照初始化游标（`sub` / 重订阅必调）
  *
  * 不初始化会把订阅那刻已有的正文与历史事件当增量重发——手机刚拿到整帧 snapshot，
@@ -99,6 +128,7 @@ export function initRichCursor(snapshot: SnapshotPayload): RichCursor {
     text: liveText(snapshot),
     eventSeq: maxEventSeq(live?.processEvents),
     queue: queueSignature(snapshot.queuedInputs),
+    draft: draftSignature(snapshot.draft),
   };
 }
 
@@ -131,6 +161,16 @@ export function diffRichDelta(snapshot: SnapshotPayload, cursor: RichCursor): Ri
   // 签名变化才发；`queuedInputs` 缺省（未注入队列）时不产 spec（不发空帧）。
   if (next.queue !== cursor.queue && snapshot.queuedInputs) {
     specs.push({ kind: 'queue', items: snapshot.queuedInputs });
+  }
+  // 草稿同族，也必须在早退之**前**：轮收场后用户在输入框里继续打草稿是最常见的写入时刻。
+  // 与 queue 的唯一差别是**不要求 `snapshot.draft` 存在**——从「有草稿」变成「空」也必须发帧
+  // （空载荷 = 让手机清掉显示），否则手机屏幕上会永远留着一条已发出 / 已删除的旧字。
+  if (next.draft !== cursor.draft) {
+    specs.push({
+      kind: 'draft',
+      text: snapshot.draft?.text ?? '',
+      revision: snapshot.draft?.revision ?? 0,
+    });
   }
   // 流已收场（无 live 轮）：富增量无可指轮，静默零增量；落盘内容由下一次 snapshot 覆盖。
   if (!live || !next.roundId) return { specs, next, resync: false };

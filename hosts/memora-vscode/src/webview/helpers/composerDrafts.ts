@@ -1,8 +1,8 @@
 /**
  * 未发送输入草稿的存取（唯一入口）
  *
- * 归属按会话：`Record<sessionId | DRAFT_PAGE_OWNER, string>`。空白草稿页（「＋」后还没有
- * 会话 id）用固定标记 `DRAFT_PAGE_OWNER` 作键——**不借用任何 sessionId**，也不新增第二种
+ * 归属按会话：`Record<sessionId | DRAFT_PAGE_OWNER, ComposerDraftEntry>`。空白草稿页（「＋」后
+ * 还没有会话 id）用固定标记 `DRAFT_PAGE_OWNER` 作键——**不借用任何 sessionId**，也不新增第二种
  * 存储：仍然是「一张表 + 一个 Memento 键」。
  * 存储只落 `workspaceState`（工作区级，与形态/座位同一个 Memento），不写 `.memora`。
  *
@@ -13,6 +13,26 @@
  *   重启后的旧字复现到那条真会话上；
  * - **它不是 `composer_state`**：那个是「输入框有没有字」的翻转信号（只服务落定汇报不打断
  *   打字），文本搬运一律走 `composer_draft`（W→E）/ `composer_draft_restore`（E→W）。
+ *
+ * ## revision（远端单写的并发凭证 · 2026-12-16 加）
+ *
+ * 本模块原先只有文本，没有版本。放开「手机也能写草稿」后，两台设备同时打字会静默互相覆盖，
+ * 用户看到的是「我刚打的字被对方的旧稿顶掉了」——这是文本无声消失的第二种形态。故每个会话
+ * 的草稿带一个**单调递增**的 `revision`，远端写入必须带 `baseRevision`：
+ *
+ * - 相等 ⇒ 写入生效、`revision + 1`；
+ * - 不等 ⇒ **拒绝**（`'conflict'`），落盘一字不动，由调用方回固定码 `draft_conflict`。
+ *
+ * 判据三条（设计稿 `设计-远程排队读面与草稿同步-20261216` §3 S2）：
+ * ① 冲突时旧文本不丢；② 无冲突时一次写成功；③ `revision` 只在内容**真正变化**时递增。
+ *
+ * 第 ③ 条的口径比设计稿原文（「只在 `accept` 递增」）更严，理由：webview 每 250ms 防抖上报
+ * 同一段文本，若「调一次就 +1」，挂机打字十分钟能把 `revision` 顶到几千，而内容一字未变；
+ * 一旦递增在「无变化」上发生，手机侧拿到的 `baseRevision` 会毫无预警地过期，
+ * 每次都得先重拉一次快照才能写——把幂等上报变成了并发冲突源。故递增点只在文本变化那一支。
+ *
+ * **不迁移存量**：老数据值是裸 `string`（无 revision 概念），读取时按 `revision: 0` 解释、
+ * 首次写入才升级成对象。不为一次性迁移写盘（激活期写盘会违反恢复链只读纪律）。
  *
  * 为什么外置：`chatPanel.ts` 贴 max-lines 基线，面板只留字段与几处单行调用。
  */
@@ -31,6 +51,17 @@ import {
  */
 export const DRAFT_PAGE_OWNER = '__draft-page__';
 
+/** 单条草稿（落盘形态；`revision` 单调递增，内容变化才 +1） */
+export interface ComposerDraftEntry {
+  /** 未发送文本（长度已按 `MAX_INPUT_CHARS` 截过） */
+  readonly text: string;
+  /** 版本号；0 = 从未被写入过（含存量裸字符串） */
+  readonly revision: number;
+}
+
+/** 远端写入结果：成功（或内容无变化）/ 版本不符 */
+export type DraftWriteOutcome = 'ok' | 'conflict';
+
 /**
  * 页归属 → 落盘键
  *
@@ -39,6 +70,25 @@ export const DRAFT_PAGE_OWNER = '__draft-page__';
  */
 function storageKeyOf(owner: string): string {
   return owner === '' ? DRAFT_PAGE_OWNER : owner;
+}
+
+/**
+ * 落盘值 → 草稿条目（**唯一归一化点**）
+ *
+ * 三种输入：新对象（正常）、裸字符串（存量老数据 ⇒ revision 0）、脏数据（一律当空稿，
+ * 不猜半条）。归一只读、不写盘，故存量永远不会被自动升级。
+ */
+function entryOf(raw: unknown): ComposerDraftEntry {
+  if (typeof raw === 'string') return { text: raw, revision: 0 };
+  if (raw !== null && typeof raw === 'object') {
+    const fields = raw as { text?: unknown; revision?: unknown };
+    if (typeof fields.text === 'string') {
+      const rev = fields.revision;
+      const revision = typeof rev === 'number' && Number.isInteger(rev) && rev >= 0 ? rev : 0;
+      return { text: fields.text, revision };
+    }
+  }
+  return { text: '', revision: 0 };
 }
 
 /**
@@ -64,13 +114,24 @@ export function persistDraftPageMark(state: vscode.Memento | undefined, on: bool
 export interface ComposerDrafts {
   /** 读某会话（'' = 空白草稿页）的未发送文本；没有则空串 */
   read(sessionId: string): string;
+  /** 读某会话的草稿条目（文本 + 版本）；远端读面与本地回填都用它 */
+  readEntry(sessionId: string): ComposerDraftEntry;
   /**
    * 接收 webview 上报的文本并落盘
+   *
+   * 版本语义：内容变化才 `revision + 1`；内容与当前一致则**不写也不递增**（幂等上报）。
    *
    * @returns 文本是否非空（调用方按需使用；面板刻意**不**用它改 `_composerHasText`——
    *          「有没有字」的翻转只认 `composer_state`，见模块头第三条纪律）
    */
   accept(sessionId: string, text: string): boolean;
+  /**
+   * 远端写入（带版本凭证）
+   *
+   * `baseRevision` 与当前不符 ⇒ 返回 `'conflict'` 且**不落盘**（旧文本一字不动）。
+   * 相符 ⇒ 走与本地同一写口 `accept`（同一截断 / 同一删键 / 同一递增判据，不另建第二条写链）。
+   */
+  acceptAt(sessionId: string, text: string, baseRevision: number): DraftWriteOutcome;
   /** 发送成功：立即删键（不延迟，避免重启把已发出的文本又放回输入框） */
   clear(sessionId: string): void;
   /**
@@ -99,37 +160,49 @@ export interface ComposerDrafts {
  */
 export function createComposerDrafts(getState: () => vscode.Memento | undefined): ComposerDrafts {
   /** 读整张表（脏数据一律当空表，不猜单条） */
-  function readAll(): Record<string, string> {
+  function readAll(): Record<string, unknown> {
     const raw = getState()?.get<unknown>(UI_COMPOSER_DRAFTS_KEY);
-    return raw && typeof raw === 'object' ? (raw as Record<string, string>) : {};
+    return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   }
 
   /** 写整张表（唯一写口：`workspaceState.update` 是全量覆盖，表本身很小；空表整键移除） */
-  function writeAll(all: Record<string, string>): void {
+  function writeAll(all: Record<string, unknown>): void {
     const empty = Object.keys(all).length === 0;
     void getState()?.update(UI_COMPOSER_DRAFTS_KEY, empty ? undefined : all);
   }
 
   return {
     read(sessionId) {
-      const text = readAll()[storageKeyOf(sessionId)];
-      return typeof text === 'string' ? text : '';
+      return this.readEntry(sessionId).text;
+    },
+    readEntry(sessionId) {
+      return entryOf(readAll()[storageKeyOf(sessionId)]);
     },
     accept(sessionId, text) {
       const key = storageKeyOf(sessionId);
       // 与输入框长度上限同源：超长文本不落盘（否则一次粘贴会把工作区存储撑大）
       const capped = text.slice(0, MAX_INPUT_CHARS);
       const all = readAll();
+      const prev = entryOf(all[key]);
       if (capped.trim().length === 0) {
         if (!(key in all)) return false;
         delete all[key];
-      } else {
-        // 内容没变就不写：防抖 250ms 内重复上报同一文本时不产生无意义的持久化写
-        if (all[key] === capped) return true;
-        all[key] = capped;
+        writeAll(all);
+        return false;
       }
+      // 内容没变就不写：防抖 250ms 内重复上报同一文本时不产生无意义的持久化写，
+      // 也不递增 revision（否则手机侧 baseRevision 会无预警过期，见模块头第 ③ 条）
+      if (prev.text === capped) return true;
+      all[key] = { text: capped, revision: prev.revision + 1 };
       writeAll(all);
-      return capped.trim().length > 0;
+      return true;
+    },
+    acceptAt(sessionId, text, baseRevision) {
+      const prev = this.readEntry(sessionId);
+      // 版本不符 ⇒ 拒绝，且**不写入**（「旧文本不丢」是判据①，不是尽力而为）
+      if (baseRevision !== prev.revision) return 'conflict';
+      this.accept(sessionId, text);
+      return 'ok';
     },
     clear(sessionId) {
       const key = storageKeyOf(sessionId);

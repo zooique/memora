@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   buildAppendTextDeltaFrame,
+  buildDraftDeltaFrame,
   buildProcessEventDeltaFrame,
   buildQueueDeltaFrame,
   buildSessionListOkFrame,
@@ -38,7 +39,9 @@ const CASES = [
   'snapshot.simple',
   'snapshot.trimmed',
   'snapshot.queue',
+  'snapshot.draft',
   'delta.queue',
+  'delta.draft',
   'delta.append_text',
   'delta.process_event',
   'session_list.ok',
@@ -95,6 +98,16 @@ describe('远程契约 golden fixture', () => {
         actual = JSON.parse(
           serializeBridgeFrame(
             buildQueueDeltaFrame(queueInput.sid, queueInput.seq, queueInput.items),
+          ),
+        );
+      } else if (name === 'delta.draft') {
+        const draftInput = input as { sid: string; seq: number; text: string; revision: number };
+        actual = JSON.parse(
+          serializeBridgeFrame(
+            buildDraftDeltaFrame(draftInput.sid, draftInput.seq, {
+              text: draftInput.text,
+              revision: draftInput.revision,
+            }),
           ),
         );
       } else if (name === 'delta.append_text') {
@@ -194,5 +207,11 @@ describe('远程契约 golden fixture', () => {
         { id: 2, text: '排队二条' },
       ],
     });
+
+    // 草稿：快照带 `{ text, revision }`，增量整份替换且版本随帧走（手机据此拿 baseRevision）
+    const draftSnap = readJson('snapshot.draft.frame.json') as { p: Record<string, unknown> };
+    expect(draftSnap.p.draft).toEqual({ text: '还没发的一句', revision: 2 });
+    const draftDelta = readJson('delta.draft.frame.json') as DeltaFrameShape;
+    expect(draftDelta.p).toEqual({ kind: 'draft', text: '还没发的一句改了几个字', revision: 3 });
   });
 });

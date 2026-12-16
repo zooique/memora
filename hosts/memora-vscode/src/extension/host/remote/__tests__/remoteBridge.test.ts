@@ -1968,6 +1968,38 @@ describe('RemoteBridge — profile 3 delta 与水位补洞（§6.7 订正口径�
     client.close();
   });
 
+  it('草稿读面：快照带 draft，草稿变化发 draft 增量（无 live 轮也算）', async () => {
+    // 与排队同族：轮收场后用户在输入框继续打草稿，是最常见的写入时刻，不能被早退分支吞掉
+    const state: TurnState = { phase: 'settled', roundId: 'r0', status: 'complete' };
+    let draft: { text: string; revision: number } | undefined = { text: '草稿一', revision: 1 };
+    const { security } = makeSecurity({ tier: 'observe' });
+    const { ports } = makePorts({
+      snapshot: () => ({ state, rounds: [], pendingQueue: [], ...(draft ? { draft } : {}) }),
+    });
+    const { bridge, client, snap } = await openLanSub(ports, security);
+    expect((snap.p as Record<string, unknown>).draft).toEqual({ text: '草稿一', revision: 1 });
+
+    draft = { text: '草稿一加字', revision: 2 };
+    bridge.notifyTurnUpdate('s1');
+    expect((await client.next<{ seq: number }>()).seq).toBe(1);
+    expect((await client.next<{ p: unknown }>()).p).toEqual({
+      kind: 'draft',
+      text: '草稿一加字',
+      revision: 2,
+    });
+
+    // 草稿被发出 / 被清空 ⇒ 空载荷帧（手机据此清掉显示，否则旧字永远留在屏幕上）
+    draft = undefined;
+    bridge.notifyTurnUpdate('s1');
+    expect((await client.next<{ seq: number }>()).seq).toBe(3);
+    expect((await client.next<{ p: unknown }>()).p).toEqual({
+      kind: 'draft',
+      text: '',
+      revision: 0,
+    });
+    client.close();
+  });
+
   it('首轮气泡即时上屏：订阅时无 live 轮，轮锚确立后 status 后紧跟 user_message 帧', async () => {
     const running: TurnState = { phase: 'running', roundId: 'r1' };
     const userMessage = {
