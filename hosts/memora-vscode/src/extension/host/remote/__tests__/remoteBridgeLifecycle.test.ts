@@ -196,7 +196,7 @@ describe('remoteBridgeHost · tunnel 档绑定判据（§19.3 profile 4 / §4.6.
 });
 
 describe('remoteBridgeHost · LAN 启动硬前置（G1 / 工作区信任）', () => {
-  it('未信任工作区：不加载证书、不监听、不写运行时状态，并显式记录拒绝原因', async () => {
+  it('未信任工作区：拒绝启动、不登记运行时，并显式记录拒绝原因', async () => {
     h.trusted = false;
     const bridge = await startRemoteBridge(makeDeps(), { context: makeContext() }, 'lan', 0);
     expect(bridge).toBeUndefined();
@@ -371,7 +371,7 @@ describe('remoteBridgeHost · 审计真实落盘（G5）', () => {
     });
   });
 
-  it('审计写入失败：record 不 reject、错误进日志，且不阻断调用方继续服务', async () => {
+  it('审计写入失败：record 不 reject，且错误进入日志', async () => {
     const root = mkdtempSync(join(tmpdir(), 'memora-audit-fail-'));
     tempDirs.push(root);
     // 用一个普通文件占据 sink 要创建的目录：mkdir 必然 EEXIST，且不是 mock 出来的失败。

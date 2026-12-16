@@ -16,7 +16,7 @@
  *   - 联合类型是消息类型唯一权威源——无 MESSAGE_TYPES 运行时镜像表（镜像表会与联合类型
  *     长期不同步、成纯僵尸镜像，统计只会把死键虚增计数）。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -321,6 +321,24 @@ function buildDiscriminantModel(
   const requiredVariants = new Set<string>();
   for (const [typeValue, group] of membersByType) {
     if (group.length < 2) continue;
+    // 同一 type 的每个成员必须有唯一的判别身份。否则「删任一成员」无法通过
+    // action/kind/op 枚举观测，守卫必须显式失败，而不是假装完整覆盖。
+    const signatures = new Map<string, number>();
+    for (const member of group) {
+      const signature = DISCRIMINANT_PROPERTIES.map((propertyName) => {
+        const values = readLiteralPropertyValues(checker, member, propertyName).sort();
+        return `${propertyName}=${values.length > 0 ? values.join('|') : '<absent>'}`;
+      }).join(';');
+      signatures.set(signature, (signatures.get(signature) ?? 0) + 1);
+    }
+    const ambiguous = [...signatures.entries()].filter(([, count]) => count > 1);
+    if (ambiguous.length > 0) {
+      throw new Error(
+        `${typeValue} 有 ${group.length} 个联合成员，但判别身份不唯一：${ambiguous
+          .map(([signature, count]) => `${signature} × ${count}`)
+          .join('；')}`,
+      );
+    }
     for (const propertyName of DISCRIMINANT_PROPERTIES) {
       const values = new Set(
         group.flatMap((member) => readLiteralPropertyValues(checker, member, propertyName)),
@@ -751,6 +769,12 @@ function expectDiscriminantCoverage(
 }
 
 describe('协议消息类型计数守卫（V-1）', () => {
+  // 在所有用例之前构建一次 Program。不能只给首个 it 放宽超时：
+  // 单跑后续用例（例如变异取证 -t）时缓存为空，默认 5s 会把有效断言变成超时假红。
+  beforeAll(() => {
+    analyzeProtocolDispatches();
+  }, 30_000);
+
   it('正则提取集必须与两个联合的完整消息键一致，且总数低于治理阈值', () => {
     // 读取协议单一真理源源码（与运行时同一文件，非复制品，避免守卫自身漂移）
     const source = readFileSync(join(__dirname, '../protocol.ts'), 'utf-8');
@@ -765,8 +789,7 @@ describe('协议消息类型计数守卫（V-1）', () => {
       count,
       `协议消息类型已达 ${count} 条（阈值 ${IPC_CHANNEL_GOVERNANCE_THRESHOLD}），需启动通道合并/收敛治理评估`,
     ).toBeLessThan(IPC_CHANNEL_GOVERNANCE_THRESHOLD);
-    // 首次构建完整 TypeScript Program 需数秒；只放宽本用例，不改 vitest 全局超时。
-  }, 30_000);
+  });
 
   it('上行每个消息键都有宿主消费分支，且没有协议外分支（删任一成员必红）', () => {
     const analysis = analyzeProtocolDispatches();
