@@ -4,10 +4,10 @@
  * 被测契约（INPUT-DUAL-TRACK-1 · A9「停止 = 撤回，不是丢弃」）：
  *  1. 停止前有排队 → 队列清空且被清文本经输入区 `prefill_input.append` 原路回填（不静默吞输入）；
  *  2. 停止前无排队 → 不发回填消息（空则无消息，避免空帧噪扰）；
- *  3. 时序契约：`stop()` 先完成（内核信号帧先发），再清队列推快照、最后发回填——
- *     与既有「信号帧 → 快照帧」成对消耗纪律同序；
- *  4. 回填走**会话定向投递**（sid 随帧带出），停后台会话不把文本投给当前会话；
- *  5. **A6-d 生命周期**：无视图停止 / 停用前 flush / 归档单会话 flush 都把文本并入该会话草稿
+ *  3. 时序契约：先清队列推快照、最后发回填（投影先、回填后）；「abort 先于撤回」
+ *     由运行控制域 `handleStop` 保证，见 `chatRunControlOps.test.ts` 的停止顺序用例；
+ *  4. 回填走**会话定向投递**（sid 随帧带出），撤后台会话不把文本投给当前会话；
+ *  5. **A6-d 生命周期**：无视图撤回 / 停用前 flush / 归档单会话 flush 都把文本并入该会话草稿
  *     （有视图仍走 prefill，两条通道不重叠），删除前 `takeAll` 供动作层计数。
  *
  * 变异验证：删 `if (recalled.length > 0)` → 用例 2 红；`queue.clear` 改成丢弃不返回 →
@@ -52,46 +52,37 @@ const recalls = (posts: { sid: string; msg: ExtensionToWebviewMessage }[]) =>
   posts.filter((p) => p.msg.type === 'prefill_input' && p.msg.append === true);
 
 describe('queuedInputFeature · 停止撤回（A9）', () => {
-  it('停止 → 排队文本经输入区追加回填（prefill_input.append），队列清空', async () => {
+  it('撤回 → 排队文本经输入区追加回填（prefill_input.append），队列清空', () => {
     const { feature, posts } = makeFeature();
     feature.enqueue('s1', { text: '排队的输入' });
 
-    let atStopTime: readonly string[] = ['未进入 stop'];
-    const result = await feature.stopAndThen('s1', async () => {
-      // 撤回取的是「停止那一刻」的残留（stop 之前不清队列）
-      atStopTime = feature.view('s1').map((x) => x.text);
-      return true;
-    });
+    const recalled = feature.recall('s1');
 
-    expect(result).toBe(true);
-    expect(atStopTime).toEqual(['排队的输入']);
+    expect(recalled).toBe(1);
     expect(feature.view('s1')).toEqual([]);
     expect(recalls(posts)).toEqual([
       { sid: 's1', msg: { type: 'prefill_input', text: '排队的输入', append: true } },
     ]);
   });
 
-  it('停止前无排队 → 不发回填消息（空则无消息）', async () => {
+  it('无排队 → 撤回 0 条、不发回填消息（空则无消息）', () => {
     const { feature, posts } = makeFeature();
-    await feature.stopAndThen('s1', async () => true);
+    expect(feature.recall('s1')).toBe(0);
     expect(recalls(posts)).toEqual([]);
   });
 
-  it('时序：stop 完成 → 快照 → 回填（不抢在信号帧/快照前面）', async () => {
+  it('时序：快照 → 回填（投影先、回填后，避免同帧「条还在 + 框里也有」）', () => {
     const { feature, order } = makeFeature();
     feature.enqueue('s1', { text: 'x' });
     order.length = 0; // 入队自己也推一次投影，与本用例无关
-    await feature.stopAndThen('s1', async () => {
-      order.push('stop');
-      return true;
-    });
-    expect(order).toEqual(['stop', 'snapshot', 'recall']);
+    feature.recall('s1');
+    expect(order).toEqual(['snapshot', 'recall']);
   });
 
-  it('回填按目标会话定向（停后台会话只投给该会话）', async () => {
+  it('回填按目标会话定向（撤后台会话只投给该会话）', () => {
     const { feature, posts } = makeFeature();
     feature.enqueue('bg', { text: '后台那条' });
-    await feature.stopAndThen('bg', async () => true);
+    feature.recall('bg');
     expect(recalls(posts).map((p) => p.sid)).toEqual(['bg']);
     expect(feature.view('bg')).toEqual([]);
   });
@@ -138,24 +129,24 @@ describe('queuedInputFeature · 停止撤回（A9）', () => {
 });
 
 describe('queuedInputFeature · 生命周期（A6-d / A9 投递边界）', () => {
-  it('无视图会话被停止 → 文本进该会话草稿，不投 prefill（没有落笔处就不假装有）', async () => {
+  it('无视图会话被撤回 → 文本进该会话草稿，不投 prefill（没有落笔处就不假装有）', () => {
     const drafts: { sid: string; text: string }[] = [];
     const { feature, posts } = makeFeature({ mayShow: () => false, drafts });
     feature.enqueue('bg', { text: '后台排的那条' });
 
-    await feature.stopAndThen('bg', async () => true);
+    feature.recall('bg');
 
     expect(recalls(posts)).toHaveLength(0); // 不投递到任何视图
     expect(drafts).toEqual([{ sid: 'bg', text: '后台排的那条' }]);
     expect(feature.view('bg')).toEqual([]);
   });
 
-  it('有视图会话被停止 → 仍走 prefill 回填，不写草稿（双通道不重叠）', async () => {
+  it('有视图会话被撤回 → 仍走 prefill 回填，不写草稿（双通道不重叠）', () => {
     const drafts: { sid: string; text: string }[] = [];
     const { feature, posts } = makeFeature({ mayShow: () => true, drafts });
     feature.enqueue('s1', { text: '看得见的那条' });
 
-    await feature.stopAndThen('s1', async () => true);
+    feature.recall('s1');
 
     expect(recalls(posts)).toHaveLength(1);
     expect(drafts).toEqual([]);

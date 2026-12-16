@@ -78,8 +78,17 @@ export interface QueuedInputFeature {
     msg: { action: 'remove' | 'supplement' | 'clear'; index?: number },
     sessionId?: string,
   ) => void;
-  /** 停止：撤回排队文本回输入框，再走宿主停止逻辑（面板 handleStop 只转发本方法） */
-  stopAndThen: (sessionId: string, stop: () => Promise<boolean>) => Promise<boolean>;
+  /**
+   * 撤回该会话全部排队文本（A9 唯一落点：有视图回填输入框 / 无视图转草稿）
+   *
+   * 只做「清队列 + 投影 + 回填」，**不含任何停止动作**——停止归运行控制域
+   * `handleStop`，它在 abort 之后调用本方法。此前 `stopAndThen` 把两件事合成
+   * 面板专用编排，四条非面板入口（手机 / 主控 / 子会话 / 桥）绕不过去 ⇒ 停止
+   * 之后队列仍在，等下一次正常收场被 drain 自动发出（`STOP-QUEUE-RECALL-1`）。
+   *
+   * @returns 撤回条数（0 = 无排队项）
+   */
+  recall: (sessionId: string) => number;
   /**
    * 停用 / 归档：把排队文本并入草稿（A6-d）
    *
@@ -227,23 +236,15 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
       queue.removeAt(sid, msg.index);
       deps.syncProjection(sid);
     },
-    stopAndThen: async (sid, stop) => {
-      // 顺序契约：内核插话的停止路径会发 `pending_discarded` 信号，webview 按
-      // 「信号帧 → 快照帧」成对消耗。若先在这里 syncProjection（推 turn_update 快照），
-      // 快照就跑到信号前面，丢弃缓冲吃不到信号 → 表现为「撤回条目又冒出来」（实测回归）。
-      // 故先执行 stop（信号先发），再清本队列并推最终快照（快照后发）。
-      const result = await stop();
-      // A9 撤回语义：停止叫停一切没错，但**已提交的排队输入不是垃圾**——clear 的返回值
-      // 就是被清文本（先读后变由 `queue.clear` 自身保证），原路回填输入框，绝不静默吞。
-      // 回填消息排在快照之后：先撤条、再见到字，避免同帧「条还在 + 框里也有」的重复观感。
+    recall: (sid) => {
+      // 顺序契约（与旧 `stopAndThen` 同构）：调用方已同步先发 abort / 丢弃信号，
+      // 这里再 clear + 投影 + 回填。若先推投影，快照会跑到信号前面，webview 丢弃
+      // 缓冲吃不到信号 ⇒ 表现为「撤回条目又冒出来」（实测回归）。
+      // 回填消息排在快照之后：先撤条、再见到字，避免同帧「条还在 + 框里也有」。
       const recalled = queue.clear(sid);
       deps.syncProjection(sid);
-      if (recalled.length > 0) {
-        // 回填消息排在快照之后：先撤条、再见到字，避免同帧「条还在 + 框里也有」的重复观感。
-        // 落点二选一（有视图回填 / 无视图转草稿）收在 recallText 一处。
-        recallText(sid, recalled.join('\n'));
-      }
-      return result;
+      if (recalled.length > 0) recallText(sid, recalled.join('\n'));
+      return recalled.length;
     },
     flushToDrafts: (sessionId) => {
       // 停用 = 全部会话；归档 = 该会话。只搬文本，不依赖任何视图。

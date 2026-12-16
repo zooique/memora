@@ -2158,8 +2158,9 @@ export type ExtensionToWebviewMessage =
    *   用它把被停止清掉的排队文本原路送回。之所以复用本通道而非新开一条：落点完全相同
    *   （都是"把宿主手里的文本放进输入框"），差别只在覆盖语义，属同操作的两种 mode；
    *   协议通道计数已贴治理阈值，不为一个布尔再开一条通道（见 protocolGuard 沿革）。
-   *   清队列的点在宿主（`queuedInputFeature.stopAndThen`），停止可由面板 / 手机 / 主控 /
-   *   工具任一入口发起 ⇒ 只有宿主知道"这次撤回了哪条"，故由宿主推、webview 只回填。
+   *   清队列的点在宿主（`queuedInputFeature.recall`，由运行控制域 `handleStop` 在 abort
+   *   之后调用），停止可由面板 / 手机 / 主控 / 工具任一入口发起 ⇒ 只有宿主知道"这次撤回了
+   *   哪条"，故由宿主推、webview 只回填。
    */
   | { type: 'prefill_input'; text: string; append?: boolean }
   /**

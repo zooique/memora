@@ -502,6 +502,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         type: 'pending_discarded',
         items: [...items],
       }),
+    recallQueued: (sid) => this._queueFeature.recall(sid),
     onUserStopped: (_agent, roundId, sessionId) => {
       this._hostedNotifier.notePausedStop(sessionId, roundId);
       // ↓ P1 新增：托管 Worker 会话被用户停止 → workStatus='failed'（helper 抽离）
@@ -3316,13 +3317,12 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   /**
    * 停止生成 —— 实现已按 op 组外置到 `chatRunControlOps.ts`（B9-D-6）
    *
-   * 三种运行态（thinking / paused / done）的分支与「paused 必须以中断收场」的理由都在该模块内
-   * （ADR-044 决策 3）；本处只留转发口（一行式字段，省下的行数留给面板既有注释）。
+   * 三种运行态（thinking / paused / done）的分支、「撤回排队」与「paused 必须以中断收场」
+   * 的理由都在该模块内（ADR-044 决策 3）。这里只是转发口、**不再包一层撤回**：
+   * 面板包一层时，只有面板入口走得到它，手机 / 主控 / 子会话 / 桥全部绕过
+   * （`STOP-QUEUE-RECALL-1`）——撤回已下沉进 `handleStop` 的 finally。
    */
-  private readonly handleStop = (sessionId?: string) =>
-    this._queueFeature.stopAndThen(sessionId ?? this._currentSessionId, () =>
-      this._runOps.handleStop(sessionId),
-    );
+  private readonly handleStop = (sessionId?: string) => this._runOps.handleStop(sessionId);
 
   // 插话丢弃信号发点已内联到 dispatchPendingQueueAction 接线处：载荷 = 先读后丢取得的
   // 文本（发点不重查队列，避免竞态发错内容）；发帧后必须紧跟 sync（信号帧 → 快照帧成对）。

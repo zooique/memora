@@ -98,6 +98,15 @@ export interface ChatRunControlOpsDeps {
   /** 丢弃排队插话的可见信号（先读后丢，由面板提供；带 `sessionId` 时投给该会话的视图） */
   postPendingDiscarded: (items: readonly string[], sessionId?: string) => void;
   /**
+   * 撤回该会话的排队输入（A9；实现 = `queuedInputFeature.recall`，本域只调用不实现）
+   *
+   * 为什么由本域调用而不是面板包装：手机 / 主控 / 子会话 / 桥四条入口都直连
+   * `handleStop`，面板层的包装它们绕不过去（`STOP-QUEUE-RECALL-1`）。
+   * 调用时机与顺序见 `handleStop` 的 finally 尾注；值类型返回被丢弃是有意的——
+   * 撤回条数不影响停止三态结果（远程桥只映射「是否停到活」）。
+   */
+  recallQueued?: (sessionId: string) => void;
+  /**
    * paused 态停止已收场后的回调（本切片：托管子会话中断通知）
    *
    * `roundId` 由本域在 `abandonOnStop()` **之前**取好——内核收场后当前轮标识可能已变，
@@ -241,60 +250,77 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
       const ask = deps.askFor(targetId);
       // 界面副作用按目标会话投递；单份长度缓存只对当前显示会话刷新（见下）
       const visible = targetId === deps.currentSessionId();
-      // thinking 态：已有路径
-      if (runtime.streaming && runtime.abortController) {
-        runtime.abortController.abort();
-        return true;
-      }
-      // paused 态：收场 + 彻底放弃暂停检查点（对称 pause 语义）
-      const agent = deps.getAgent(targetId);
-      if (agent?.sessionManager?.status === 'paused') {
-        // 先读后弃：abandonTurn 协同清理排队插话（内核 agent.ts 单点），
-        // 被弃条目 = 丢弃（蒸发不落盘）→ 必须发丢弃信号，否则 webview diff 误判「消费」误上屏
-        const before = agent.getPendingInterjections?.() ?? [];
-        const hadAsk = ask.pendingQuestions().length > 0;
-        // 轮 id 必须在 abandon 之前取（收场后当前轮标识可能已变，见 onUserStopped 注释）。
-        // 这是**实时读实例**，不是清单快照——避免拿过期轮去停一个已经收场的轮。
-        const roundId = agent.currentRoundId();
-        // ask 域先清宿主镜像 + 逐条透出「未回答」行（与盘面同文案、同题身份），再走内核收场
-        const checkpointDiscarded = await ask.abandonOnStop();
-        if (visible) {
-          // 轮级收场必发：paused 态没有活跃流，runFlow 收尾不会发 interrupted——漏了这一条，
-          // ask 挂起前建的续接骨架（D3 既定形态）就永不收场，留下带角色名头的「等待输入」
-          // 空壳（2026-11-22 真机「一轮里两个角色名」正是此因）。顺序与 thinking 态停止同构：
-          // 先轮级收场（finalize + 底栏「用户中断」），再切骨架显隐。
-          deps.post({ type: 'interrupted', roundId }, targetId);
-          deps.post({ type: 'status', state: 'done' }, targetId);
+      // paused 分支的相位快照要排到本方法统一收尾里（见 finally 尾注），先记下相位
+      let pauseSettled = false;
+      try {
+        // thinking 态：已有路径（abort 同步先发，撤回与快照在 finally）
+        if (runtime.streaming && runtime.abortController) {
+          runtime.abortController.abort();
+          return true;
         }
-        if (checkpointDiscarded) {
-          // 有提问时已由 ask 域给出「N 个提问未回答」，此处只补纯暂停态的旧提示
-          if (!hadAsk) {
-            deps.post(
-              {
-                type: 'notice',
-                level: 'info',
-                message: vscode.l10n.t('Stopped; the pause checkpoint has been cleared'),
-              },
-              targetId,
-            );
+        // paused 态：收场 + 彻底放弃暂停检查点（对称 pause 语义）
+        const agent = deps.getAgent(targetId);
+        if (agent?.sessionManager?.status === 'paused') {
+          // 先读后弃：abandonTurn 协同清理排队插话（内核 agent.ts 单点），
+          // 被弃条目 = 丢弃（蒸发不落盘）→ 必须发丢弃信号，否则 webview diff 误判「消费」误上屏
+          const before = agent.getPendingInterjections?.() ?? [];
+          const hadAsk = ask.pendingQuestions().length > 0;
+          // 轮 id 必须在 abandon 之前取（收场后当前轮标识可能已变，见 onUserStopped 注释）。
+          // 这是**实时读实例**，不是清单快照——避免拿过期轮去停一个已经收场的轮。
+          const roundId = agent.currentRoundId();
+          // ask 域先清宿主镜像 + 逐条透出「未回答」行（与盘面同文案、同题身份），再走内核收场
+          const checkpointDiscarded = await ask.abandonOnStop();
+          if (visible) {
+            // 轮级收场必发：paused 态没有活跃流，runFlow 收尾不会发 interrupted——漏了这一条，
+            // ask 挂起前建的续接骨架（D3 既定形态）就永不收场，留下带角色名头的「等待输入」
+            // 空壳（2026-11-22 真机「一轮里两个角色名」正是此因）。顺序与 thinking 态停止同构：
+            // 先轮级收场（finalize + 底栏「用户中断」），再切骨架显隐。
+            deps.post({ type: 'interrupted', roundId }, targetId);
+            deps.post({ type: 'status', state: 'done' }, targetId);
           }
-          if (before.length > 0) {
-            deps.postPendingDiscarded([...before], targetId);
+          if (checkpointDiscarded) {
+            // 有提问时已由 ask 域给出「N 个提问未回答」，此处只补纯暂停态的旧提示
+            if (!hadAsk) {
+              deps.post(
+                {
+                  type: 'notice',
+                  level: 'info',
+                  message: vscode.l10n.t('Stopped; the pause checkpoint has been cleared'),
+                },
+                targetId,
+              );
+            }
+            if (before.length > 0) {
+              deps.postPendingDiscarded([...before], targetId);
+            }
           }
+          // 收场完成后再通知（失败/异常由调用方自己兜，本域不吞）：此时盘上是 interrupted；
+          // 通知对象是**被停的那个会话**（创建者通知按会话归属，不能读当前显示会话）
+          deps.onUserStopped?.(agent, roundId, targetId);
+          pauseSettled = true;
+          return true;
         }
-        // 相位无条件重投影（force 绕长度守卫）：① 排在丢弃信号**之后**——FIFO 契约要求
-        // 「信号先于新快照」；② 无条件——队列本就为空或未弃检查点时长度不变，守卫会吞掉这一帧，
-        // 而 `_turnState` 是快照、不重算就停在 waiting/ask ⇒ 下一条输入被当成「回答死提问」
-        // 由内核内存消费、不落盘（用户输入凭空蒸发）。
-        // 宿主长度缓存只有侧栏一份：显示会话走 syncPendingQueue，后台（助手窗）走按会话投影。
-        if (visible) deps.syncPendingQueue(true);
-        else deps.postTurnUpdate(targetId);
-        // 收场完成后再通知（失败/异常由调用方自己兜，本域不吞）：此时盘上是 interrupted；
-        // 通知对象是**被停的那个会话**（创建者通知按会话归属，不能读当前显示会话）
-        deps.onUserStopped?.(agent, roundId, targetId);
-        return true;
+        return false;
+      } finally {
+        // 尾部统一收尾（顺序不可倒，两条都排在 try 内所有帧之后）：
+        // ① **撤回排队（A9）无条件执行**——已收场 / 无流也撤。旧面板编排
+        //    `stopAndThen` 不判 `stop()` 返回值即 clear，语义必须原样保留；不撤则队列
+        //    留内存，等该会话下一次正常收场被 drain 自动发出（STOP-QUEUE-RECALL-1）。
+        //    此刻 abort 已同步发出、界面收场是异步的 ⇒ 撤回稳落在收场快照之前。
+        //    本域不实现撤回（真源 = `queuedInputFeature.recall`），只调用注入的闭包；
+        //    ⚠️ recall 不得回调 `stop`，否则形成「停止 → 撤回 → 停止」环。
+        // ② paused 的相位快照排在撤回**之后**：若排在前面，`_turnState` 快照会带着
+        //    已撤回条目（webview 同帧「条还在 + 框里也有」）。重投影仍**无条件**：
+        //    队列本空时长度不变，守卫会吞掉这一帧，而 `_turnState` 不重算就停在
+        //    waiting/ask ⇒ 下一条输入被当成「回答死提问」由内核内存消费、不落盘。
+        //    丢弃信号（pending_discarded）已在 try 内先发，契约「信号帧 → 快照帧」不变。
+        deps.recallQueued?.(targetId);
+        if (pauseSettled) {
+          // 宿主长度缓存只有侧栏一份：显示会话走 syncPendingQueue，后台（助手窗）走按会话投影
+          if (visible) deps.syncPendingQueue(true);
+          else deps.postTurnUpdate(targetId);
+        }
       }
-      return false;
     },
 
     /**

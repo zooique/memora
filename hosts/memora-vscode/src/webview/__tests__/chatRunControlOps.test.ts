@@ -67,6 +67,7 @@ function makeOps(overrides: Partial<ChatRunControlOpsDeps> = {}): {
     discarded: ReturnType<typeof vi.fn>;
     turnUpdate: ReturnType<typeof vi.fn>;
     runFlow: ReturnType<typeof vi.fn>;
+    recall: ReturnType<typeof vi.fn>;
   };
 } {
   const calls = {
@@ -76,6 +77,7 @@ function makeOps(overrides: Partial<ChatRunControlOpsDeps> = {}): {
     discarded: vi.fn(),
     turnUpdate: vi.fn(),
     runFlow: vi.fn(async () => undefined),
+    recall: vi.fn(),
   };
   const ops = createChatRunControlOps({
     post: calls.post,
@@ -89,6 +91,7 @@ function makeOps(overrides: Partial<ChatRunControlOpsDeps> = {}): {
     runFlow: calls.runFlow,
     syncPendingQueue: calls.sync,
     postPendingDiscarded: calls.discarded,
+    recallQueued: calls.recall,
     onUserStopped: calls.stopped,
     ...overrides,
   });
@@ -640,5 +643,45 @@ describe('完成门入口 — maybeWakeDispatchRepair 判据输入合并', () =>
   it('两边都无回执 ⇒ 起一轮补派检查', () => {
     const { calls } = run([], []);
     expect(calls.runFlow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('handleStop — 排队撤回（A9 下沉，STOP-QUEUE-RECALL-1）', () => {
+  it('thinking 态：abort 先发、撤回后发（信号帧先于快照）', async () => {
+    const order: string[] = [];
+    const controller = new AbortController();
+    controller.signal.addEventListener('abort', () => order.push('abort'));
+    const { ops } = makeOps({
+      runtimeFor: (sid) =>
+        sid === CURRENT ? { streaming: true, abortController: controller } : { streaming: false },
+      recallQueued: () => order.push('recall'),
+    });
+
+    await expect(ops.handleStop()).resolves.toBe(true);
+
+    expect(order).toEqual(['abort', 'recall']);
+  });
+
+  it('已收场 / 无流：仍撤回排队（无条件，不判 stopped 真假）', async () => {
+    const recalled: string[] = [];
+    const { ops } = makeOps({ recallQueued: (sid) => recalled.push(sid) });
+
+    await expect(ops.handleStop(BACKGROUND)).resolves.toBe(false);
+
+    expect(recalled).toEqual([BACKGROUND]);
+  });
+
+  it('paused 态：撤回排在相位快照之前，丢弃信号仍先发', async () => {
+    const order: string[] = [];
+    const { ops } = makeOps({
+      getAgent: () => fakeAgent('paused', 'round-1', ['排队插话']),
+      recallQueued: () => order.push('recall'),
+      syncPendingQueue: () => order.push('sync'),
+      postPendingDiscarded: () => order.push('discarded'),
+    });
+
+    await expect(ops.handleStop()).resolves.toBe(true);
+
+    expect(order).toEqual(['discarded', 'recall', 'sync']);
   });
 });
