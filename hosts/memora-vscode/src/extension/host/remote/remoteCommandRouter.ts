@@ -191,6 +191,19 @@ export interface DraftSetCommand {
   readonly baseRevision: number;
 }
 
+/**
+ * 排队队列编辑命令（`remove_pending_item` / `clear_pending_queue`，S3 · 2026-12-16）
+ *
+ * 与 `stop` 分开：它**不改运行态**（不停轮、不回填输入框），只改「下一次收场要发什么」；
+ * 也不走 `handleInput`（队列不是输入消息的落点）。
+ *
+ * `index` 是**位置**（0-based，对应当前投影里 `queuedInputs` 的下标）。不用
+ * `QueuedInputView.id`——那是会话内递增序号，跨设备读到的旧 id 必然错位（S1 已踩过）。
+ */
+export type QueueEditCommand =
+  | { readonly kind: 'remove_pending_item'; readonly index: number }
+  | { readonly kind: 'clear_pending_queue' };
+
 /** 草稿写入的宿主端口（实现必须就是面板 `composerDrafts.acceptAt`，不另建第二条写链） */
 export interface RemoteDraftPorts {
   /** 会话是否存在且已装配（定址判据的唯一来源，与其他路由同一份） */
@@ -233,6 +246,48 @@ export function routeDraftSet(
   return accept(sessionId, command.text, command.baseRevision) === 'ok'
     ? { ok: true }
     : { ok: false, code: REMOTE_COMMAND_CODES.DRAFT_CONFLICT };
+}
+
+/** 队列编辑的宿主端口（实现必须就是面板队列特性，不另建第二条队列链） */
+export interface RemoteQueuePorts {
+  /** 会话是否存在且已装配（定址判据的唯一来源，与其他路由同一份） */
+  hasSession: (sessionId: string) => boolean;
+  /** 该会话当前相位（两条队列编辑列恒放行，查表只为不绕过真值表这张唯一判据） */
+  phaseOf: (sessionId: string) => RemotePhase;
+  /**
+   * 改队列形状；`false` = 位置越界（该条已不在队列，桥映射为 `stale_phase`）
+   *
+   * 可选：未注入 = 本窗口还没接队列编辑面，按 `forbidden` 如实拒绝（fail-closed，
+   * 与 `pause` 同款：相位放行过但没有落点，静默成功会让手机以为条目已撤）。
+   */
+  queueEdit?: (sessionId: string, op: { action: 'remove' | 'clear'; index?: number }) => boolean;
+}
+
+/**
+ * 路由一条队列编辑命令
+ *
+ * 三段与 `routeDraftSet` 同构（定址 → 查相位表 → 落到专有执行面）。差别在最后一段的
+ * 失败码：**位置越界**用 `stale_phase`——手机据此重拉快照（那条已被另一台设备撤走
+ * 或已被 drain 发出去），而不是重发同一帧（重发只会再越界一次）。
+ */
+export function routeQueueEdit(
+  command: QueueEditCommand,
+  sessionId: string,
+  ports: RemoteQueuePorts,
+): RemoteCommandDecision {
+  if (!ports.hasSession(sessionId)) {
+    return { ok: false, code: REMOTE_COMMAND_CODES.NO_SESSION };
+  }
+  const verdict = evaluateRemoteCommand(command.kind, ports.phaseOf(sessionId));
+  if (!verdict.allow) return { ok: false, code: verdict.code };
+  const edit = ports.queueEdit;
+  // 未接线：如实拒绝（相位放行过但本窗口没有落点）
+  if (!edit) return { ok: false, code: REMOTE_COMMAND_CODES.FORBIDDEN };
+  const applied =
+    command.kind === 'clear_pending_queue'
+      ? edit(sessionId, { action: 'clear' })
+      : edit(sessionId, { action: 'remove', index: command.index });
+  return applied ? { ok: true } : { ok: false, code: REMOTE_COMMAND_CODES.STALE_PHASE };
 }
 
 /**

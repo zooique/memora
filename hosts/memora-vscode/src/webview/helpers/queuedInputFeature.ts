@@ -54,8 +54,24 @@ export interface QueueFeatureDeps {
   syncProjection: (sessionId: string) => void;
 }
 
+/**
+ * 远端队列编辑操作（S3）
+ *
+ * 刻意**不含** `supplement`：那是「把这条改成现在就写进当前轮」，会驱动一轮发送，
+ * 属 PC 交互。远端只能改队列形状（撤一条 / 清空），不能借一条远端命令替用户开轮。
+ */
+export type QueueOp = { action: 'remove' | 'clear'; index?: number };
+
 /** 默认档排队 feature 外露面（面板只经此调用，不直接摸队列对象） */
 export interface QueuedInputFeature {
+  /**
+   * 远端队列编辑窄口（`remove_pending_item` / `clear_pending_queue` 的落点）
+   *
+   * 与 {@link onQueuedMessage} 分开：后者是 webview 上行入口（含 supplement 与 side effects 的
+   * 一轮发送），这里只动队列 + 推投影。
+   * @returns `true` = 已生效（清空空队列按幂等算成功）；`false` = 位置越界（桥映射 `stale_phase`）
+   */
+  queueOp: (sessionId: string, op: QueueOp) => boolean;
   isRunActive: (sessionId: string) => boolean;
   /**
    * 入队（上限 1 条，A8）：返回 false = 已有排队项、本条未入队（调用方须给可见提示）
@@ -202,6 +218,19 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
     }
   };
   return {
+    queueOp: (sid, op) => {
+      if (op.action === 'clear') {
+        queue.clear(sid);
+        deps.syncProjection(sid);
+        return true;
+      }
+      // 位置定址（不用 `QueuedInputView.id`：那是会话内递增序号，跨设备读到的旧 id 必然错位）
+      const items = queue.snapshot(sid);
+      if (op.index === undefined || op.index < 0 || op.index >= items.length) return false;
+      queue.removeAt(sid, op.index);
+      deps.syncProjection(sid);
+      return true;
+    },
     isRunActive: (sid) => {
       const runtime = deps.runtimeFor(sid);
       return runtime.streaming && runtime.abortController !== undefined;

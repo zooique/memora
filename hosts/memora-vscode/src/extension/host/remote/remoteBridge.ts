@@ -26,9 +26,9 @@
  *     （落 `ConfirmCoordinator.answerFor`，M3 审批裁决）、`stop`（落运行控制域 `handleStop`）、
  *     `interject`（落运行控制域插话执行面，下一 step 边界消费）与 `draft_set`
  *     （落面板 `composerDrafts.acceptAt`，S2 草稿单写）；
- *     其余三条（`pause` / `remove_pending_item` / `clear_pending_queue`）
- *     虽在档位表内，但宿主尚无按 sid 的落点 ⇒ 一律回 `forbidden`
- *     （**未接入**，不是相位/档位拒绝）；
+ *     只剩 `pause` 未接入（档位表内允许，但宿主尚无按 sid 的暂停落点）⇒ 回 `forbidden`；
+ *     `remove_pending_item` / `clear_pending_queue` 已随 S3 接入（落面板队列特性 `queueOp`，
+ *     位置定址、位置越界回 `stale_phase`）；
  *   - 命令执行段本身外置在 `remoteCommandSurface`（本文件只留薄委托与连接态收窄）。
  *   - 会话生命周期：ctl 帧 `session_create`（跨会话，不属 `cmd.kind`）已接入，与 `send` 同档，
  *     落宿主 `chatPanel.createSession(..., { background: true })`，回 `session_created{rid,sid,title,role?}`；
@@ -197,6 +197,14 @@ export interface RemoteBridgePorts {
    * 既有替身不必为一个新命令集体补字段。
    */
   acceptDraft?: (sessionId: string, text: string, baseRevision: number) => 'ok' | 'conflict';
+  /**
+   * 改该会话排队队列（`remove_pending_item` / `clear_pending_queue` 的落点，S3）
+   *
+   * 实现必须就是面板队列特性的 `queueOp`（同一位置定址、同一 `syncProjection`），
+   * **不另造第二条队列链**；`false` = 位置越界，桥映射为 `stale_phase`。
+   * 可选：未注入时两条命令回 `forbidden`（fail-closed，与 `acceptDraft` 同款）。
+   */
+  queueEdit?: (sessionId: string, op: { action: 'remove' | 'clear'; index?: number }) => boolean;
   /**
    * 该会话在途审批快照（`count` 角标用；`requestId`/`label` 订阅补发用）
    *
@@ -1181,6 +1189,7 @@ export class RemoteBridge {
       stopSession: (id) => this.ports.stopSession(id),
       interjectSession: (id, text) => this.ports.interjectSession(id, text),
       acceptDraft: this.ports.acceptDraft,
+      queueEdit: this.ports.queueEdit,
       ingestRemoteImages: this.ports.ingestRemoteImages,
       answerConfirm: (id, requestId, approved) => this.ports.answerConfirm(id, requestId, approved),
       deliverInput: (id, input) => this.ports.deliverInput(id, input),

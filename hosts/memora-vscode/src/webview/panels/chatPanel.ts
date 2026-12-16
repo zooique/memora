@@ -240,11 +240,7 @@ import { HostedSessionNotifier } from '../helpers/hostedSessionNotice.js';
 import { settleHostedFlow } from '../helpers/hostedFlowSettlement.js';
 // 驱动权读盘判据（取代内存 agentDriven 集合，见 HOSTED-ROUND-ORIGIN-1）
 import { makeAgentDrivenCheck, makeUserTakingOverCheck } from '../helpers/sessionDrivePorts.js';
-import {
-  noteBlockedOnAsk,
-  noteSyncError,
-  noteUserStopped,
-} from '../helpers/hostedWorkStatus.js';
+import { noteBlockedOnAsk, noteSyncError, noteUserStopped } from '../helpers/hostedWorkStatus.js';
 // 记忆软删域（B9-D-5 按 op 组外置）：单条反馈删除 + 会话删除联动软删，同一套降级口径
 import { createChatMemoryOps } from './chatMemoryOps.js';
 // 运行控制域（B9-D-6 按 op 组外置）：停止 / 暂停 toggle / 恢复，共用会话级运行态与 ask 协调器
@@ -254,10 +250,7 @@ import { createQueueFeatureFor } from '../helpers/queuedInputFeature.js';
 // 摘要解锁门（收场段同域外置）：竞速 / 对称解绑 / 失败出口的判据单点在 helper
 import { armSummaryDoneGate } from '../helpers/summaryDoneGate.js';
 // 流尾成功态：盘面 Round.status 优先，盘面缺失才用 abort/paused/done.failed 兜底
-import {
-  finishFlowPresentation,
-  isSettledFlowSuccessful,
-} from '../helpers/roundSettlement.js';
+import { finishFlowPresentation, isSettledFlowSuccessful } from '../helpers/roundSettlement.js';
 // 补充按钮可用性（A3/A5/A7）：终态判据复用内核 isRoundSettled，webview 只读布尔
 import { canSupplementNow } from '../helpers/supplementAvailability.js';
 import {
@@ -483,6 +476,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 视图已销毁也照常工作（不碰 webview，只写 workspaceState）。
    */
   readonly flushQueuedInputsToDrafts = (): number => this._queueFeature.flushToDrafts();
+  /** 队列编辑窄口（远端单条撤回 / 清空）：面板不留实现，直接取既有 feature 的方法值 */
+  readonly queueOp = this._queueFeature.queueOp;
   /** 运行控制域（B9-D-6 外置）：停止 / 暂停 toggle / 恢复（不做相位裁决，裁决在 handleInput） */
   private readonly _runOps = createChatRunControlOps({
     // 带会话 id ⇒ 按该会话路由（助手窗停止 / 暂停的反馈进助手窗）；缺省 = 侧栏当前会话
@@ -1491,7 +1486,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
             message: l10n.t('Cleared {0} pending message(s)', count),
           }),
         postDiscarded: (items) =>
-          this.postToSession(this._currentSessionId, { type: 'pending_discarded', items: [...items] }),
+          this.postToSession(this._currentSessionId, {
+            type: 'pending_discarded',
+            items: [...items],
+          }),
         sync: () => this.syncPendingQueue(),
       });
     } else if (msg.type === 'queued_input') {
@@ -3919,7 +3917,12 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 预算可视化：推送上下文占用快照（输入区常驻指示器，脱离 showMetrics 独立常驻）
     this.postContextOccupancy();
     // 默认档：终态收场后自动发排队下一条（非终态不发 / 撞 busy 保留文本，见 feature）
-    void this._queueFeature.drain(sessionId, settledRound?.status, controller.signal.aborted, pausedOnPurpose);
+    void this._queueFeature.drain(
+      sessionId,
+      settledRound?.status,
+      controller.signal.aborted,
+      pausedOnPurpose,
+    );
     // 面板在流期间被销毁过：全部落盘写完才归还会话锁（本方法最末）
     this._lockFinalizer.onStreamEnd(sessionId);
   }

@@ -13,6 +13,7 @@ import type {
   ConfirmAnswerCommand,
   DraftSetCommand,
   InterjectCommand,
+  QueueEditCommand,
   RemoteInputCommand,
   StopCommand,
 } from './remoteCommandRouter.js';
@@ -31,6 +32,7 @@ export type ParsedCommand =
   | InterjectCommand
   | StopCommand
   | DraftSetCommand
+  | QueueEditCommand
   | 'malformed'
   | undefined;
 
@@ -84,6 +86,18 @@ function readDraftSet(payload: unknown): { text: string; baseRevision: number } 
 }
 
 /**
+ * 从载荷取队列条目的位置（S3 单条撤回）
+ *
+ * 必须是**非负整数**：小数 / 负数 / 字符串都按写坏处理——位置不是「值」而是「下标」，
+ * 容错解析（如 `Math.floor`）只会让「撤第 1.5 条」这种帧看起来可执行，实际落空。
+ */
+function readQueueIndex(payload: unknown): number | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const index = (payload as { index?: unknown }).index;
+  return typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index : undefined;
+}
+
+/**
  * 把上行命令解析成本切片执行面的命令（§6.6 的载荷形状）
  *
  * @param kind    命令名（已过档位门）
@@ -126,8 +140,16 @@ export function parseCommand(kind: RemoteCommand, payload: unknown): ParsedComma
         ? 'malformed'
         : { kind: 'draft_set', text: draft.text, baseRevision: draft.baseRevision };
     }
+    case 'remove_pending_item': {
+      const index = readQueueIndex(payload);
+      // 缺 index / 类型错 ⇒ 写坏（不是「撤全部」：那条路是 clear_pending_queue）
+      return index === undefined ? 'malformed' : { kind: 'remove_pending_item', index };
+    }
+    case 'clear_pending_queue':
+      // 清空无业务载荷：p 一律忽略（不让手机用载荷表达「清哪几条」）
+      return { kind: 'clear_pending_queue' };
     default:
-      // 其余三条本切片没有按 sid 的宿主落点（pause / remove_pending_item / clear_pending_queue），故未接入
+      // 只剩 `pause`：真值表放行，但宿主尚无按 sid 的暂停落点，故未接入
       return undefined;
   }
 }

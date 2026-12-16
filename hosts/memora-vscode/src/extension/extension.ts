@@ -847,6 +847,10 @@ export function activate(context: vscode.ExtensionContext): void {
       agentRegistry.get(sessionId)
         ? chatProvider.hostedRunControl.interjectInput(sessionId, text)
         : ('not-here' as const),
+    // 手机改排队队列（S3 单条撤回 / 清空）：落面板队列特性 `queueOp`（同一位置定址、
+    // 同一 syncProjection）。不回填输入框、不停轮——那是 stop 的活，两条链不许混。
+    queueEdit: (sessionId: string, op: { action: 'remove' | 'clear'; index?: number }) =>
+      chatProvider.queueOp(sessionId, op),
   };
   /** 桥实例变化后统一重接推送口；停桥必须清掉旧闭包，不能让已关闭实例留在回调链上 */
   const attachRemoteBridgeCallbacks = (): void => {

@@ -2603,3 +2603,94 @@ describe('RemoteBridge — 草稿单写（S2）', () => {
     await client.waitClosed();
   });
 });
+
+describe('RemoteBridge — 队列编辑（S3）', () => {
+  /** 同 S2：回环档除 answer 外一律 forbidden，故开一条 send 档 LAN 连接并订阅 s1 */
+  async function openSub(ports: RemoteBridgePorts): Promise<{ client: TestClient }> {
+    const { security } = makeSecurity({ tier: 'send' });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+    return { client };
+  }
+
+  it('remove_pending_item 落 queueEdit（位置原样），并回推该会话', async () => {
+    const calls: Array<{ sid: string; action: string; index?: number }> = [];
+    const { ports } = makePorts({
+      queueEdit: (sid, op) => {
+        calls.push({ sid, action: op.action, index: op.index });
+        return true;
+      },
+    });
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'q-1',
+      sid: 's1',
+      kind: 'remove_pending_item',
+      p: { index: 1 },
+    });
+    const evt = await client.next<{ t: string }>();
+    expect(evt.t).toBe('evt');
+    expect(calls).toEqual([{ sid: 's1', action: 'remove', index: 1 }]);
+  });
+
+  it('clear_pending_queue → action clear，不带 index', async () => {
+    const calls: Array<{ action: string; index?: number }> = [];
+    const { ports } = makePorts({
+      queueEdit: (_sid, op) => {
+        calls.push({ action: op.action, index: op.index });
+        return true;
+      },
+    });
+    const { client } = await openSub(ports);
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'q-2', sid: 's1', kind: 'clear_pending_queue', p: {} });
+    const evt = await client.next<{ t: string }>();
+    expect(evt.t).toBe('evt');
+    expect(calls).toEqual([{ action: 'clear', index: undefined }]);
+  });
+
+  it('位置越界（宿主回 false）→ err stale_phase：不静默当已撤', async () => {
+    const { ports } = makePorts({ queueEdit: () => false });
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'q-3',
+      sid: 's1',
+      kind: 'remove_pending_item',
+      p: { index: 9 },
+    });
+    const err = await client.next<{ t: string; code: string; rid: string }>();
+    expect(err.t).toBe('err');
+    expect(err.code).toBe('stale_phase');
+    expect(err.rid).toBe('q-3');
+  });
+
+  it('未注入 queueEdit → err forbidden（fail-closed，与 pause 同款）', async () => {
+    const { ports } = makePorts();
+    const { client } = await openSub(ports);
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'q-4', sid: 's1', kind: 'clear_pending_queue', p: {} });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.t).toBe('err');
+    expect(err.code).toBe('forbidden');
+  });
+
+  it('index 非整数 → 断言连接被 1008 关闭（写坏走协议错误，不造 err 帧）', async () => {
+    const { ports } = makePorts({ queueEdit: () => true });
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'q-5',
+      sid: 's1',
+      kind: 'remove_pending_item',
+      p: { index: 1.5 },
+    });
+    await client.waitClosed();
+  });
+});

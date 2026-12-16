@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import {
   routeDraftSet,
   routeInterjectCommand,
+  routeQueueEdit,
   routeRemoteCommand,
   routeStopCommand,
   type RemoteCommandPorts,
@@ -17,6 +18,7 @@ import {
   type RemoteInputMessage,
   type RemoteInterjectOutcome,
   type RemoteInterjectPorts,
+  type RemoteQueuePorts,
   type RemoteStopOutcome,
   type RemoteStopPorts,
 } from '../remoteCommandRouter.js';
@@ -399,5 +401,67 @@ describe('routeDraftSet — 草稿写入路由', () => {
       },
     );
     expect(h.calls).toEqual([{ sid: 's-a', text: '', base: 2 }]);
+  });
+});
+
+/** 队列编辑桩：默认「位置都存在」，`applied=false` 用来演越界 */
+function queuePorts(applied = true, overrides: Partial<RemoteQueuePorts> = {}) {
+  const calls: Array<{ sid: string; op: { action: 'remove' | 'clear'; index?: number } }> = [];
+  const value: RemoteQueuePorts = {
+    hasSession: (sid: string) => sid === 's-a',
+    phaseOf: () => 'idle',
+    queueEdit: (sid, op) => {
+      calls.push({ sid, op });
+      return applied;
+    },
+    ...overrides,
+  };
+  return { value, calls };
+}
+
+describe('routeQueueEdit — 队列编辑路由', () => {
+  it('会话不存在 → no_session，且不触达 queueEdit', () => {
+    const h = queuePorts();
+    expect(routeQueueEdit({ kind: 'remove_pending_item', index: 0 }, 's-x', h.value)).toEqual({
+      ok: false,
+      code: 'no_session',
+    });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  // 五相位恒放行：改队列不碰轮次（与 draft_set 同族）
+  it.each<RemotePhase>(['idle', 'running', 'waiting-ask', 'waiting-pause', 'confirm-pending'])(
+    'remove_pending_item @ 相位 %s → 放行一次，位置原样交给宿主',
+    (phase) => {
+      const h = queuePorts(true, { phaseOf: () => phase });
+      expect(routeQueueEdit({ kind: 'remove_pending_item', index: 1 }, 's-a', h.value)).toEqual({
+        ok: true,
+      });
+      expect(h.calls).toEqual([{ sid: 's-a', op: { action: 'remove', index: 1 } }]);
+    },
+  );
+
+  it('clear_pending_queue → 只带 action，不传 index（清空不接受「清哪几条」）', () => {
+    const h = queuePorts();
+    expect(routeQueueEdit({ kind: 'clear_pending_queue' }, 's-a', h.value)).toEqual({ ok: true });
+    expect(h.calls).toEqual([{ sid: 's-a', op: { action: 'clear' } }]);
+  });
+
+  it('宿主回 false（位置越界）→ stale_phase：手机该重拉快照，不是重发同一帧', () => {
+    const h = queuePorts(false);
+    expect(routeQueueEdit({ kind: 'remove_pending_item', index: 5 }, 's-a', h.value)).toEqual({
+      ok: false,
+      code: 'stale_phase',
+    });
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('未接线（queueEdit 缺省）→ forbidden，且不假装撤成功', () => {
+    const h = queuePorts(true, { queueEdit: undefined });
+    expect(routeQueueEdit({ kind: 'clear_pending_queue' }, 's-a', h.value)).toEqual({
+      ok: false,
+      code: 'forbidden',
+    });
+    expect(h.calls).toHaveLength(0);
   });
 });

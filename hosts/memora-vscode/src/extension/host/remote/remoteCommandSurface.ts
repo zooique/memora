@@ -16,6 +16,7 @@ import {
   routeConfirmAnswer,
   routeDraftSet,
   routeInterjectCommand,
+  routeQueueEdit,
   routeRemoteCommand,
   routeStopCommand,
   type ConfirmAnswerCommand,
@@ -54,6 +55,8 @@ export interface CommandSurfaceDeps {
   interjectSession: (sessionId: string, text: string) => Promise<RemoteInterjectOutcome>;
   /** 未注入 = 宿主没接草稿写面 ⇒ `draft_set` 回 `forbidden`（fail-closed） */
   acceptDraft?: (sessionId: string, text: string, baseRevision: number) => 'ok' | 'conflict';
+  /** 未注入 = 宿主没接队列编辑面 ⇒ 两条队列编辑命令回 `forbidden`（fail-closed） */
+  queueEdit?: (sessionId: string, op: { action: 'remove' | 'clear'; index?: number }) => boolean;
   /** 未注入 = 宿主不接图片 ⇒ `p.images` 被忽略（正文照发） */
   ingestRemoteImages?: (
     proposals: readonly RemoteImageProposal[],
@@ -72,9 +75,9 @@ export interface CommandSurfaceDeps {
 /**
  * 执行一条 `cmd` 帧
  *
- * ⚠️ 未接入 ≠ 相位 / 档位拒绝：`pause / remove_pending_item / clear_pending_queue`
- * 在档位表内是允许的，但宿主尚无按 sid 的落点，这里统一回 `forbidden`
- * （固定错误码集合里没有「未实现」格，不新增码）。
+ * ⚠️ 未接入 ≠ 相位 / 档位拒绝：`pause` 在档位表内是允许的，但宿主尚无按 sid 的落点，
+ * 这里回 `forbidden`（固定错误码集合里没有「未实现」格，不新增码）。队列编辑两条已接入
+ * （S3），但端口未注入时同样走 `forbidden`（fail-closed：没有落点就不假装改成功）。
  */
 export async function executeCommandFrame(
   frame: Extract<BridgeClientFrame, { t: 'cmd' }>,
@@ -153,6 +156,21 @@ export async function executeCommandFrame(
       return;
     }
     // 受理即回推：手机从这次推送上拿到新 revision（不必为此再 sub 一次）
+    deps.repushIfSubscribed();
+    return;
+  }
+  // 队列编辑（S3）：改「下一次收场要发什么」，不停轮、不回填、不进 handleInput
+  if (parsed.kind === 'remove_pending_item' || parsed.kind === 'clear_pending_queue') {
+    const decision = routeQueueEdit(parsed, sid, {
+      hasSession: deps.hasSession,
+      phaseOf: deps.phaseOf,
+      queueEdit: deps.queueEdit,
+    });
+    if (!decision.ok) {
+      deps.sendErr(decision.code);
+      return;
+    }
+    // 受理即回推：手机据此看到队列变短（不必再 sub 一次才发现条目还在）
     deps.repushIfSubscribed();
     return;
   }

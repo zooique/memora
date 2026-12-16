@@ -182,3 +182,42 @@ describe('queuedInputFeature · 生命周期（A6-d / A9 投递边界）', () =>
     expect(feature.view('s2')).toEqual([]);
   });
 });
+
+/**
+ * 远端队列编辑窄口（S3）
+ *
+ * 与 `onQueuedMessage` 的关键差别：这里**不回填输入框、不驱动一轮发送**——
+ * 远端只能改队列形状。`remove` 的越界判据必须如实返回 false（桥据此回 `stale_phase`），
+ * 否则手机会把一条从未撤掉的条目从 UI 抹掉，下次快照又冒出来。
+ */
+describe('queuedInputFeature · 远端队列编辑（S3）', () => {
+  it('remove 命中位置 → 队列变短、推一次投影，且不回填输入框', () => {
+    const { feature, posts, order } = makeFeature();
+    feature.enqueue('s1', { text: '排队的输入' });
+    order.length = 0;
+
+    expect(feature.queueOp('s1', { action: 'remove', index: 0 })).toBe(true);
+
+    expect(feature.view('s1')).toEqual([]);
+    expect(order).toEqual(['snapshot']);
+    expect(recalls(posts)).toEqual([]); // 撤回一条不是「停止」：文本不该回到输入框
+  });
+
+  it('remove 位置越界 → false 且不动队列', () => {
+    const { feature } = makeFeature();
+    feature.enqueue('s1', { text: '只有一条' });
+
+    expect(feature.queueOp('s1', { action: 'remove', index: 1 })).toBe(false);
+    expect(feature.queueOp('s1', { action: 'remove' })).toBe(false); // 缺 index 同样不生效
+    expect(feature.view('s1')).toHaveLength(1);
+  });
+
+  it('clear → 空队列也返回 true（幂等：目标态已达成不是失败）', () => {
+    const { feature } = makeFeature();
+    feature.enqueue('s1', { text: '甲' });
+
+    expect(feature.queueOp('s1', { action: 'clear' })).toBe(true);
+    expect(feature.view('s1')).toEqual([]);
+    expect(feature.queueOp('s1', { action: 'clear' })).toBe(true);
+  });
+});

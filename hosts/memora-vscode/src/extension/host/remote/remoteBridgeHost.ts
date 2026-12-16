@@ -185,6 +185,18 @@ export interface RemoteBridgeHostDeps {
   interjectSession?: (sessionId: string, text: string) => Promise<RemoteInterjectOutcome>;
 
   /**
+   * 按 sid 改排队队列（`remove_pending_item` / `clear_pending_queue` 的宿主落点，S3）
+   *
+   * 实现方 = 装配点（extension.ts）转发面板队列特性的 `queueOp`：同一位置定址、
+   * 同一 `syncProjection`，不另造队列链。**不进 `RemotePanelPort`** 的理由与
+   * `draftStore` 同款：端口按结构类型匹配整个面板实例，加成员会让既有替身集体补字段。
+   *
+   * `false` = 位置越界（端口把它映射为 `stale_phase`）。缺省 = 未接线：两条命令回
+   * `forbidden`（fail-closed，绝不把「没改到」说成「已撤」）。
+   */
+  queueEdit?: (sessionId: string, op: { action: 'remove' | 'clear'; index?: number }) => boolean;
+
+  /**
    * 角色包列表投影（跨会话只读；手机「＋」建会话前取）
    *
    * 为什么不放进 {@link RemotePanelPort}：列表是**跨会话**事实（与 `listSessions` 同族），
@@ -516,6 +528,8 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     stopSession: deps.stopSession ?? (async () => 'not-here' as const),
     // 插话：落运行控制域的在途轮；未接线时 fail-closed（不静默当已入队）
     interjectSession: deps.interjectSession ?? (async () => 'not-here' as const),
+    // 队列编辑（S3）：落面板队列特性（同一位置定址 / 同一投影同步）；未注入即未接线
+    queueEdit: deps.queueEdit,
     // 草稿单写（S2）：落 `composerDrafts.acceptAt`（唯一写口）；未注入 draftStore 时保持未接线
     acceptDraft: deps.draftStore
       ? (() => {
