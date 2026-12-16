@@ -107,9 +107,18 @@ describe('WorkspaceRoundStore 索引态读取（P1 会话终态投影）', () =>
     store.load();
     for (const id of ['r1', 'r2', 'r3']) store.save(makeRound(id, 'complete'));
 
-    // 仅 r3 进缓存，r1/r2 必须走盘加载；旧实现先收集缓存会得到 [r3,r1,r2]。
-    expect(store.getById('r3')?.id).toBe('r3');
-    expect(store.getByIds(['r1', 'r2', 'r3']).map((round) => round.id)).toEqual(['r1', 'r2', 'r3']);
+    // `save()` 自己就写缓存，同一实例里三条全在缓存、且缓存序恰好等于输入序 ——
+    // 那样断言永远绿，测不出「先收集缓存再拼接」的错序回归。必须换一个实例：
+    // `load()` 不预热缓存，故 `getById('r3')` 之后只有 r3 命中，r1/r2 只能走盘。
+    const reopen = new WorkspaceRoundStore(dir);
+    reopen.load();
+
+    expect(reopen.getById('r3')?.id).toBe('r3');
+    expect(reopen.getByIds(['r1', 'r2', 'r3']).map((round) => round.id)).toEqual([
+      'r1',
+      'r2',
+      'r3',
+    ]);
   });
 
   it('sweepOrphans 不把 delete=false 的轮交给摘要软删', () => {
