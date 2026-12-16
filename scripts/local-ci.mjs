@@ -54,8 +54,14 @@
  *   ① 输入可被 staged 集合限定 ② 单步 ≤30s ③ 失败可归因本次改动。
  *   测试（内核 98s / 宿主 119s）与覆盖率（40s+）**不进 fast** —— 根 `vitest.config.ts`
  *   的 `fileParallelism` 处自记已知跨文件 flake，假红会直接诱发 `--no-verify`（长默认路径本身就是绕过诱因）。
- *   **唯一例外**（2026-10-31 起）：`kernel:surface-guard` —— 单文件 5s、无跨文件 flake 的冻结
- *   基线守卫。加它不是放宽分层，是因为「守卫有实现却没人跑」已经实际造成过一次带伤入库。
+ *   **例外清单**（两条，均为「全仓静态扫描守卫」：判据①不成立、②③成立）：
+ *   - `kernel:surface-guard`（2026-10-31 起）：公开成员面冻结基线守卫，单文件 5s、无跨文件
+ *     flake。加它不是放宽分层，是因为「守卫有实现却没人跑」已经实际造成过一次带伤入库。
+ *   - `kernel:settled-guard`（2026-12-16 起，`SETTLED-GUARD-FASTGAP-1`）：收场判据单源守卫，
+ *     单文件 3.8s、无 flake 史。加它的依据同样是代价：同类伤再犯一次（fast 全绿、full 才红，
+ *     带伤约 5 小时）已实锤反馈周期太长。
+ *   两条的「可归因」都来自 hits 直接指向违规文件行号；「输入被 staged 集合限定」对它们**不成立**
+ *   ——它们扫全仓，如实写在这里，不假装满足分层判据。
  *
  * 退出码：任一 required 步骤失败 → 1；全绿 → 0。
  * 完整输出落盘 `.workbuddy/tmp/local-ci-<时间戳>.log`，**头部含收据行**（when/preset/head/tree/dirty/steps）
@@ -188,6 +194,22 @@ const ALL_STEPS = [
     holdsTestLock: false,
     readsKernelDist: false,
     cmd: 'node node_modules/vitest/vitest.mjs run src/__tests__/publicMemberSurfaceGuard.test.ts --silent --reporter=dot',
+    cwd: ROOT,
+    required: true,
+    presets: ['fast', 'full'],
+  },
+  // 收场判据单源守卫（`SETTLED-GUARD-FASTGAP-1`，2026-12-16 授权落地）：`roundStore.test.ts`
+  // 要求生产代码不得自写 `status === 'complete' / 'interrupted'`，否则 `isRoundSettled` 就不再是
+  // 唯一口径。与上一条同型——单文件实测 3.8s（25 例全绿）、无 flake 史、失败 hits 直接指向违规
+  // 文件行号（可归因）。加它的理由用代价说：2026-12-16 `ad80402c` 在 `chatView.ts:2969` 自写该
+  // 比较，**fast 档全绿**，带伤约 5 小时，直到 push 前的 full 档（22.5 分钟）才红；而判据本身
+  // 3 秒就能咬住。不加它，这类伤的下一次反馈周期仍是 22 分钟起步。
+  {
+    id: 'kernel:settled-guard',
+    name: '收场判据单源守卫（生产代码不得自写 RoundStatus 比较）',
+    holdsTestLock: false,
+    readsKernelDist: false,
+    cmd: 'node node_modules/vitest/vitest.mjs run src/memory/__tests__/roundStore.test.ts --silent --reporter=dot',
     cwd: ROOT,
     required: true,
     presets: ['fast', 'full'],
