@@ -11,6 +11,8 @@
  * 4. **会议轮判据**（操作化单点 isMeetingRound）：任务表 active 任务项声明 rolePack 才算会议轮。
  * 5. **正文截断写点**（output_truncated）：finish_reason='length' 但**已有正文** → 轮仍以
  *    complete 收场、盘面看不出被切成两半，故必须单独留证（真机症状 = 汇报只剩开头几个字）。
+ * 6. **步数撞顶写点**（step_limit_reached）：迭代预算用尽 → 同样是「没给完」，与 5 同后果不同因，
+ *    故各留一族证据；同时 done.incomplete 下发给主会话（子 agent 早已按 limitReached 判 incomplete）。
  *
  * 突变验证：写点处的 appendRoundEvidence 回调被摘除 → 本文件全部变红（证据归零）；
  * recordWebSearchEvidence 被摘除 → web_search 两条变红（事件构造归 loop 单点）。
@@ -203,6 +205,35 @@ describe('AgentLoop · 裁决证据写点', () => {
       type: 'done',
       incomplete: true,
     });
+  });
+
+  it('步数撞顶：产 step_limit_reached 证据（已用步数/上限）+ done.incomplete（不判失败）', async () => {
+    // 与 output_truncated 同后果不同因：跑到步数上限，交付没给完，轮照样 complete。
+    const collected: RoundEvidenceEvent[] = [];
+    const loop = new AgentLoop({
+      // 每轮都要工具 ⇒ 只 continue，跑满预算才收尾；工具名各异避免「重复工具调用拦截器」提前介入
+      provider: mockMultiTurnProvider(
+        Array.from({ length: 8 }, (_, i) => [{ toolCalls: [toolCall(`t${i}`, `tool_${i}`)] }]),
+      ),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn().mockResolvedValue('ok'),
+    });
+    // 用角色包预算（stepBudget > 0 时覆盖 maxIterations）钉住「撞的是哪条线」，
+    // 顺带锚住 effectiveMax 的覆盖规则——证据里必须报 3 而不是默认值
+    loop.setStrategy({ stepBudget: 3 });
+    loop.appendRoundEvidence = (ev) => collected.push(ev);
+
+    const chunks = await collect(loop, '一直读文件');
+
+    expect(collected).toHaveLength(1);
+    const ev = collected[0];
+    expect(ev?.type).toBe('step_limit_reached');
+    if (ev?.type !== 'step_limit_reached') throw new Error('未产 step_limit_reached 证据');
+    // 已用步数 == 撞的那条线（不写死常量：预算来自配置 / 角色包，断言两者自洽即可）
+    expect(ev.payload.iteration).toBe(ev.payload.limit);
+    // 显式 3：角色包 stepBudget 覆盖了默认上限，证据必须报覆盖后的线
+    expect(ev.payload.limit).toBe(3);
+    expect(chunks.find((c) => c.type === 'done')).toMatchObject({ incomplete: true });
   });
 
   it('对照：正常收场（无 finishReason）不产 output_truncated（证据不得泛化成「有正文就落」）', async () => {

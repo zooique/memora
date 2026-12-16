@@ -1415,6 +1415,27 @@ describe('chatView 打断能力（mvp-scope stop / 插话）', () => {
     expect(activityBar.textContent).toContain('cut off by the output limit');
   });
 
+  it('done 带 step_limit_reached 证据 → 提示「跑到步数上限」（两因各说各的后果）', () => {
+    mountChatView();
+    dispatch({
+      type: 'done',
+      roundId: 'r-step',
+      roundStatus: 'complete',
+      evidence: [
+        {
+          type: 'step_limit_reached',
+          ts: '2026-12-16T00:00:00.000Z',
+          meetingRound: false,
+          payload: { iteration: 3, limit: 3 },
+        },
+      ],
+    });
+    const activityBar = document.getElementById('activityBar') as HTMLElement;
+    expect(activityBar.hidden).toBe(false);
+    // 与截断句区分：补救手段不同（调步数上限 / 继续推进 ≠ 调输出上限 / 重试）
+    expect(activityBar.textContent).toContain('step limit');
+  });
+
   it('对照：done 无截断证据 → 不提示（不泛化成「每轮都提醒」）', () => {
     mountChatView();
     dispatch({ type: 'done', roundId: 'r-ok', roundStatus: 'complete', evidence: [] });

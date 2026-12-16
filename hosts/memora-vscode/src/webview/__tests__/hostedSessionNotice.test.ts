@@ -264,6 +264,32 @@ describe('HostedSessionNotifier', () => {
     expect(text).not.toContain('甲'.repeat(281));
   });
 
+  it('步数撞顶（内核证据 step_limit_reached）→ 追加撞顶事实句，与截断句各说各的', () => {
+    const h = harness();
+    h.metas.set(CHILD, meta(CHILD, 'hosted', '长任务'));
+    // 与截断同后果不同因：轮 complete、结论仍成功，但任务可能是「跑不动了」而不是「说完了」
+    h.rounds.set('r-step', {
+      ...round('r-step', 'complete', [], '做到一半'),
+      evidence: [
+        {
+          type: 'step_limit_reached',
+          ts: TS,
+          meetingRound: false,
+          payload: { iteration: 3, limit: 3 },
+        },
+      ],
+    });
+    h.notifier.remember(CHILD, CREATOR);
+
+    expect(h.notifier.noteSettledFlow(CHILD, 'r-step', false, false)).toBe(true);
+    const text = h.creatorQueue.mock.calls[0][0] as string;
+    expect(text).toContain('成功');
+    expect(text).toContain('跑到步数上限');
+    expect(text).toContain('不许当完整交付转述给用户');
+    // 不可串档：撞顶不能套截断的补救话术（调输出上限 / 重派）
+    expect(text).not.toContain('输出上限截断');
+  });
+
   it('输出预算截断（内核证据 output_truncated）→ 落定通知追加不完整告警，阻止把半截报告当完整交付', () => {
     const h = harness();
     h.metas.set(CHILD, meta(CHILD, 'hosted', '长报告任务'));

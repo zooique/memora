@@ -71,6 +71,7 @@ import {
 } from '../../shared/constants.js';
 import { formatDispatchKey } from '../../shared/dispatchKey.js';
 import { deriveInterruptReason } from '../../shared/interruptReason.js';
+import { classifyReplyIncompleteness } from './replyTruncation.js';
 import type { PendingQuestionDto } from '../../shared/protocol.js';
 // 交付摘录与工作台末轮摘要同一截断口径（阈值只定义一次）
 import { clipSummaryText } from './textClip.js';
@@ -257,6 +258,17 @@ function deriveSettlement(
 const TRUNCATION_SUFFIX =
   '（注意：本轮输出被模型输出上限截断，正文只到一半，未闭合项可能被切掉；' +
   '不许当完整交付转述给用户，可在模型设置里调大输出上限后重派）';
+
+/**
+ * 步数 / 迭代预算撞顶时追加的事实句（判据唯一 = 内核 `Round.evidence` 的 `step_limit_reached`）
+ *
+ * 与截断是两因同一后果：交付没给完，轮照样以 complete 收场、结论仍是「成功」。
+ * 差别在量纲——这里是「步数用尽」，不是「输出被切」；所以补救手段也不同（重派而非调输出上限）。
+ * 同 TRUNCATION_SUFFIX 的措辞纪律：只说事实与后果，不替主控写汇报。
+ */
+const STEP_LIMIT_SUFFIX =
+  '（注意：本轮跑到步数上限就收尾了，任务可能没做完就停住；' +
+  '不许当完整交付转述给用户，可提高步数上限或让会话继续推进）';
 
 /**
  * 拼一条通知正文（会话标题 + 落定结论 + 交付摘录 + sid/round，人不能只靠 id 认会话）
@@ -484,8 +496,8 @@ export class HostedSessionNotifier {
     const delivered = isRoundSuccessful(round.status)
       ? clipSummaryText(round.assistantMessage?.content ?? '')
       : '';
-    // 输出截断标记（内核证据为唯一判据，宿主不按正文长度猜；见 TRUNCATION_SUFFIX）
-    const truncated = (round.evidence ?? []).some((e) => e.type === 'output_truncated');
+    // 交付不完整标记（内核证据为唯一判据，宿主不按正文长度猜；两因各配一句后果）
+    const incompleteness = classifyReplyIncompleteness(round.evidence);
     const text =
       formatNotice(
         target.title,
@@ -493,7 +505,9 @@ export class HostedSessionNotifier {
         round.id,
         settlement.text,
         delivered || undefined,
-      ) + (truncated ? TRUNCATION_SUFFIX : '');
+      ) +
+      (incompleteness === 'truncated' ? TRUNCATION_SUFFIX : '') +
+      (incompleteness === 'step_limit' ? STEP_LIMIT_SUFFIX : '');
     return this.deliver({
       creator: target.creator,
       text,

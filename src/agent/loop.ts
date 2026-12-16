@@ -1188,8 +1188,13 @@ export class AgentLoop {
     return this.contextCompacted;
   }
 
-  /** 输出"达到最大迭代/步数预算"提示并结束（turn act 收尾兜底；调用点唯一 = runIterationLoop 撞顶） */
-  private async *emitMaxIterationsReached(): AsyncGenerator<AgentChunk, void, unknown> {
+  /** 输出"达到最大迭代/步数预算"提示并结束（turn act 收尾兜底；调用点唯一 = runIterationLoop 撞顶）
+   *  @param limit - 实际撞的那条线（runIterationLoop 已按「角色包 stepBudget 覆盖」算出 effectiveMax，
+   *  证据必须记这个值而不是 `this.maxIterations`——否则角色包把预算调到 200 时证据仍报默认值）
+   */
+  private async *emitMaxIterationsReached(
+    limit: number,
+  ): AsyncGenerator<AgentChunk, void, unknown> {
     // 撞线收尾前消费排队插话（与 done 分支同一语义）：
     // 步数已到顶不会再产生下一轮迭代去消费 interruptQueue，插话若不在此入史将被静默丢弃；
     // 消费为 user 消息后下一 turn 装配（最近对话）仍可见。pause 条目保留（无迭代边界可挂起，随 resetTurnState 清）
@@ -1198,10 +1203,21 @@ export class AgentLoop {
     if (consumed > 0) {
       logger.debug({ consumed }, '步数触顶收尾前消费排队插话');
     }
+    // 撞顶 = 交付没给完，不是失败（术语锚点 §5.2：incomplete 与 failed 互斥）。
+    // 落证据的理由与 output_truncated 同构：轮随后仍以 complete 收场，事后盘面判不出
+    // 「跑到步数上限」与「说完了」的区别。写点在 yield 之前（与 appendAssistant 同序纪律）。
+    this.appendRoundEvidence?.({
+      type: 'step_limit_reached',
+      ts: nowIso(),
+      meetingRound: this.isMeetingRound(),
+      payload: { iteration: this.roundStepIndex, limit },
+    });
     // limitReached：撞顶收尾的**结构化标志**，供子会话终态判据使用
     // （读标志而非匹配文案：文案可被宿主 messages.maxIterationsReached 覆盖）
     yield { type: 'text', content: this.ui.maxIterationsReached, limitReached: true };
-    yield { type: 'done' };
+    // done.incomplete：让主会话与子 agent 读同一事实（子 agent 已按 executionStream 的
+    // limitReached 判 incomplete，主会话侧此前只收到裸 done ⇒ 宿主无从得知「没给完」）
+    yield { type: 'done', incomplete: true };
   }
 
   /** 重置本轮运行计数与轮级瞬态（反思/重复检测/软暂停/自审查/工具步/搜索护栏/防重缓存与文件覆盖度/
@@ -1293,7 +1309,7 @@ export class AgentLoop {
 
     // 最大迭代兜底
     logger.warn({ iterations: iteration }, '达到最大迭代次数');
-    yield* this.emitMaxIterationsReached();
+    yield* this.emitMaxIterationsReached(effectiveMax);
   }
 
   /** 处理一次迭代结果（processUserInput/continueAfterPause 共享）。

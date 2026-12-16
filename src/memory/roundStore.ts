@@ -464,6 +464,29 @@ export type RoundEvidenceEvent =
       };
     }
   | {
+      /**
+       * 步数 / 迭代预算撞顶收尾（`maxIterations` 用尽），本轮以撞顶提示文本收场
+       *
+       * 与 `output_truncated` 是**两个因、同一后果**：交付没给完，而轮照样以 `complete` 收场。
+       * 差别只在量纲——这里是「步数用尽」（思考-工具往返走到上限），那里是「输出预算用尽」。
+       * 两因各自独立判定，展示层归为同一档「不完整」；**不得判失败**（术语锚点 §5.2：
+       * `incomplete` 与 `failed` 互斥，撞顶是「没给完」不是错）。
+       *
+       * 落盘价值同 `output_truncated`：盘面 `Round.status` 分不出「跑到没劲」与「说完了」。
+       */
+      type: 'step_limit_reached';
+      /** 事件时刻（ISO 8601） */
+      ts: string;
+      /** 事件时刻是否会议轮（判据见类型注释） */
+      meetingRound: boolean;
+      payload: {
+        /** 撞顶时的轮内迭代序号（= 已用掉的步数，与 §1 step 同口径） */
+        iteration: number;
+        /** 实际撞的那条线（角色包 `stepBudget` > 0 时为它，否则 `maxIterations`；不写死常量） */
+        limit: number;
+      };
+    }
+  | {
       /** read_file 台账替身回显命中（摘要顶替整读，防重拦截） */
       type: 'ledger_stub_echo';
       /** 事件时刻（ISO 8601） */
