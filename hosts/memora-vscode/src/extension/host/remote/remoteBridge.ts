@@ -78,7 +78,6 @@ import {
   buildStatusDeltaFrame,
   DEFAULT_REMOTE_CAPS,
   hasProcessEventsCap,
-  hasQueueViewCap,
   parseBridgeFrame,
   serializeBridgeFrame,
   type BridgeClientFrame,
@@ -1284,9 +1283,9 @@ export class RemoteBridge {
   private pushSnapshot(conn: ClientConnection, sid: string): void {
     this.send(
       conn,
+      // 排队读面不加门控（恒下发），只有过程明细按 caps 门控（见 protocol 的撤除说明）
       buildSnapshotFrame(sid, this.ports.snapshot(sid), {
         includeProcessEvents: hasProcessEventsCap(this.options.caps),
-        includeQueue: hasQueueViewCap(this.options.caps),
       }),
     );
   }
@@ -1375,9 +1374,9 @@ export class RemoteBridge {
     }
     state.rich = next;
     for (const spec of specs) {
-      // §6.8 门控源头之二：不发明细，但游标照常推进（回放窗只缓存已发帧，自然无泄漏）
+      // §6.8 门控源头之二：不发明细，但游标照常推进（回放窗只缓存已发帧，自然无泄漏）。
+      // 排队 spec 不设门控——恒下发（理由见 protocol 的「已撤除 queue_view」）。
       if (spec.kind === 'process_event' && !hasProcessEventsCap(this.options.caps)) continue;
-      if (spec.kind === 'queue' && !hasQueueViewCap(this.options.caps)) continue;
       const richFrame = buildRichDeltaFrame(sid, state.sentSeq + 1, spec);
       this.recordDelta(state, richFrame);
       this.send(conn, richFrame);

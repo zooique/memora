@@ -237,13 +237,12 @@ function collectTargets(options: GenerateOptions): {
   const snapshotCases: Array<{
     name: string;
     input: { sid: string; snapshot: unknown };
-    options?: { includeQueue?: boolean };
+    options?: { includeProcessEvents?: boolean };
   }> = [
     { name: 'snapshot.simple', input: SIMPLE_INPUT },
     { name: 'snapshot.trimmed', input: buildTrimmedInput() },
-    // 排队读面两态：能力声明开启 ⇒ 带 `queuedInputs`；关闭 ⇒ 帧内零新增键
-    { name: 'snapshot.queue', input: QUEUE_SNAPSHOT_INPUT, options: { includeQueue: true } },
-    { name: 'snapshot.queue_off', input: QUEUE_SNAPSHOT_INPUT, options: { includeQueue: false } },
+    // 排队读面只有一态：不设 caps，有队列即带 `queuedInputs`
+    { name: 'snapshot.queue', input: QUEUE_SNAPSHOT_INPUT },
   ];
   for (const item of snapshotCases) {
     const frame = buildSnapshotFrame(

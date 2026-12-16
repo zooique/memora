@@ -46,7 +46,6 @@ import type { RemoteInterjectOutcome, RemoteStopOutcome } from './remoteCommandR
 import {
   DEFAULT_REMOTE_CAPS,
   REMOTE_CAP_FS,
-  REMOTE_CAP_QUEUE_VIEW,
   type BridgeRolePackMeta,
 } from './remoteBridgeProtocol.js';
 import { RemoteBridge, type RemoteBridgePorts } from './remoteBridge.js';
@@ -817,9 +816,9 @@ async function startLanBridge(
       // LAN / 隧道档都声明文件能力：此函数只服务两档，均要求已配对档位（≥ send）；
       // 回环档走 startLoopbackBridge、没有档位表且可能被任意本地进程连上 ⇒ 不给 `fs`
       // 声明，手机不显示文件入口。隧道档虽只绑回环，但安全接线与 LAN 逐字共用。
-      // 排队读面（S1）同理只在这两档声明：回环档没有增量通道（profile 2 恒发整帧快照），
-      // 排队读面靠 `delta.kind:'queue'` 的增量语义，配上去也只是个只有基线没有更新的半套。
-      caps: [...DEFAULT_REMOTE_CAPS, REMOTE_CAP_FS, REMOTE_CAP_QUEUE_VIEW],
+      // 排队读面**不在 caps 里**（2026-12-16 撤除 `queue_view`）：它是纯下行载荷，
+      // 手机对未知 delta kind 自行兜底，声明与否都不改变行为——理由见 remoteBridgeProtocol。
+      caps: [...DEFAULT_REMOTE_CAPS, REMOTE_CAP_FS],
       security: {
         fingerprintOf: (socket) => secureServer.fingerprintOf(socket),
         tierOf: (fingerprint) => devices.get(fingerprint)?.tier,

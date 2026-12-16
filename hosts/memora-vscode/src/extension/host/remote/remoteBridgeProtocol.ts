@@ -323,34 +323,31 @@ export const REMOTE_CAP_ROLE_LIST = 'role_list' as const;
 export const REMOTE_CAP_FS = 'fs' as const;
 
 /**
- * §6.8 能力名：PC 下发**宿主侧排队队列**投影（`snapshot.p.queuedInputs` + `delta.p.kind:'queue'`）
+ * ⚠️ 已撤除 `queue_view` 能力名（2026-12-16，S2 前排雷）
  *
- * 与 `pendingQueue`（内核 interject 队列）不是一回事：这一项是「等本轮收场即开新轮」的排队。
- * 端点只带 `{ id, text }`（与 webview 的 `QueuedInputView` 同形），**不带** attachments / refs
- * ——远端 origin 拿不到本地文件与图片 URL（同 `trimRound` 剥 `attachmentUris` 的口径）。
+ * S1 首版给**下行**排队读面造了一个 `caps` 门控：不进默认集、由 LAN 档追加、
+ * 快照与富增量各带一态。落地复核判定这是**伪门控**，三条理由：
  *
- * **为什么不进 {@link DEFAULT_REMOTE_CAPS}**：与 `fs` 同一条纪律——取值域只列**手机真实消费**
- * 的能力。S1 只落 PC 侧读面，手机还没有排队区渲染点；此刻默认声明就是「按声明给入口、
- * 点了却什么都没有」的第二份谎言。故由 LAN 档启动参数显式追加（见 `remoteBridgeHost`），
- * 等手机侧 S2/S3 落地再接进默认集。
+ * - `caps` 的真实用途只有一个：挡住「旧端遇到不认识的**上行** `t` 会断连」（见
+ *   {@link REMOTE_CAP_ROLE_LIST}——手机给旧宿主发 `role_list` 即 1008）。下行不同：
+ *   手机对未知 `delta.p.kind` 走 `UnknownFrame` 兜底、对快照多出来的键只取所需
+ *   （`memora-mobile` 231 例已实测），**不会断连也不会崩**。
+ * - 声明也换不来任何 UI：手机此刻没有排队区渲染点，`caps` 里有没有这个名字，
+ *   手机上都不会冒出入口。原稿担心的「按声明给入口、点进去什么都没有」只在手机
+ *   **已有**入口时成立（`fs_list` 的看文件面板），这里不成立。
+ * - 于是门控的唯一实际效果是：宿主多一份两态、两态各一套 fixture、多一组「未声明」用例，
+ *   而两态在手机侧的可见行为**完全一致**。恒定为真的判据就是造判据。
+ *
+ * 现口径：`snapshot.p.queuedInputs` 与 `delta.p.kind:'queue'` **恒下发**（有队列才写键/发帧，
+ * 无队列整键不写），不设 caps。以后若真出现「只有部分设备能给的下行能力」，判据必须是
+ * 「老手机因此显示错误入口」，不是「以后可能要协商」。
  */
-export const REMOTE_CAP_QUEUE_VIEW = 'queue_view' as const;
 
 /** §6.8 默认能力集：与 hello_ok 声明同源（**不含 `fs`**，原因见 {@link REMOTE_CAP_FS}） */
 export const DEFAULT_REMOTE_CAPS: readonly string[] = [
   REMOTE_CAP_PROCESS_EVENTS,
   REMOTE_CAP_ROLE_LIST,
 ];
-
-/**
- * 该桥是否声明下发宿主侧排队队列（缺省 = 默认下发）
- *
- * 与 {@link hasProcessEventsCap} 同款：唯一判据 = `hello_ok.caps` 同一份取值，
- * 门控落点只在两个生产源头（快照构造 / 富增量 spec），回放窗不再过滤。
- */
-export function hasQueueViewCap(caps: readonly string[] | undefined): boolean {
-  return (caps ?? DEFAULT_REMOTE_CAPS).includes(REMOTE_CAP_QUEUE_VIEW);
-}
 
 /**
  * 该桥是否声明下发过程事件明细（缺省 = 默认下发）
@@ -793,13 +790,14 @@ export interface SnapshotPayload {
  *
  * @param sid 会话定址
  * @param snapshot 宿主只读投影（内部经 `trimRound` 统一裁剪）
- * @param options 能力门控；缺省 `includeProcessEvents / includeQueue: true`，故 golden fixture
- *   形状不变（`includeQueue` 只在桥按 `queue_view` 声明关闭时才为 false）
+ * @param options 能力门控；**只剩** `includeProcessEvents`（`process_events` 是既有九轮真机
+ *   行为，默认开启、不得改变）。排队读面**不设门控**：从未声明即下发的口径落成恒下发，
+ *   理由见文件上方「已撤除 `queue_view`」注释。
  */
 export function buildSnapshotFrame(
   sid: string,
   snapshot: SnapshotPayload,
-  options: { includeProcessEvents?: boolean; includeQueue?: boolean } = {},
+  options: { includeProcessEvents?: boolean } = {},
 ): EvtFrame {
   return {
     t: 'evt',
@@ -816,11 +814,9 @@ export function buildSnapshotFrame(
         trimRound(round, options.includeProcessEvents !== false),
       ),
       pendingQueue: snapshot.pendingQueue,
-      // 宿主侧排队（§6.8 门控源头之一）：既有条目只含 { id, text }，无载荷可裁；
-      // 无队列可投影或能力未声明 ⇒ 整键不写（旧形状逐字节不变）
-      ...(options.includeQueue !== false && snapshot.queuedInputs
-        ? { queuedInputs: snapshot.queuedInputs }
-        : {}),
+      // 宿主侧排队：既有条目只含 { id, text }，无载荷可裁；
+      // 无队列可投影 ⇒ 整键不写（旧形状逐字节不变）
+      ...(snapshot.queuedInputs ? { queuedInputs: snapshot.queuedInputs } : {}),
     },
   };
 }

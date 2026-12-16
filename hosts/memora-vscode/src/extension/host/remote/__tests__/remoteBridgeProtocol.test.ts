@@ -25,11 +25,9 @@ import {
   buildSnapshotFrame,
   DEFAULT_REMOTE_CAPS,
   hasProcessEventsCap,
-  hasQueueViewCap,
   parseBridgeFrame,
   REMOTE_CAP_FS,
   REMOTE_CAP_PROCESS_EVENTS,
-  REMOTE_CAP_QUEUE_VIEW,
   REMOTE_CAP_ROLE_LIST,
   serializeBridgeFrame,
   type SnapshotPayload,
@@ -524,15 +522,9 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
     expect(DEFAULT_REMOTE_CAPS).toEqual(['process_events', 'role_list']);
     // 文件能力不进默认集：回环档不开放文件面，声明了就是对外撒谎
     expect(DEFAULT_REMOTE_CAPS).not.toContain(REMOTE_CAP_FS);
-    // 排队读面同理：S1 只有 PC 侧产出、手机还没有渲染点，默认声明等于给空入口
-    expect(REMOTE_CAP_QUEUE_VIEW).toBe('queue_view');
-    expect(DEFAULT_REMOTE_CAPS).not.toContain(REMOTE_CAP_QUEUE_VIEW);
+    // 排队读面不设 caps（2026-12-16 撤除 queue_view）：纯下行载荷，手机自行兜底
     expect(hasProcessEventsCap(undefined)).toBe(true);
     expect(hasProcessEventsCap([])).toBe(false);
-    // 门控缺省按「默认集未含该能力」读：未声明就是不下发（不是「默认开」）
-    expect(hasQueueViewCap(undefined)).toBe(false);
-    expect(hasQueueViewCap([REMOTE_CAP_QUEUE_VIEW])).toBe(true);
-    expect(hasQueueViewCap([])).toBe(false);
     const snapshot = {
       state: { phase: 'idle' },
       rounds: [{ id: 'r1', processEvents: [{ seq: 1 }] }],
@@ -548,7 +540,7 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
     expect('processEvents' in degraded.p.rounds[0]!).toBe(false);
   });
 
-  it('§6.8 排队读面：快照带键 / 不带键两态，增量整份替换且头校验', () => {
+  it('§6.8 排队读面：无队列不写键、有队列恒写键，增量整份替换且头校验', () => {
     const items = [
       { id: 1, text: '排队一条' },
       { id: 2, text: '排队二条' },
@@ -559,22 +551,18 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
       pendingQueue: [],
     } as unknown as SnapshotPayload;
 
-    // ① 没注入队列（旧宿主替身 / 非会话上下文）⇒ 键整份不写，旧形状逐字节不变
+    // ① 没有队列可投影（无注入 / 非会话上下文）⇒ 键整份不写，旧形状逐字节不变
     const legacy = JSON.parse(serializeBridgeFrame(buildSnapshotFrame('s', base))) as {
       p: Record<string, unknown>;
     };
     expect('queuedInputs' in legacy.p).toBe(false);
 
-    // ② 能力声明开启 ⇒ 带整份投影；关闭 ⇒ 整键不写（两态不能同时成立）
+    // ② 有队列 ⇒ 恒带整份投影（不设 caps：唯一两态是「有没有队列」，不是「声明没声明」）
     const withQueue = { ...base, queuedInputs: items } as SnapshotPayload;
-    const shown = JSON.parse(
-      serializeBridgeFrame(buildSnapshotFrame('s', withQueue, { includeQueue: true })),
-    ) as { p: Record<string, unknown> };
+    const shown = JSON.parse(serializeBridgeFrame(buildSnapshotFrame('s', withQueue))) as {
+      p: Record<string, unknown>;
+    };
     expect(shown.p.queuedInputs).toEqual(items);
-    const hidden = JSON.parse(
-      serializeBridgeFrame(buildSnapshotFrame('s', withQueue, { includeQueue: false })),
-    ) as { p: Record<string, unknown> };
-    expect('queuedInputs' in hidden.p).toBe(false);
 
     // ③ 增量是整份替换（不携带增删语义），形状与 status 帧同层
     expect(
