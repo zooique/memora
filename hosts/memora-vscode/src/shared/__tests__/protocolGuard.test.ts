@@ -18,8 +18,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 
 /**
  * IPC 消息类型治理阈值 = 135（判据类计数：数字 + 时点 + 重算指引，缺一即裸快照）
@@ -145,21 +146,679 @@ function extractMessageTypes(source: string): Set<string> {
   return types;
 }
 
+/** 宿主包根目录（__dirname = src/shared/__tests__，上跳三级） */
+const HOST_PACKAGE_ROOT = join(__dirname, '../../..');
+/** 宿主 tsconfig：让 TypeScript 按生产编译选项解析消息变量的真实声明类型 */
+const HOST_TSCONFIG_PATH = join(HOST_PACKAGE_ROOT, 'tsconfig.json');
+
+/** 一次扫描的完整结果；同一测试文件内复用一个 Program，避免重复类型检查 */
+interface ProtocolDispatchAnalysis {
+  /** 两个协议联合的全部上行消息键（同 type 的 action 变体在此去重） */
+  readonly webviewToHostKeys: Set<string>;
+  /** 两个协议联合的全部下行消息键 */
+  readonly hostToWebviewKeys: Set<string>;
+  /** 宿主真实消费分支读取到的上行消息键 → 首个证据文件 */
+  readonly consumedByHost: Map<string, string>;
+  /** webview 真实消费分支读取到的下行消息键 → 首个证据文件 */
+  readonly consumedByWebview: Map<string, string>;
+  /** 上行联合的判别值模型（action / kind / op） */
+  readonly webviewToHostDiscriminants: ProtocolDiscriminantModel;
+  /** 下行联合的判别值模型（action / kind / op） */
+  readonly hostToWebviewDiscriminants: ProtocolDiscriminantModel;
+  /** 上行生产 / 消费代码中实际出现的判别值 → 首个证据文件 */
+  readonly observedWebviewToHostVariants: Map<string, string>;
+  /** 下行生产 / 消费代码中实际出现的判别值 → 首个证据文件 */
+  readonly observedHostToWebviewVariants: Map<string, string>;
+}
+
+/** 同一 type 下用于区分联合成员的候选属性；只收集字符串字面量值 */
+const DISCRIMINANT_PROPERTIES = ['action', 'kind', 'op'] as const;
+
+/** 协议联合中判别值的完整枚举 */
+interface ProtocolDiscriminantModel {
+  /** 所属协议联合，用于判断消费表达式的方向（避免上下行同名 kind 互相打卡） */
+  readonly unionType: ts.Type;
+  /** 全部 type 键 */
+  readonly typeKeys: Set<string>;
+  /** `type/property` → 协议当前承认的字面量值集合 */
+  readonly valuesByProperty: Map<string, Set<string>>;
+  /**
+   * 需要“至少一个生产 / 消费 witness”的变体全集。
+   *
+   * 只覆盖「同一 type 有多个联合成员且该属性承担分流」的组；
+   * 其他 kind（如 input.kind）仍进入 valuesByProperty 做未知值对拍，
+   * 但不要求每个值都有独立对象字面量，避免把动态构造误报成缺失。
+   */
+  readonly requiredVariants: Set<string>;
+}
+
+/** 缓存的分析结果（undefined = 尚未创建 Program） */
+let analysisCache: ProtocolDispatchAnalysis | undefined;
+
+/**
+ * 读取两个协议联合的全部 `type` 字面量。
+ *
+ * 用类型检查器而不是第二个正则：联合成员可能是类型引用，正则会漏；
+ * 任一成员取不到字符串 type 时直接抛错，绝不把“没解析到”当成“没有成员”。
+ *
+ * @param checker  TypeScript 类型检查器
+ * @param source   protocol.ts 源文件
+ * @param aliasName 联合类型别名
+ * @returns 去重后的消息键集合
+ */
+function readProtocolUnionKeys(
+  checker: ts.TypeChecker,
+  source: ts.SourceFile,
+  aliasName: 'WebviewToExtensionMessage' | 'ExtensionToWebviewMessage',
+): Set<string> {
+  // 只找顶层类型别名；找不到说明协议结构已变，必须让守卫显式失败。
+  const alias = source.statements.find(
+    (statement): statement is ts.TypeAliasDeclaration =>
+      ts.isTypeAliasDeclaration(statement) && statement.name.text === aliasName,
+  );
+  if (!alias) throw new Error(`无法定位协议联合 ${aliasName}（protocol.ts 结构可能已变）`);
+  const aliasType = checker.getTypeAtLocation(alias.name);
+  const members = aliasType.isUnion() ? aliasType.types : [aliasType];
+  const keys = new Set<string>();
+  for (const member of members) {
+    const typeProperty = checker.getPropertyOfType(member, 'type');
+    if (!typeProperty) {
+      throw new Error(`${aliasName} 存在没有 type 属性的成员：${checker.typeToString(member)}`);
+    }
+    const propertyType = checker.getTypeOfSymbolAtLocation(
+      typeProperty,
+      typeProperty.valueDeclaration ?? alias,
+    );
+    const literals = propertyType.isUnion() ? propertyType.types : [propertyType];
+    let stringLiteralCount = 0;
+    for (const literal of literals) {
+      if (literal.isStringLiteral()) {
+        keys.add(literal.value);
+        stringLiteralCount += 1;
+      }
+    }
+    if (stringLiteralCount === 0) {
+      throw new Error(
+        `${aliasName} 的 type 不是字符串字面量联合：${checker.typeToString(propertyType)}`,
+      );
+    }
+  }
+  if (keys.size === 0) throw new Error(`${aliasName} 解析出的消息键为空`);
+  return keys;
+}
+
+/**
+ * 读取某个成员上指定字符串属性的全部字面量值。
+ *
+ * @param checker 类型检查器
+ * @param member 联合成员
+ * @param propertyName 属性名（type / action / kind / op）
+ */
+function readLiteralPropertyValues(
+  checker: ts.TypeChecker,
+  member: ts.Type,
+  propertyName: string,
+): string[] {
+  const property = checker.getPropertyOfType(member, propertyName);
+  if (!property) return [];
+  const propertyType = checker.getTypeOfSymbolAtLocation(
+    property,
+    property.valueDeclaration ?? member.symbol?.declarations?.[0] ?? undefined!,
+  );
+  const literals = propertyType.isUnion() ? propertyType.types : [propertyType];
+  return literals
+    .filter((literal): literal is ts.StringLiteralType => literal.isStringLiteral())
+    .map((literal) => literal.value);
+}
+
+/**
+ * 为一个协议联合建立判别值模型。
+ *
+ * 这里按**展平后的联合成员**逐个读取，不从正则猜 action/op。
+ * `RemoteActionPayload` / `McpWritePayload` 经交叉类型进入联合后，类型检查器
+ * 仍能给出每个成员的属性，因此不需要在守卫里复制一份动作清单。
+ *
+ * @param checker 类型检查器
+ * @param unionType 协议联合类型
+ * @param typeKeys 已解析的顶层消息键（用于防空集）
+ */
+function buildDiscriminantModel(
+  checker: ts.TypeChecker,
+  unionType: ts.Type,
+  typeKeys: Set<string>,
+): ProtocolDiscriminantModel {
+  const members = unionType.isUnion() ? unionType.types : [unionType];
+  /** 每个 type 下的成员；用于判断哪些属性真的承担同 type 分流 */
+  const membersByType = new Map<string, ts.Type[]>();
+  const valuesByProperty = new Map<string, Set<string>>();
+
+  for (const member of members) {
+    const typeValues = readLiteralPropertyValues(checker, member, 'type');
+    // 一个消息成员只能属于一个 type。若未来出现 `type: 'a' | 'b'` 的合并成员，
+    // 这里必须显式拆开并定义消费语义；静默按多值建组会让变体身份重新变模糊。
+    if (typeValues.length !== 1) {
+      throw new Error(
+        `${typeKeys.size} 个协议键中存在 type 字面量数量不为 1 的成员：${checker.typeToString(member)} → [${typeValues.join('|')}]`,
+      );
+    }
+    for (const typeValue of typeValues) {
+      const group = membersByType.get(typeValue) ?? [];
+      group.push(member);
+      membersByType.set(typeValue, group);
+    }
+    for (const typeValue of typeValues) {
+      for (const propertyName of DISCRIMINANT_PROPERTIES) {
+        for (const value of readLiteralPropertyValues(checker, member, propertyName)) {
+          const key = `${typeValue}/${propertyName}`;
+          const values = valuesByProperty.get(key) ?? new Set<string>();
+          values.add(value);
+          valuesByProperty.set(key, values);
+        }
+      }
+    }
+  }
+
+  const requiredVariants = new Set<string>();
+  for (const [typeValue, group] of membersByType) {
+    if (group.length < 2) continue;
+    for (const propertyName of DISCRIMINANT_PROPERTIES) {
+      const values = new Set(
+        group.flatMap((member) => readLiteralPropertyValues(checker, member, propertyName)),
+      );
+      // 只有该属性能区分多个成员时才要求逐值 witness；
+      // 例如 input.kind 有多个值但 type 成员本身可能已展开，仍按实际结构判断。
+      if (values.size <= 1) continue;
+      for (const value of values) {
+        requiredVariants.add(`${typeValue}/${propertyName}=${value}`);
+      }
+    }
+  }
+
+  return { unionType, typeKeys, valuesByProperty, requiredVariants };
+}
+
+/**
+ * 取消息表达式的**声明类型**，而不是当前 if 分支里已收窄的类型。
+ *
+ * 收窄后的类型会让后续 `else if` 分支只剩剩余联合，无法证明它原本属于哪个协议方向；
+ * 参数 / `event.data` 的符号声明则始终保留完整的上行或下行联合。
+ *
+ * @param checker 类型检查器
+ * @param expression `msg` / `event.data` 等消息表达式
+ * @returns 表达式声明处的类型
+ */
+function declaredMessageType(checker: ts.TypeChecker, expression: ts.Expression): ts.Type {
+  if (ts.isParenthesizedExpression(expression)) {
+    return declaredMessageType(checker, expression.expression);
+  }
+  if (ts.isIdentifier(expression)) {
+    const symbol = checker.getSymbolAtLocation(expression);
+    if (symbol?.valueDeclaration) {
+      return checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration);
+    }
+  }
+  if (ts.isPropertyAccessExpression(expression)) {
+    const symbol = checker.getSymbolAtLocation(expression.name);
+    if (symbol) return checker.getTypeOfSymbolAtLocation(symbol, expression);
+  }
+  return checker.getTypeAtLocation(expression);
+}
+
+/**
+ * 判断表达式是否整体属于目标协议联合。
+ *
+ * `any` / `unknown` 不算：否则任意测试替身或未类型化事件都会同时给两个方向打卡，
+ * 守卫会再次退化成“看到字符串就算消费”。`never` 分支也不算有效证据。
+ *
+ * @param checker 类型检查器
+ * @param type 待判定的声明类型
+ * @param protocolUnion 目标方向的协议联合
+ */
+function belongsToProtocol(
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  protocolUnion: ts.Type,
+): boolean {
+  // any 会让 isTypeAssignableTo 恒真，必须先排除；unknown 同理不能提供方向证据。
+  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false;
+  const parts = type.isUnion() ? type.types : [type];
+  const meaningfulParts = parts.filter((part) => !(part.flags & ts.TypeFlags.Never));
+  if (meaningfulParts.length === 0) return false;
+  return meaningfulParts.every((part) => checker.isTypeAssignableTo(part, protocolUnion));
+}
+
+/**
+ * 收集指定目录内真实的消息类型比较点。
+ *
+ * 支持两种现有分发形态：`msg.type === 'x'`（含 `!==` 早退）与 `switch (msg.type)`。
+ * 只接受声明类型属于目标协议方向的表达式，因此不会把 `round.status`、DTO 的 `kind`
+ * 或另一方向的消息误记为消费证据。测试文件整体排除，防止断言自己替生产分支打卡。
+ *
+ * @param program 宿主 TypeScript Program
+ * @param protocolFile protocol.ts 源文件
+ * @param protocolUnion 目标方向的协议联合
+ * @param allowedRoots 允许作为消费方的 src 相对目录（斜杠统一为 `/`）
+ * @returns 消息键 → 首个证据文件
+ */
+function collectConsumedMessageTypes(
+  program: ts.Program,
+  protocolFile: ts.SourceFile,
+  protocolUnion: ts.Type,
+  allowedRoots: readonly string[],
+): Map<string, string> {
+  const checker = program.getTypeChecker();
+  const consumed = new Map<string, string>();
+
+  /**
+   * 记录一个类型比较点；类型不属于目标协议方向时直接忽略。
+   *
+   * @param key 比较中的字符串字面量
+   * @param messageExpression `.type` 左侧的消息表达式
+   * @param evidenceFile 当前文件（用于失败信息定位）
+   */
+  const record = (key: string, messageExpression: ts.Expression, evidenceFile: string): void => {
+    const declaredType = declaredMessageType(checker, messageExpression);
+    if (!belongsToProtocol(checker, declaredType, protocolUnion)) return;
+    if (!consumed.has(key)) consumed.set(key, evidenceFile);
+  };
+
+  for (const sourceFile of program.getSourceFiles()) {
+    const absolutePath = sourceFile.fileName;
+    // 只扫宿主 src；Node 内置声明、内核 dist 类型与其他 package 都不是消费方。
+    const relativePath = relative(HOST_PACKAGE_ROOT, absolutePath).replaceAll('\\', '/');
+    if (!relativePath.startsWith('src/')) continue;
+    if (relativePath.includes('/__tests__/') || relativePath.endsWith('.test.ts')) continue;
+    if (absolutePath === protocolFile.fileName) continue;
+    const sourceRelative = relativePath.slice('src/'.length).toLowerCase();
+    if (!allowedRoots.some((root) => sourceRelative.startsWith(root))) continue;
+
+    /** 递归遍历当前源文件的 AST，收集二元比较与 switch case。 */
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isBinaryExpression(node) &&
+        (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken)
+      ) {
+        // 同时覆盖 `msg.type === 'x'` 与反向写法 `'x' === msg.type`。
+        for (const [left, right] of [
+          [node.left, node.right],
+          [node.right, node.left],
+        ] as const) {
+          if (
+            ts.isPropertyAccessExpression(left) &&
+            left.name.text === 'type' &&
+            ts.isStringLiteral(right)
+          ) {
+            record(right.text, left.expression, relativePath);
+          }
+        }
+      }
+      if (
+        ts.isSwitchStatement(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'type'
+      ) {
+        for (const clause of node.caseBlock.clauses) {
+          if (ts.isCaseClause(clause) && ts.isStringLiteral(clause.expression)) {
+            record(clause.expression.text, node.expression.expression, relativePath);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+  return consumed;
+}
+
+/**
+ * 收集判别值（action / kind / op）的真实生产与消费证据。
+ *
+ * 两类证据都收：
+ * - 对象字面量里同时出现 `type` 与判别属性（webview 发送 / host 回推）；
+ * - 声明类型属于目标协议联合的 `payload.action === 'x'` / `switch (payload.op)`。
+ *
+ * 后者覆盖 `revoke` 这类“兜底分支没有独立 case”的消费面；前者覆盖动态 action
+ * 无法被静态比较枚举的发送面。扫描排除测试与 protocol.ts 自身。
+ *
+ * @param program TypeScript Program
+ * @param model 目标方向的判别值模型
+ * @param allowedRoots 允许扫描的生产 / 消费目录
+ * @param objectLiteralRoots 该方向真实生产方所在目录（上行 = webview，下行 = extension）
+ */
+function collectObservedDiscriminants(
+  program: ts.Program,
+  model: ProtocolDiscriminantModel,
+  allowedRoots: readonly string[],
+  objectLiteralRoots: readonly string[],
+): Map<string, string> {
+  const checker = program.getTypeChecker();
+  const observed = new Map<string, string>();
+
+  /** 记录 `type/property=value`；不知道所属 type 时不收，避免同名 action 串台 */
+  const record = (
+    typeValue: string | undefined,
+    propertyName: string,
+    value: string,
+    evidenceFile: string,
+  ): void => {
+    if (!typeValue || !model.typeKeys.has(typeValue)) return;
+    // 只接收当前方向确实声明了该判别属性的组合。
+    // 上下行有同名 type（general_setting / remote_settings），不能因对象字面量
+    // 里出现同名 action/kind 就把另一方向的值记进来。删除单个变体后该属性组仍在，
+    // 所以遗留的已删值依然会进入 observed，并被 unknown 断言抓住。
+    if (!model.valuesByProperty.has(`${typeValue}/${propertyName}`)) return;
+    const key = `${typeValue}/${propertyName}=${value}`;
+    if (!observed.has(key)) observed.set(key, evidenceFile);
+  };
+
+  for (const sourceFile of program.getSourceFiles()) {
+    const absolutePath = sourceFile.fileName;
+    const relativePath = relative(HOST_PACKAGE_ROOT, absolutePath).replaceAll('\\', '/');
+    if (!relativePath.startsWith('src/')) continue;
+    if (relativePath.includes('/__tests__/') || relativePath.endsWith('.test.ts')) continue;
+    if (absolutePath.endsWith('shared/protocol.ts')) continue;
+    const sourceRelative = relativePath.slice('src/'.length).toLowerCase();
+    if (!allowedRoots.some((root) => sourceRelative.startsWith(root))) continue;
+
+    /** 从对象字面量的显式属性读取 `type` 与某个判别属性的字符串值 */
+    const readLiteralProperty = (
+      object: ts.ObjectLiteralExpression,
+      name: string,
+    ): string | undefined => {
+      for (const property of object.properties) {
+        if (
+          ts.isPropertyAssignment(property) &&
+          (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+          property.name.text === name &&
+          ts.isStringLiteral(property.initializer)
+        ) {
+          return property.initializer.text;
+        }
+      }
+      return undefined;
+    };
+
+    /**
+     * 从当前控制流收窄后的消息表达式推导唯一 type。
+     *
+     * 不能用声明类型的第一个字面量：完整联合含多个 type，取首个会把 action 证据
+     * 归错组；也不能手工向外层 if 回溯，因为 `else` / `!==` 分支的方向相反。
+     * 推导不出唯一 type（例如无 type 的独立 payload 参数）时返回 undefined，
+     * 该比较点不提供证据；变体覆盖由真实生产对象字面量兜底。
+     */
+    const inferSingleType = (messageExpression: ts.Expression): string | undefined => {
+      const narrowedType = checker.getTypeAtLocation(messageExpression);
+      if (!belongsToProtocol(checker, narrowedType, model.unionType)) return undefined;
+      const typeValues = readLiteralPropertyValues(checker, narrowedType, 'type');
+      return typeValues.length === 1 ? typeValues[0] : undefined;
+    };
+
+    /** 递归遍历 AST，收集对象生产点与属性比较点 */
+    const visit = (node: ts.Node): void => {
+      if (ts.isObjectLiteralExpression(node)) {
+        const typeValue = readLiteralProperty(node, 'type');
+        // 对象字面量只认该方向的生产方，避免把反方向发送的同名 type 算成自己的证据。
+        const isProducerFile = objectLiteralRoots.some((root) => sourceRelative.startsWith(root));
+        if (typeValue && isProducerFile) {
+          for (const propertyName of DISCRIMINANT_PROPERTIES) {
+            const value = readLiteralProperty(node, propertyName);
+            if (value) record(typeValue, propertyName, value, relativePath);
+          }
+        }
+      }
+      if (
+        ts.isBinaryExpression(node) &&
+        (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken)
+      ) {
+        for (const [left, right] of [
+          [node.left, node.right],
+          [node.right, node.left],
+        ] as const) {
+          if (
+            ts.isPropertyAccessExpression(left) &&
+            DISCRIMINANT_PROPERTIES.includes(
+              left.name.text as (typeof DISCRIMINANT_PROPERTIES)[number],
+            ) &&
+            ts.isStringLiteral(right)
+          ) {
+            // 只接受目标协议方向且已收窄到唯一 type 的消息；any / 无关 DTO 不提供证据。
+            const typeValue = inferSingleType(left.expression);
+            record(typeValue, left.name.text, right.text, relativePath);
+          }
+        }
+      }
+      if (
+        ts.isSwitchStatement(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        DISCRIMINANT_PROPERTIES.includes(
+          node.expression.name.text as (typeof DISCRIMINANT_PROPERTIES)[number],
+        )
+      ) {
+        const directType = inferSingleType(node.expression.expression);
+        for (const clause of node.caseBlock.clauses) {
+          if (ts.isCaseClause(clause) && ts.isStringLiteral(clause.expression)) {
+            record(directType, node.expression.name.text, clause.expression.text, relativePath);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+  return observed;
+}
+
+/**
+ * 执行一次完整协议分析（惰性 + 缓存）。
+ *
+ * 不 import 内核源码、不把任何 src 文件拉进测试运行时：只读宿主 tsconfig 构建
+ * 内存中的 TypeScript Program，因此没有 rootDir 越界或跨代 dist 问题。
+ */
+function analyzeProtocolDispatches(): ProtocolDispatchAnalysis {
+  if (analysisCache) return analysisCache;
+  const configFile = ts.readConfigFile(HOST_TSCONFIG_PATH, ts.sys.readFile);
+  if (configFile.error) {
+    throw new Error(
+      `读取宿主 tsconfig 失败：${ts.flattenDiagnosticMessageText(configFile.error.messageText, '\n')}`,
+    );
+  }
+  const parsedConfig = ts.parseJsonConfigFileContent(configFile.config, ts.sys, HOST_PACKAGE_ROOT);
+  // 测试文件不参与生产消费枚举；排除它们也避免把测试里的构造消息误认成分支。
+  const productionRootNames = parsedConfig.fileNames.filter(
+    (fileName) => !fileName.replaceAll('\\', '/').includes('/__tests__/'),
+  );
+  const program = ts.createProgram(productionRootNames, {
+    ...parsedConfig.options,
+    noEmit: true,
+  });
+  const protocolPath = join(HOST_PACKAGE_ROOT, 'src', 'shared', 'protocol.ts');
+  // TS 在 Windows 上可能保留 tsconfig 里的正斜杠；比较前统一斜杠，不能拿原始路径串直接比。
+  const normalizePath = (value: string): string => value.replaceAll('\\', '/').toLowerCase();
+  const protocolFile = program
+    .getSourceFiles()
+    .find((sourceFile) => normalizePath(sourceFile.fileName) === normalizePath(protocolPath));
+  if (!protocolFile) throw new Error('TypeScript Program 未包含 shared/protocol.ts');
+  const checker = program.getTypeChecker();
+
+  const webviewToHostAlias = protocolFile.statements.find(
+    (statement): statement is ts.TypeAliasDeclaration =>
+      ts.isTypeAliasDeclaration(statement) && statement.name.text === 'WebviewToExtensionMessage',
+  );
+  const hostToWebviewAlias = protocolFile.statements.find(
+    (statement): statement is ts.TypeAliasDeclaration =>
+      ts.isTypeAliasDeclaration(statement) && statement.name.text === 'ExtensionToWebviewMessage',
+  );
+  if (!webviewToHostAlias || !hostToWebviewAlias) {
+    throw new Error('无法定位两个协议消息联合（protocol.ts 结构可能已变）');
+  }
+  const webviewToHostType = checker.getTypeAtLocation(webviewToHostAlias.name);
+  const hostToWebviewType = checker.getTypeAtLocation(hostToWebviewAlias.name);
+  const webviewToHostKeys = readProtocolUnionKeys(
+    checker,
+    protocolFile,
+    'WebviewToExtensionMessage',
+  );
+  const hostToWebviewKeys = readProtocolUnionKeys(
+    checker,
+    protocolFile,
+    'ExtensionToWebviewMessage',
+  );
+  const webviewToHostDiscriminants = buildDiscriminantModel(
+    checker,
+    webviewToHostType,
+    webviewToHostKeys,
+  );
+  const hostToWebviewDiscriminants = buildDiscriminantModel(
+    checker,
+    hostToWebviewType,
+    hostToWebviewKeys,
+  );
+
+  analysisCache = {
+    webviewToHostKeys,
+    hostToWebviewKeys,
+    // 上行由扩展宿主 / 面板 / 共享面板助手消费；webview 发消息的脚本不在此列。
+    consumedByHost: collectConsumedMessageTypes(program, protocolFile, webviewToHostType, [
+      'extension/',
+      'webview/panels/',
+      'webview/helpers/',
+    ]),
+    // 下行只认浏览器侧脚本与被它们调用的渲染助手；宿主生产点不能给自己打卡。
+    consumedByWebview: collectConsumedMessageTypes(program, protocolFile, hostToWebviewType, [
+      'webview/scripts/',
+      'webview/helpers/',
+      'webview/components/',
+    ]),
+    webviewToHostDiscriminants,
+    hostToWebviewDiscriminants,
+    // 上行：webview 是生产方，宿主 / 面板是消费方；两面都扫才能覆盖动态构造与兜底分支。
+    observedWebviewToHostVariants: collectObservedDiscriminants(
+      program,
+      webviewToHostDiscriminants,
+      ['webview/', 'extension/'],
+      // 浏览器脚本才是上行生产方；webview/panels 与 webview/helpers 是扩展宿主侧。
+      ['webview/scripts/', 'webview/components/'],
+    ),
+    // 下行：宿主是生产方，webview 是消费方。
+    observedHostToWebviewVariants: collectObservedDiscriminants(
+      program,
+      hostToWebviewDiscriminants,
+      ['extension/', 'webview/'],
+      // panels / helpers 运行在扩展宿主，是下行生产方；scripts / components 只消费。
+      ['extension/', 'webview/panels/', 'webview/helpers/'],
+    ),
+  };
+  return analysisCache;
+}
+
+/**
+ * 断言一组判别值：协议声明的每个变体都有真实 witness，代码中出现的变体也都被协议承认。
+ *
+ * @param direction 失败信息中的方向名
+ * @param model 协议判别值模型
+ * @param observed 源码中实际观测到的变体
+ */
+function expectDiscriminantCoverage(
+  direction: string,
+  model: ProtocolDiscriminantModel,
+  observed: Map<string, string>,
+): void {
+  const missing = [...model.requiredVariants].filter((variant) => !observed.has(variant)).sort();
+  const unknown = [...observed.keys()]
+    .filter((variant) => {
+      const separator = variant.indexOf('/');
+      const equal = variant.indexOf('=', separator);
+      if (separator < 0 || equal < 0) return false;
+      const propertyKey = variant.slice(0, equal);
+      const value = variant.slice(equal + 1);
+      return !model.valuesByProperty.get(propertyKey)?.has(value);
+    })
+    .sort();
+  expect(
+    missing,
+    `${direction} 以下协议判别变体没有生产对象或类型匹配的消费分支：[${missing.join(', ')}]`,
+  ).toEqual([]);
+  expect(
+    unknown,
+    `${direction} 以下代码中的判别值不在协议联合中（删除 / 改名成员后遗留？）：[${unknown.join(', ')}]`,
+  ).toEqual([]);
+}
+
 describe('协议消息类型计数守卫（V-1）', () => {
-  it('protocol.ts 消息类型总数应低于治理阈值（达阈值即失败，提示启动治理评估）', () => {
+  it('正则提取集必须与两个联合的完整消息键一致，且总数低于治理阈值', () => {
     // 读取协议单一真理源源码（与运行时同一文件，非复制品，避免守卫自身漂移）
     const source = readFileSync(join(__dirname, '../protocol.ts'), 'utf-8');
     const types = extractMessageTypes(source);
-    // 解析器自证：空集或只剩零散步进字面量时，阈值判断会失去意义。
-    // 两个锚只证明基础结构仍可解析，不替代各消息分支的行为测试。
-    expect(types.size, '协议消息提取结果为空：正则或联合类型结构已失效').toBeGreaterThan(0);
-    expect(types, '协议提取缺少已知基础消息，疑似只解析到部分结构').toContain('input');
-    expect(types, '协议提取缺少已知就绪消息，疑似只解析到部分结构').toContain('ready');
+    const analysis = analyzeProtocolDispatches();
+    const unionKeys = new Set([...analysis.webviewToHostKeys, ...analysis.hostToWebviewKeys]);
+    // 完整枚举对拍：任一联合键被正则漏掉，或正则把非消息 type 字段计进来，都会红。
+    // 这比 input / ready 两个锚更强：删除任意一个唯一消息键都不可能继续假绿。
+    expect(types, '正则提取的消息键与协议联合完整枚举不一致').toEqual(unionKeys);
     const count = types.size;
     expect(
       count,
       `协议消息类型已达 ${count} 条（阈值 ${IPC_CHANNEL_GOVERNANCE_THRESHOLD}），需启动通道合并/收敛治理评估`,
     ).toBeLessThan(IPC_CHANNEL_GOVERNANCE_THRESHOLD);
+    // 首次构建完整 TypeScript Program 需数秒；只放宽本用例，不改 vitest 全局超时。
+  }, 30_000);
+
+  it('上行每个消息键都有宿主消费分支，且没有协议外分支（删任一成员必红）', () => {
+    const analysis = analyzeProtocolDispatches();
+    const missing = [...analysis.webviewToHostKeys]
+      .filter((key) => !analysis.consumedByHost.has(key))
+      .sort();
+    const unknown = [...analysis.consumedByHost.keys()]
+      .filter((key) => !analysis.webviewToHostKeys.has(key))
+      .sort();
+    expect(
+      missing,
+      `以下上行消息在宿主 / 面板 / 共享助手中没有类型匹配的消费分支：[${missing.join(', ')}]`,
+    ).toEqual([]);
+    expect(unknown, `以下宿主分支比较了不在上行协议联合中的 type：[${unknown.join(', ')}]`).toEqual(
+      [],
+    );
+  });
+
+  it('下行每个消息键都有 webview 消费分支，且没有协议外分支（删任一成员必红）', () => {
+    const analysis = analyzeProtocolDispatches();
+    const missing = [...analysis.hostToWebviewKeys]
+      .filter((key) => !analysis.consumedByWebview.has(key))
+      .sort();
+    const unknown = [...analysis.consumedByWebview.keys()]
+      .filter((key) => !analysis.hostToWebviewKeys.has(key))
+      .sort();
+    expect(
+      missing,
+      `以下下行消息在 webview 脚本 / 渲染助手中没有类型匹配的消费分支：[${missing.join(', ')}]`,
+    ).toEqual([]);
+    expect(
+      unknown,
+      `以下 webview 分支比较了不在下行协议联合中的 type：[${unknown.join(', ')}]`,
+    ).toEqual([]);
+  });
+
+  it('上行同 type 的 action/kind/op 变体完整对拍（删任一成员必红）', () => {
+    const analysis = analyzeProtocolDispatches();
+    expectDiscriminantCoverage(
+      '上行',
+      analysis.webviewToHostDiscriminants,
+      analysis.observedWebviewToHostVariants,
+    );
+  });
+
+  it('下行同 type 的 kind 变体完整对拍（删任一成员必红）', () => {
+    const analysis = analyzeProtocolDispatches();
+    expectDiscriminantCoverage(
+      '下行',
+      analysis.hostToWebviewDiscriminants,
+      analysis.observedHostToWebviewVariants,
+    );
   });
 });
 

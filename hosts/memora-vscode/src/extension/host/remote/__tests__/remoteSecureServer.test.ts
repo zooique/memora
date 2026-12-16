@@ -27,6 +27,7 @@ import {
   type RemoteBridgePorts,
   type RemoteBridgeSecurity,
 } from '../remoteBridge.js';
+import { RemoteFailureLimiter } from '../remoteRateLimiter.js';
 
 /** 内存版 SecretStorage（只为生成测试身份） */
 class MemorySecretStore implements RemoteIdentitySecretStore {
@@ -266,6 +267,75 @@ describe('RemoteSecureServer — 未配对证书 / 无证书 / 握手失败', ()
     await waitFor(() => audits.length === 1);
     expect(audits[0]).toMatchObject({ event: 'tls_peer_rejected', detail: 'rate_limited' });
     expect(secure.fingerprintOf(captured[0])).toBeUndefined();
+  });
+
+  it('真实限流器：无证书失败达到阈值后，有效证书也在 TLS 层被失败关闭', async () => {
+    const pc = await makeIdentity();
+    const phone = await makeIdentity();
+    // 阈值取 2：两次无证书握手是真实失败源，第三次由有效证书验证「封禁后不登记指纹」。
+    // 不用 boolean mock：这里同时证明 secureServer 的 noteFailure / isBlocked 与真实状态机接通。
+    const limiter = new RemoteFailureLimiter({ maxFailures: 2, windowMs: 60_000 });
+    const audits: Array<{ event: string; detail?: string; ip?: string }> = [];
+    const security: RemoteSecureServerSecurity = {
+      isBlocked: (ip) => limiter.check(ip).blocked,
+      noteFailure: (ip) => {
+        limiter.noteFailure(ip);
+      },
+      audit: (event) => audits.push(event),
+    };
+    const secure = createRemoteSecureServer({ identity: pc, security });
+    opened.push(secure);
+    const port = await secure.listen({ host: '127.0.0.1', port: 0 });
+
+    /** 完成一次无证书连接并等服务端关闭（客户端证书缺失不影响 TCP/TLS 握手完成）。 */
+    const connectWithoutCertificate = async (): Promise<void> => {
+      await new Promise<void>((resolve, reject) => {
+        const client = connectClient(port);
+        const timer = setTimeout(() => {
+          client.destroy();
+          reject(new Error('无证书连接没有被断开'));
+        }, 3_000);
+        client.on('error', () => undefined);
+        client.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    };
+
+    await connectWithoutCertificate();
+    await waitFor(
+      () => audits.filter((event) => event.detail === 'no_client_certificate').length === 1,
+    );
+    expect(limiter.blockedSummary().count).toBe(0);
+
+    await connectWithoutCertificate();
+    await waitFor(
+      () => audits.filter((event) => event.detail === 'no_client_certificate').length === 2,
+    );
+    // 不把具体 IP 写死：Node 在不同环境可能给 127.0.0.1 或 ::1，但同一服务端看到的是同一个键。
+    expect(limiter.blockedSummary().count).toBe(1);
+
+    const captured: TLSSocket[] = [];
+    secure.server.on('secureConnection', (socket: TLSSocket) => captured.push(socket));
+    const blockedClient = connectClient(port, phone);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        blockedClient.destroy();
+        reject(new Error('封禁后的有效证书连接没有被断开'));
+      }, 3_000);
+      blockedClient.on('error', () => undefined);
+      blockedClient.once('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+
+    await waitFor(() => audits.some((event) => event.detail === 'rate_limited'));
+    expect(captured).toHaveLength(1);
+    expect(secure.fingerprintOf(captured[0])).toBeUndefined();
+    // 封禁期内不再叠加失败计数（否则每次重试都会续期）；审计只多一条拒绝记录。
+    expect(audits.filter((event) => event.event === 'tls_peer_rejected')).toHaveLength(3);
   });
 });
 

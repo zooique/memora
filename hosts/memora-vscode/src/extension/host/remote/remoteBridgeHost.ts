@@ -1062,7 +1062,7 @@ function createHostRemoteFs(): RemoteFs {
  *
  * @param dir `context.globalStorageUri.fsPath`
  */
-function createAuditSink(dir: string): RemoteAuditSink {
+export function createAuditSink(dir: string): RemoteAuditSink {
   const file = path.join(dir, AUDIT_FILE_NAME);
   return {
     append: async (line) => {
