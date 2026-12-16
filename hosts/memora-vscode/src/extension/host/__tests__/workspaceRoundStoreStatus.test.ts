@@ -121,6 +121,47 @@ describe('WorkspaceRoundStore 索引态读取（P1 会话终态投影）', () =>
     ]);
   });
 
+  it('落盘白名单往返保留 Round 的全部已知字段（防复制循环漏键）', () => {
+    const dir = makeTempDir('memora-round-persisted-fields-test-');
+    const store = new WorkspaceRoundStore(dir);
+    store.load();
+
+    // Required<Round> 让未来新增的可选字段也必须进入本样本；否则新字段即使已登记到
+    // ROUND_PERSISTED_KEYS，仍可能因复制循环漏写而没有任何行为断言转红。
+    const round: Required<Round> = {
+      ...makeRound('round-all-fields', 'complete'),
+      origin: 'hosted',
+      dispatchedBy: { from: 'session-creator', via: 'delegate' },
+      assistantMessage: {
+        id: 'round-all-fields-assistant',
+        role: 'assistant',
+        content: '已完成',
+        timestamp: '2026-11-13T10:00:01.000Z',
+      },
+      interactiveInputs: [
+        {
+          id: 'round-all-fields-input',
+          role: 'user',
+          content: '补充',
+          timestamp: '2026-11-13T10:00:02.000Z',
+          kind: 'supplement',
+        },
+      ],
+      pendingAsk: [{ question: '继续吗？', options: ['继续', '停止'] }],
+      evidence: [],
+      assistantLog: [],
+      completedAt: '2026-11-13T10:00:03.000Z',
+      processEvents: [],
+      changedFiles: ['src/example.ts'],
+    };
+    store.save(round);
+
+    // 换实例读取，避免 save() 写入的内存缓存让断言绕过真实 JSON 落盘。
+    const reopened = new WorkspaceRoundStore(dir);
+    reopened.load();
+    expect(reopened.getById('round-all-fields')).toEqual(round);
+  });
+
   it('sweepOrphans 不把 delete=false 的轮交给摘要软删', () => {
     const dir = makeTempDir('memora-sweep-failed-delete-test-');
     const store = new WorkspaceRoundStore(dir);

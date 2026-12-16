@@ -19,6 +19,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 /**
  * IPC 消息类型治理阈值 = 135（判据类计数：数字 + 时点 + 重算指引，缺一即裸快照）
@@ -149,6 +150,11 @@ describe('协议消息类型计数守卫（V-1）', () => {
     // 读取协议单一真理源源码（与运行时同一文件，非复制品，避免守卫自身漂移）
     const source = readFileSync(join(__dirname, '../protocol.ts'), 'utf-8');
     const types = extractMessageTypes(source);
+    // 解析器自证：空集或只剩零散步进字面量时，阈值判断会失去意义。
+    // 两个锚只证明基础结构仍可解析，不替代各消息分支的行为测试。
+    expect(types.size, '协议消息提取结果为空：正则或联合类型结构已失效').toBeGreaterThan(0);
+    expect(types, '协议提取缺少已知基础消息，疑似只解析到部分结构').toContain('input');
+    expect(types, '协议提取缺少已知就绪消息，疑似只解析到部分结构').toContain('ready');
     const count = types.size;
     expect(
       count,
@@ -180,17 +186,26 @@ const CHAT_PANEL_PATH = join(__dirname, '../../webview/panels/chatPanel.ts');
 const SETTINGS_PANEL_PATH = join(__dirname, '../../webview/panels/settingsPanel.ts');
 
 /**
+ * 切出 AGENT_EVENTS 的对象字面量（含最外层花括号）。
+ * 键集提取与运行时值集求值共用此入口，避免两套定位坐标各自漂移。
+ */
+function readAgentEventObjectLiteral(source: string): string {
+  // end 用 `} as const;` 锚定，避免匹配后面的 AgentEventMap 接口。
+  const blockStart = source.indexOf('AGENT_EVENTS = {');
+  const blockEnd = source.indexOf('} as const;', blockStart);
+  if (blockStart < 0 || blockEnd < 0) {
+    throw new Error('无法定位 AGENT_EVENTS 块（eventEmitter.ts 结构可能已变）');
+  }
+  const objectStart = source.indexOf('{', blockStart);
+  return source.slice(objectStart, blockEnd + 1);
+}
+
+/**
  * 从 eventEmitter.ts 源码提取 AGENT_EVENTS 键集（真理源）
  * 先切片出 AGENT_EVENTS = { ... } 块，再剥注释、匹配 `  key: 'value'` 键行
  */
 function extractAgentEventKeys(source: string): Set<string> {
-  // 切片 AGENT_EVENTS = { ... } 块（end 用 `} as const;` 锚定，避免匹配后面的 AgentEventMap 接口）
-  const blockStart = source.indexOf('AGENT_EVENTS = {');
-  const blockEnd = source.indexOf('} as const;');
-  if (blockStart < 0 || blockEnd < 0) {
-    throw new Error('无法定位 AGENT_EVENTS 块（eventEmitter.ts 结构可能已变）');
-  }
-  const block = source.slice(blockStart, blockEnd);
+  const block = readAgentEventObjectLiteral(source);
   // 去块注释
   const noBlockComments = block.replace(/\/\*[\s\S]*?\*\//g, '');
   // 去行注释
@@ -243,6 +258,16 @@ describe('Agent 事件宿主消费对账守卫（V-2）', () => {
     // 真理源：内核事件定义
     const eventEmitterSource = readFileSync(EVENT_EMITTER_PATH, 'utf-8');
     const allEvents = extractAgentEventKeys(eventEmitterSource);
+    // 与同一份 AGENT_EVENTS 对象字面量对拍：只求值常量块，不 import 整个内核模块。
+    // 直接 import 会把内核 src 拉进宿主 rootDir；读 dist 又可能受跨代构建影响。
+    const eventObjectLiteral = readAgentEventObjectLiteral(eventEmitterSource)
+      // 块内 JSDoc 可含任意说明文字，求值前剥注释；对象本身只有字符串字面量。
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    const runtimeEvents = new Set<string>(
+      Object.values(runInNewContext(`(${eventObjectLiteral})`) as Record<string, string>),
+    );
+    expect(allEvents, 'AGENT_EVENTS 源码提取结果必须与运行时键集完全一致').toEqual(runtimeEvents);
 
     // 宿主消费：chatPanel + settingsPanel 两个核心入口
     const consumedFromHost = extractHostConsumedEvents([CHAT_PANEL_PATH, SETTINGS_PANEL_PATH]);

@@ -119,7 +119,7 @@ function flowAgentStub(opts: FlowStubOptions = {}): Agent {
     getEffectiveMaxTokens: () => undefined,
     getPendingInterjections: () => [],
     clearPendingInterjections: () => [],
-    removePendingInterjections: () => [],
+    removePendingInterject: () => true,
     listBackgroundTasks: () => [],
     memory: { softDeleteRoundSummaries: vi.fn() },
     on: vi.fn(),
@@ -481,18 +481,50 @@ describe('chatPanel · agent 强制依赖面守卫（P1-2）', () => {
     }
   });
 
-  it('严格依赖的运行时行为锁：替身缺方法 ⇒ 同步投影路径必须真的抛错（不得被 .?. 兜住）', () => {
-    // 机制说明：`this._agent?.foo()` 的 `?.` **只短路 _agent == null**；
-    // `_agent` 存在而 foo 缺失时仍会 TypeError（区别于 `?.foo?.()`）。
-    // 本例是对该语义的运行时再验证——即便源码守卫被绕过，这里也会红。
-    for (const name of REGISTERED_STRICT) {
-      // 缺该方法的最小替身：直接索引访问即可，不必穿 Agent 类型
-      const incomplete: Record<string, () => unknown> = { on: vi.fn(), off: vi.fn() };
-      expect(
-        () => incomplete[name](),
-        `${name} 缺失时应当抛 TypeError（当前写法是严格的）`,
-      ).toThrow(TypeError);
-    }
+  it.each([
+    {
+      name: 'isPausePending',
+      // 真实投影入口：缺方法必须让同步取值失败，而不是由测试自己调用空对象。
+      drive: (h: PanelHandle) => () => h.provider.projectSession('2026-10-17-s1'),
+    },
+    {
+      name: 'getEffectiveMaxTokens',
+      // buildRoundMeta 是私有方法；这里只绕过 TS 可见性，方法体与调用依赖仍是生产实现。
+      drive: (h: PanelHandle) => () =>
+        (
+          h.provider as unknown as {
+            buildRoundMeta(config: undefined, agent: Agent): unknown;
+          }
+        ).buildRoundMeta(undefined, h.cast._agent),
+    },
+    {
+      name: 'getMetrics',
+      drive: (h: PanelHandle) => () => h.provider.getDiagnosticData(),
+    },
+    {
+      name: 'clearPendingInterjections',
+      drive: (h: PanelHandle) => () =>
+        (
+          h.provider as unknown as {
+            handleWebviewMessage(msg: { type: 'clear_pending_queue' }): void;
+          }
+        ).handleWebviewMessage({ type: 'clear_pending_queue' }),
+    },
+    {
+      name: 'removePendingInterject',
+      drive: (h: PanelHandle) => () =>
+        (
+          h.provider as unknown as {
+            handleWebviewMessage(msg: { type: 'remove_pending_item'; index: number }): void;
+          }
+        ).handleWebviewMessage({ type: 'remove_pending_item', index: 0 }),
+    },
+  ])('严格依赖 $name：真实消费入口缺方法时必须抛 TypeError', ({ name, drive }) => {
+    // 每个用例只删一个方法，并断言错误确实来自该方法；若先被其他缺方法打断，
+    // toThrow(name) 会失败，防止“任意 TypeError 都算通过”的假阳性。
+    const h = setupPanel(flowAgentStub({ omit: [name] }));
+    h.cast._currentSessionId = '2026-10-17-s1';
+    expect(drive(h), `${name} 缺失时真实消费入口必须抛错`).toThrow(name);
   });
 });
 
