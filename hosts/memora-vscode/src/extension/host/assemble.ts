@@ -115,6 +115,20 @@ const CHINESE_MESSAGES: UIMessages = {
   // （1 次首试 + N 次重试）——文案用「尝试」口径，勿写「重试 N 次」（恒多报 1）。
   emptyResponseFallbackTruncated: (attempts: number) =>
     `模型思考过长耗尽输出预算，已自动尝试 ${attempts} 次仍为空——建议调大模型输出上限`,
+  // 不可交付收场原因：随 error 过程事件实时显示并重放，托管落定通知据此归因为失败。
+  // detail 只用于保留原始异常 / 丢失调用条数，不做文案匹配。
+  deliveryFailureNotice: (reason, detail) => {
+    switch (reason) {
+      case 'empty-response':
+        return '模型未返回可用内容，本轮未完成。';
+      case 'dropped-tool-calls':
+        return `${detail ?? '部分'} 个不完整的工具调用在执行前被丢弃，本轮未完成；请让模型重试缺失动作。`;
+      case 'request-failed':
+        return `模型请求重试耗尽，仅显示了不可用提示，本轮未完成。${detail ? ` 原始错误：${detail}` : ''}`;
+      case 'stream-interrupted':
+        return `模型输出流中断，只保留了部分内容，本轮未完成。${detail ? ` 原始错误：${detail}` : ''}`;
+    }
+  },
 };
 
 /**

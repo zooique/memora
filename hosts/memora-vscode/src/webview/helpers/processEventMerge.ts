@@ -13,6 +13,64 @@
  * @module processEventMerge
  */
 import type { ProcessEvent, ProcessMetricsPayload } from '@zooique/memora';
+import { countToolFailures } from './processFlowModel.js';
+
+/** 流前累计指标快照（字段与 agent.getMetrics() 的对应计数同源） */
+export interface FlowMetricsBaseline {
+  in: number;
+  out: number;
+  unparsed: number;
+  emptyResp: number;
+  truncRecover: number;
+}
+
+/** 流末累计指标（只取本函数消费的字段，禁止面板再手算第二份差量） */
+export interface FlowMetricsTotals {
+  llm: {
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    emptyResponseCount: number;
+    truncationRecoveryCount: number;
+  };
+  tools: { unparsedToolIntentCount: number };
+}
+
+/** 本段流结束时的指标输入 */
+export interface FlowMetricsInput {
+  /** 本段耗时（毫秒） */
+  durationMs: number;
+  /** 流前累计快照 */
+  before: FlowMetricsBaseline;
+  /** 流末累计值 */
+  now: FlowMetricsTotals;
+  /** 本流各轮已累积的过程事件（工具失败数从中读取） */
+  events: readonly ProcessEvent[];
+  /** 盘面优先、缺轮流内兜底后的成功态 */
+  success: boolean;
+}
+
+/**
+ * 构造一条流尾 metrics 事件载荷
+ *
+ * 纯函数外置：面板只负责取累计指标差量与成功态；工具失败口径与可选计数字段集中在此，
+ * 避免收场段为拼对象堆出超长函数。字段语义与 mergeMetricsPayload 的段级求和一致。
+ */
+export function buildFlowMetricsPayload(input: FlowMetricsInput): ProcessMetricsPayload {
+  const { before, now } = input;
+  // 累计计数可能因会话重建 / 计数清零而回退：差量钳到 0，不能向盘面写负数。
+  const delta = (current: number, baseline: number): number => Math.max(0, current - baseline);
+  return {
+    durationMs: input.durationMs,
+    tokenIn: delta(now.llm.totalInputTokens, before.in),
+    tokenOut: delta(now.llm.totalOutputTokens, before.out),
+    // 普通工具失败排除策略拦截；delegate_task 只计 failed（四态口径见 countToolFailures）。
+    toolFailureCount: countToolFailures(input.events),
+    unparsedToolIntentCount: delta(now.tools.unparsedToolIntentCount, before.unparsed),
+    emptyResponseCount: delta(now.llm.emptyResponseCount, before.emptyResp),
+    truncationRecoveryCount: delta(now.llm.truncationRecoveryCount, before.truncRecover),
+    success: input.success,
+  };
+}
 
 /**
  * metrics 同轮段级合并（多流续跑防丢失）

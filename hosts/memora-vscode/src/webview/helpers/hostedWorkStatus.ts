@@ -45,15 +45,16 @@ export function noteFlowSettled(
   sessionStore: SessionStoreLite,
   aborted: boolean,
   pausedOnPurpose: boolean,
+  succeeded: boolean = !aborted && !pausedOnPurpose,
 ): void {
   const meta = sessionStore.getSessionMeta(sessionId);
   if (meta?.origin !== 'hosted') return;
-  if (aborted) {
+  if (pausedOnPurpose) return; // 软暂停不是终态，保持 'working' 允许续跑
+  if (aborted || !succeeded) {
     sessionStore.updateSessionMeta(sessionId, { workStatus: 'failed' });
-  } else if (!pausedOnPurpose) {
+  } else {
     sessionStore.updateSessionMeta(sessionId, { workStatus: 'completed' });
   }
-  // pausedOnPurpose 时 workStatus 保持 'working'（软暂停允许续跑，不是终态）
 }
 
 /**

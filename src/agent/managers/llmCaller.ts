@@ -129,6 +129,18 @@ export interface LlmCallResult {
   thinkingChars: number;
   /** 收场前的 chat 尝试总数（1 = 首试即收场；空响应重试累加。重试属同一步内的多次尝试，非多个 step） */
   attempts: number;
+  /**
+   * 本次结果是降级产物，不是模型的正常交付：
+   * - `kind='request-failed'`：重试耗尽后由内核生成固定不可用提示；
+   * - `kind='stream-interrupted'`：流式中途异常，按 degrade 策略保留已生成的部分正文。
+   * 缺省 = 正常收到模型响应。loop 据此落失败事实，禁止宿主匹配降级文案。
+   */
+  degraded?: {
+    /** 降级发生的位置：请求重试耗尽 / 流式已开始后中断 */
+    kind: 'request-failed' | 'stream-interrupted';
+    /** 最后一次异常的原始信息，供失败归因与历史留痕（不参与展示文案匹配） */
+    error: string;
+  };
 }
 
 /**
@@ -506,6 +518,7 @@ export class LlmCaller {
               droppedToolCalls,
               thinkingChars,
               attempts: attemptsMade,
+              degraded: { kind: 'stream-interrupted', error: e.message },
             };
           }
           llmSpan.recordException(e);
@@ -529,6 +542,7 @@ export class LlmCaller {
               droppedToolCalls,
               thinkingChars,
               attempts: attemptsMade,
+              degraded: { kind: 'request-failed', error: e.message },
             };
           }
           llmSpan.recordException(e);

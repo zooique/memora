@@ -517,8 +517,10 @@ export class HostedSessionNotifier {
     roundId: string | undefined,
     paused: boolean,
     hostAborted: boolean,
+    settledRound?: Round,
   ): boolean {
-    const round = roundId ? this.deps.readRound(roundId) : undefined;
+    // 面板在最终事件 checkpoint 后传入最新轮；暂停停止等无活跃流的入口仍回盘上读。
+    const round = settledRound ?? (roundId ? this.deps.readRound(roundId) : undefined);
     return this.noteFlowEnd({
       sessionId,
       ...(round ? { round } : {}),
@@ -792,7 +794,8 @@ export function noteHandBackOrSettlement(
   finalText: string | undefined,
   paused: boolean,
   hostAborted: boolean,
+  settledRound?: Round,
 ): void {
   if (finalText && notifier.noteHandBack(sessionId, finalText)) return;
-  notifier.noteSettledFlow(sessionId, roundId, paused, hostAborted);
+  notifier.noteSettledFlow(sessionId, roundId, paused, hostAborted, settledRound);
 }

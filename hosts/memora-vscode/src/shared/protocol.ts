@@ -1454,6 +1454,12 @@ export type ExtensionToWebviewMessage =
        */
       roundStatus?: 'pending' | 'complete' | 'error' | 'interrupted';
       /**
+       * 盘面轮缺失时的流内失败兜底（done.failed：空响应 / 半截工具调用 / 降级）。
+       * 盘面可读时不下发，webview 只以 roundStatus 为终态真源；仅无 store / 缺轮时使用，
+       * 避免旧兼容分支把「没有 roundStatus」一律显示成已完成。
+       */
+      failed?: boolean;
+      /**
        * 本轮文件改动清单（主根相对 POSIX；与落盘 `Round.changedFiles` 同源）
        *
        * 收场时宿主从盘面读出随 done 下发；缺省 = 无改动 / 旧数据 / 无 store，webview 不显示。

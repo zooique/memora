@@ -463,6 +463,7 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'abortedByUser',
       'assistantLabel',
       'contextTruncated',
+      'deliveryFailureNotice',
       'duplicateToolCallWarning',
       'emptyResponseFallback',
       'emptyResponseFallbackTruncated',

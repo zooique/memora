@@ -2738,6 +2738,45 @@ describe('Agent · chat() 中断保留文本', () => {
     expect(roundStore.listInterruptedRecent(todayDate())).toHaveLength(0);
   }, 15000);
 
+  it('有正文但半截 tool_calls 被丢弃 → done.failed 进入主消费链，轮不伪 complete', async () => {
+    // 回归：consumeExecutionStream 正常结束曾恒返 failed:false，loop 的 done.failed
+    // 只被子会话直接读取；主会话仍 appendAssistant 成 complete，且无 error 过程事件。
+    const roundStore = new InMemoryRoundStore();
+    const sessionStore = new InMemorySessionStore(roundStore);
+    const provider = {
+      name: 'dropped-tool-calls',
+      async *chat() {
+        yield { content: '已有部分结论' };
+        yield { finishReason: 'length', droppedToolCalls: 1 };
+      },
+    } as unknown as LlmProvider;
+    agent = new Agent({
+      projectPath: tmpProject,
+      provider,
+      configDir: tmpConfig,
+      dataDir: tmpData,
+      permission: 'owner',
+      allowedPaths: [tmpData],
+      sessionStore,
+      roundStore,
+      archiveMode: 'manual',
+    });
+    await agent.init();
+
+    const chunks: AgentChunk[] = [];
+    for await (const chunk of agent.chat('测试')) chunks.push(chunk);
+
+    expect(chunks.some((c) => c.type === 'done' && c.failed === true)).toBe(true);
+    const failure = chunks.find((c) => c.type === 'error');
+    expect(failure).toMatchObject({ type: 'error', category: 'unknown' });
+    expect(failure?.type === 'error' ? failure.message : '').toContain('not completed');
+    const rounds = roundStore.listAll();
+    expect(rounds).toHaveLength(1);
+    expect(rounds[0]?.status).toBe('interrupted');
+    // 已生成正文不删除：失败标记只改变收场状态，不把部分结论伪造成完整交付。
+    expect(rounds[0]?.assistantMessage?.content).toContain('已有部分结论');
+  }, 15000);
+
   it('LLM 超时（非 abort · 首分片后停摆）→ error chunk 带 category=timeout（宿主友好文案可达）', async () => {
     // 场景 = 真机形态：首 token 已到达、转正文前停摆 → 看门狗以 DOMException TimeoutError
     // reject（经 Promise.race 竞速闸）。该错误**不经过 abort signal**，故归「失败」路径、

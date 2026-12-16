@@ -308,6 +308,17 @@ export interface UIMessages {
    *   「尝试 N 次」（勿写「重试 N 次」：重试次数 = attempts - 1，写「重试」恒多报 1）
    */
   emptyResponseFallbackTruncated?: (attempts: number) => string;
+  /**
+   * 收尾不可交付时的失败原因（进入 error 过程事件，供实时提示、重放与托管归因）。
+   * 宿主可覆盖为本地语言；未覆盖时使用英文默认值。
+   * @param reason empty-response=空响应兜底；dropped-tool-calls=半截工具调用被丢弃；
+   * request-failed / stream-interrupted=degrade 降级产物
+   * @param detail 降级请求的原始错误，或被丢弃的半截调用数量（字符串形式）
+   */
+  deliveryFailureNotice?: (
+    reason: 'empty-response' | 'dropped-tool-calls' | 'request-failed' | 'stream-interrupted',
+    detail?: string,
+  ) => string;
 }
 
 // ─── 归档模式 ───────────────────────────────────────────

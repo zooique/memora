@@ -164,7 +164,7 @@ function setup() {
     onDidDispose: () => ({ dispose: () => {} }),
     onDidReceiveMessage: () => ({ dispose: () => {} }),
   };
-  return { provider, posted };
+  return { provider, posted, roundStore };
 }
 
 /** 错误级 notice（摘要失败唯一允许的出口形态） */
@@ -215,6 +215,29 @@ describe('MEM-1 · 轮次摘要失败可观测出口（onSummary 消费 success�
 
     // 解锁语义 = status:done（此轮原已完成，摘要失败不得把 UI 钉在 thinking）
     expect(posted.some((m) => m.type === 'status')).toBe(true);
+  });
+
+  it('盘面 interrupted 的失败轮 ⇒ 不注册摘要等待，立即解锁 status:done', async () => {
+    const { provider, posted, roundStore } = setup();
+    const stub = summaryAgentStub(normalFlow('round-failed'));
+    // 只覆盖读盘结论；save / 合并事件仍走真实 WorkspaceRoundStore，避免替身绕过 checkpoint。
+    vi.spyOn(roundStore, 'getById').mockReturnValue({
+      id: 'round-failed',
+      status: 'interrupted',
+      userMessage: { id: 'u', role: 'user', content: '任务', timestamp: 't' },
+      createdAt: 't',
+      processEvents: [],
+    });
+    provider.setAgent(stub.agent);
+    provider.setRoundStore(roundStore);
+    (provider as unknown as { _currentSessionId: string })._currentSessionId = '2026-10-06-s1';
+
+    await (provider as unknown as { sendInput(p: string): Promise<void> }).sendInput('任务');
+
+    expect(stub.everRegistered()).toBe(0);
+    expect(posted.some((m) => m.type === 'status')).toBe(true);
+    // 失败轮没有摘要事件可等，不应再由 5s 兜底制造「摘要生成失败」误报。
+    expect(errorNotices(posted)).toHaveLength(0);
   });
 
   it('事件触发路径对称解绑：正常收场后 handler 不累积（agent.on 非 .once）', async () => {

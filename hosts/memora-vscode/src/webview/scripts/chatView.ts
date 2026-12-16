@@ -3393,10 +3393,11 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       finalizeRound(msg.evidence, msg.changedFiles);
       // 终态定格（TERMINUS-SSOT-1）：标签 = 盘面轮收场投影（roundStatus）——complete=淡勾；
       // 其余（failed 收场 interrupted / 未收场 pending / 打捞保留 error）=「异常中断」红字。
-      // 缺省（无 store/旧消息回放）按已完成兼容。通道分离纪律见 statusAttrs。
+      // 无 roundStatus 且无 failed（无 store/旧消息回放）按已完成兼容。通道分离见 statusAttrs。
+      const notCompleted = (msg.roundStatus && msg.roundStatus !== 'complete') || msg.failed;
       setTerminus(
         activeAssistantEl?.querySelector<HTMLElement>(':scope .msg-body'),
-        msg.roundStatus && msg.roundStatus !== 'complete' ? 'error-interrupted' : 'completed',
+        notCompleted ? 'error-interrupted' : 'completed',
       );
       // 回填底栏时间戳 + 容器 footer 显形收口（commitTurnTs 前置契约已内嵌于
       // settleRoundWithFooter，无需调用方记顺序——时间戳补建读首段 ts）

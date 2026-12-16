@@ -198,6 +198,22 @@ describe('HostedSessionNotifier', () => {
     expect(text).toContain('异常终止：模型返回 500');
   });
 
+  it('流尾显式传入最终轮 ⇒ 优先于盘上旧快照（末段 error 刚 checkpoint 的时序）', () => {
+    const h = harness();
+    h.metas.set(CHILD, meta(CHILD, 'hosted', '抓取任务'));
+    // 旧快照仍是 complete；最终轮携带刚写入的 error 过程事件。
+    h.rounds.set('r-final', round('r-final', 'complete', []));
+    const finalRound = round('r-final', 'interrupted', [
+      { type: 'error', seq: 9, ts: TS, payload: { message: '模型未返回可用内容' } },
+    ]);
+    h.notifier.remember(CHILD, CREATOR);
+
+    h.notifier.noteSettledFlow(CHILD, 'r-final', false, false, finalRound);
+    const text = h.creatorQueue.mock.calls[0][0] as string;
+    expect(text).toContain('失败');
+    expect(text).toContain('模型未返回可用内容');
+  });
+
   it('成功收场 → 结论归成功（主控能收到「这条活干完了」）', () => {
     const h = harness();
     h.metas.set(CHILD, meta(CHILD, 'hosted', '抓取任务'));
@@ -935,14 +951,20 @@ describe('P2 · Hand back 交回档（与落定共投递面）', () => {
     expect(h.creatorQueue.mock.calls[1][0] as string).toContain('[托管会话已落定]');
   });
 
-  it('源码守卫：面板只经分流单点收场，不直连 noteSettledFlow', () => {
-    const src = readFileSync(
+  it('源码守卫：面板只经托管组合入口收场，分流单点在 helper 内唯一调用', () => {
+    const panel = readFileSync(
       fileURLToPath(new URL('../panels/chatPanel.ts', import.meta.url)),
       'utf-8',
     );
-    expect(src.match(/noteHandBackOrSettlement\(/g)?.length).toBe(1);
-    expect(src).toContain('textByRound.get(latestRoundId)');
-    expect(src).not.toContain('this._hostedNotifier.noteSettledFlow(');
+    const combo = readFileSync(
+      fileURLToPath(new URL('../helpers/hostedFlowSettlement.ts', import.meta.url)),
+      'utf-8',
+    );
+    expect(panel).toContain('settleHostedFlow({');
+    expect(panel.match(/noteHandBackOrSettlement\(/g)).toBeNull();
+    expect(combo.match(/noteHandBackOrSettlement\(/g)?.length).toBe(1);
+    expect(panel).toContain('finalText: latestRoundId ? textByRound.get(latestRoundId)');
+    expect(panel).not.toContain('this._hostedNotifier.noteSettledFlow(');
   });
 });
 

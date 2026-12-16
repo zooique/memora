@@ -714,6 +714,22 @@ export class AgentLoop {
         opts.messages?.emptyResponseFallbackTruncated ??
         ((attempts: number) =>
           `The model's reasoning exhausted the output budget (empty after ${attempts} attempts). Consider increasing the model's max output tokens.`),
+      // 不可交付收场原因：走既有 error chunk / processEvents，不新增错误类别或协议字段。
+      // detail 对 dropped-tool-calls 是丢失条数，对降级请求是最后一次异常原文。
+      deliveryFailureNotice:
+        opts.messages?.deliveryFailureNotice ??
+        ((reason, detail) => {
+          switch (reason) {
+            case 'empty-response':
+              return 'The model returned no usable content; this round was not completed.';
+            case 'dropped-tool-calls':
+              return `${detail ?? 'Some'} incomplete tool call(s) were dropped before execution; this round was not completed. Ask the model to retry the missing action.`;
+            case 'request-failed':
+              return `The model request failed after retries and a fallback response was shown; this round was not completed.${detail ? ` Last error: ${detail}` : ''}`;
+            case 'stream-interrupted':
+              return `The model stream was interrupted and only partial content was kept; this round was not completed.${detail ? ` Last error: ${detail}` : ''}`;
+          }
+        }),
     };
     this.enableContextSummary = opts.enableContextSummary ?? true;
     this.onContextCompressed = opts.onContextCompressed;
@@ -2165,6 +2181,45 @@ export class AgentLoop {
     logger.info({ toolCallIds }, 'ask_user 提问已取消（占位结果回填）');
   }
 
+  /**
+   * 产出「本轮不可交付」的可见失败事实（不抛异常、不删除已生成正文）
+   *
+   * 走既有 error chunk：宿主实时显示并写入 error 过程事件，重放与托管落定通知
+   * 因此能归因为失败。降级优先于丢调用计数——它描述的是整个响应的来源不可靠。
+   */
+  private *emitDeliveryFailure(
+    llmResult: LlmCallResult,
+    opts: { emptyResponse: boolean; droppedToolCalls: number },
+  ): Generator<AgentChunk, void, unknown> {
+    const degraded = llmResult.degraded;
+    if (degraded) {
+      yield {
+        type: 'error',
+        category: 'unknown',
+        message: this.ui.deliveryFailureNotice!(degraded.kind, degraded.error),
+      };
+      return;
+    }
+    if (opts.emptyResponse) {
+      yield {
+        type: 'error',
+        category: 'unknown',
+        message: this.ui.deliveryFailureNotice!('empty-response'),
+      };
+      return;
+    }
+    if (opts.droppedToolCalls > 0) {
+      yield {
+        type: 'error',
+        category: 'unknown',
+        message: this.ui.deliveryFailureNotice!(
+          'dropped-tool-calls',
+          String(opts.droppedToolCalls),
+        ),
+      };
+    }
+  }
+
   /** 纯文本结束（子方法 3/3）：push assistant 消息（含空响应兜底）并 yield done。
    *  本方法只处理纯文本交付；提问暂停走 ask_user 工具通道。 */
   private async *handleTextResponse(
@@ -2208,13 +2263,20 @@ export class AgentLoop {
       if (nonSkeletonText) {
         this.appendAssistantText(nonSkeletonText);
       }
+      const failed = droppedToolCalls > 0 || !!llmResult.degraded;
+      if (failed) {
+        yield* this.emitDeliveryFailure(llmResult, {
+          emptyResponse: false,
+          droppedToolCalls,
+        });
+      }
       yield {
         type: 'done',
         // 剔除骨架后正文为空 = 没干成（模型写了工具意图却没走原生协议），不是「查完了、没发现」；
         // 输出预算截断同样不完整。两者都判 incomplete。
         incomplete: nonSkeletonText === '' || truncatedByLength,
-        // 半截 tool_calls 被丢弃 = 想调用的动作没交付，比「话说了一半」更重 ⇒ failed（消费侧优先于 incomplete）
-        failed: droppedToolCalls > 0,
+        // 半截 tool_calls 被丢弃 / degrade 降级 = 不可当交付 ⇒ failed（消费侧优先于 incomplete）
+        failed,
       };
       return 'done';
     }
@@ -2250,16 +2312,27 @@ export class AgentLoop {
       yield { type: 'text', content: fallbackText };
       // 兜底文案是**内核自己写的**，不是子模型的结论 ⇒ 一律 failed（即使 finish_reason='length'，
       // 「请调大输出上限」也不是交付内容）。不许把这段冒充 completed 交给父会话。
+      yield* this.emitDeliveryFailure(llmResult, {
+        emptyResponse: true,
+        droppedToolCalls,
+      });
       yield { type: 'done', failed: true };
       return 'done';
     }
 
+    const failed = droppedToolCalls > 0 || !!llmResult.degraded;
+    if (failed) {
+      yield* this.emitDeliveryFailure(llmResult, {
+        emptyResponse: false,
+        droppedToolCalls,
+      });
+    }
     yield {
       type: 'done',
       // 有正文但被输出预算截断 → 内容可用但不完整
       incomplete: truncatedByLength,
-      // 有正文却丢了半截 tool_calls → 想调用的动作没交付，failed（消费侧优先于 incomplete）
-      failed: droppedToolCalls > 0,
+      // 有正文却丢了半截 tool_calls / degrade 降级 → 不可当完整交付，failed 优先于 incomplete
+      failed,
     };
     return 'done';
   }

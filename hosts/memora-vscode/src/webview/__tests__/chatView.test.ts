@@ -12567,6 +12567,18 @@ describe('光标状态机（运行态 data-status / 终态 data-terminus）', ()
     expect(body.dataset.terminus).toBe('completed');
   });
 
+  it('done 无 roundStatus 但 failed=true ⇒ 异常中断（盘面缺失时不得按旧兼容口径显示完成）', () => {
+    mountChatView();
+    dispatch({ type: 'chunk', content: '部分回答', roundId: 'r-no-round' });
+    dispatch({ type: 'done', roundId: 'r-no-round', failed: true });
+    expect(bodyOf().dataset.terminus).toBe('error-interrupted');
+    // 对照：failed=false 仍保持旧兼容的已完成语义。
+    mountChatView();
+    dispatch({ type: 'chunk', content: '正常回答', roundId: 'r-no-round-ok' });
+    dispatch({ type: 'done', roundId: 'r-no-round-ok', failed: false });
+    expect(bodyOf().dataset.terminus).toBe('completed');
+  });
+
   it('done + roundStatus 投影盘面收场（TERMINUS-SSOT-1）：interrupted/pending → 异常中断；complete → 已完成', () => {
     // 内核 failed 收场案（orchestrator appendInterrupted → 盘面 interrupted）：宿主收尾仍发
     // done，旧「无脑已完成」抹掉异常事实——现按盘面投影落「异常中断」红字（底栏承接）

@@ -2458,12 +2458,18 @@ describe('AgentLoop · callLlmWithRetry · LLM 调用重试机制', () => {
     loop.setStrategy({ errorHandling: 'degrade' });
 
     const texts: string[] = [];
+    const chunks: AgentChunk[] = [];
     for await (const chunk of loop.processUserInput('测试')) {
+      chunks.push(chunk);
       if (chunk.type === 'text') texts.push(chunk.content);
     }
 
     // 降级文案精确送达用户（精确匹配：断言整句，防「文案被改」类变异静默通过），且整轮未抛错
     expect(texts.join('')).toContain('抱歉，AI 服务暂时不可用，请稍后重试。');
+    // 固定提示是内核兜底而非模型交付：必须带 failed 与原始原因，主会话才能落 interrupted。
+    expect(chunks.some((c) => c.type === 'done' && c.failed === true)).toBe(true);
+    const failure = chunks.find((c) => c.type === 'error');
+    expect(failure?.type === 'error' ? failure.message : '').toContain('Last error: fail');
     expect(provider.callCount).toBe(3);
   }, 15000);
 
@@ -2485,12 +2491,17 @@ describe('AgentLoop · callLlmWithRetry · LLM 调用重试机制', () => {
     loop.setStrategy({ errorHandling: 'degrade' });
 
     const texts: string[] = [];
+    const chunks: AgentChunk[] = [];
     for await (const chunk of loop.processUserInput('测试')) {
+      chunks.push(chunk);
       if (chunk.type === 'text') texts.push(chunk.content);
     }
 
-    // 流式已开始的文本被保留（不重试、不抛错）
+    // 流式已开始的文本被保留（不重试、不抛错），但轮次必须标明只是部分内容。
     expect(texts.join('')).toContain('已生成的部分');
+    expect(chunks.some((c) => c.type === 'done' && c.failed === true)).toBe(true);
+    const failure = chunks.find((c) => c.type === 'error');
+    expect(failure?.type === 'error' ? failure.message : '').toContain('stream broke');
     expect(provider.callCount).toBe(1);
   }, 15000);
 });

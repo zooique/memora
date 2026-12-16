@@ -57,9 +57,6 @@ import {
   type ProcessEvent,
   type ProcessMetaPayload,
   estimateTokensText,
-  // 「这轮算不算跑成功」判据取内核单点（isRoundSuccessful）：宿主不得自写
-  // `status === 'complete'`（内核 roundStore.test 的判据单源守卫会拦，见 helpers/occupancyHistory.ts 先例）
-  isRoundSuccessful,
 } from '@zooique/memora';
 // step 检查点落盘（已收场轮取盘上现值、只并事件；能力探测与判据单点外置）
 import { checkpointRoundEvents } from './roundEventCheckpoint.js';
@@ -129,8 +126,8 @@ import { DraftSessionController, newSessionId } from '../helpers/draftSession.js
 // live 轮组装（缓冲 + 落盘 checkpoint ⊕）：纯函数外置，面板只注入运行态与日志读口
 import { buildLiveTurn } from '../helpers/liveTurn.js';
 import { withdrawLiveText } from '../helpers/liveTextWithdraw.js';
-// 工具失败数的展示口径（delegate 四态只把 failed 当失败）：与行级徽标共用同一判据
-import { countToolFailures } from '../helpers/processFlowModel.js';
+// 流尾 metrics 载荷与过程事件合并同域：工具失败口径在 helper 内复用 processFlowModel
+import { buildFlowMetricsPayload } from '../helpers/processEventMerge.js';
 // 启动会话归属裁决（首选被另一窗口占用时让位）+ 初始会话选择（排除助手会话）——判据单点
 import { claimStartupSession, resolveStartupSessionId } from '../helpers/sessionStartupClaim.js';
 import {
@@ -238,12 +235,12 @@ import { createWorkbenchReadPorts } from '../helpers/workbenchReadPorts.js';
 // Agent 就绪守卫（取实例 + 懒装配 + 提示；外置守面板有效行上限）
 import { requireAgent } from '../helpers/requireAgent.js';
 // 托管子会话中断通知器（第三切片）：只投系统事件队列，不写历史、不落盘
-import { HostedSessionNotifier, noteHandBackOrSettlement } from '../helpers/hostedSessionNotice.js';
+import { HostedSessionNotifier } from '../helpers/hostedSessionNotice.js';
+import { settleHostedFlow } from '../helpers/hostedFlowSettlement.js';
 // 驱动权读盘判据（取代内存 agentDriven 集合，见 HOSTED-ROUND-ORIGIN-1）
 import { makeAgentDrivenCheck, makeUserTakingOverCheck } from '../helpers/sessionDrivePorts.js';
 import {
   noteBlockedOnAsk,
-  noteFlowSettled,
   noteSyncError,
   noteUserStopped,
 } from '../helpers/hostedWorkStatus.js';
@@ -255,6 +252,11 @@ import { createChatRunControlOps, type HostedRunControlOps } from './chatRunCont
 import { createQueueFeatureFor } from '../helpers/queuedInputFeature.js';
 // 摘要解锁门（收场段同域外置）：竞速 / 对称解绑 / 失败出口的判据单点在 helper
 import { armSummaryDoneGate } from '../helpers/summaryDoneGate.js';
+// 流尾成功态：盘面 Round.status 优先，盘面缺失才用 abort/paused/done.failed 兜底
+import {
+  finishFlowPresentation,
+  isSettledFlowSuccessful,
+} from '../helpers/roundSettlement.js';
 // 补充按钮可用性（A3/A5/A7）：终态判据复用内核 isRoundSettled，webview 只读布尔
 import { canSupplementNow } from '../helpers/supplementAvailability.js';
 import {
@@ -3496,6 +3498,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     };
     // 暂停标记——当轮是否收到 paused chunk（软暂停状态）
     let pausedOnPurpose = false;
+    // 内核 done.failed / error 的流内事实：盘面轮缺失时的兜底判据，不替代盘面状态。
+    // 空响应兜底、半截 tool_calls、degrade 降级都不会 abort，旧代码仅凭 signal 判断会假成功。
+    let flowFailed = false;
     // 流首 plan 快照补推标记：prepare 期预置的会议骨架/续会计划
     // 不经 task_table_* 工具调用（无 tool_start/tool_result 事件）→ 若不补推，顶部 #planBar 要等
     // 首次 task_table_update 才出现（turn 大半程不可见）。首 chunk 到达时 prepare 已完成、
@@ -3523,6 +3528,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         }
         // 提问 chunk（question_pending）：事件优先驱动，chunk 幂等兜底。
         // 事件已驱动（内核先回调、后 yield chunk）→ 跳过；未驱动 → 攒缓存，流尾统一兜底渲染（避免逐条 post 后者覆盖前者）
+        if (chunk.type === 'done' && chunk.failed) flowFailed = true;
         if (chunk.type === 'question_pending') {
           if (!clarifyEventDriven) {
             clarifyChunkQueue.push(...chunk.questions);
@@ -3724,6 +3730,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
           // 后台命令必在某 step 内启动 ⇒ 边界到达时快照已含它（内建签名去重，无任务时零推送）
           this.postBackgroundTasks();
         } else if (chunk.type === 'error') {
+          // 任何内核 error 块都是本轮失败事实（含恢复入口直接 return、不可交付兜底）；
+          // 盘面缺轮时它是 flowSucceeded 的兜底输入，不能只在 catch 里记录。
+          flowFailed = true;
           // 流内错误 → 复用现有 error 协议消息（webview 已有分支）。
           // 按内核产出的 category 映射友好文案（connection/timeout/unknown），
           // 无 category（普通错误）回退原始 message——语义分类走结构化字段，不做裸前缀/字符串匹配。
@@ -3764,6 +3773,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 留痕**无条件**：后台会话此刻可能没有任何视图在显示，若连日志也只写后台，
       // 「后台跑挂了」对用户与日志双重静默；有没有视图由投递层判，本处不分支
       console.warn('Memora 会话流内错误', err);
+      flowFailed = true;
       this.postToSession(sessionId, { type: 'error', message: toNoticeText(err) });
     } finally {
       agent.off('questionPending', onPendingQuestion);
@@ -3805,52 +3815,36 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     //（SSOT：归属来自内核 chunk.roundId）。fire-and-forget：失败仅记日志不阻塞展示（SSOT 不藏错）
     // 本轮收场信息读盘面（SSOT：与内核共享同一 WorkspaceRoundStore；内核收场写盘在 chat()
     // 返回前 await 无时序窗口）：evidence 补渲归因；status=roundStatus 投影兼供 metrics 判据。
-    const settledRound = latestRoundId
-      ? this._eventLogRoundStore?.getById(latestRoundId)
+    let settledRound = latestRoundId
+      ? (this._eventLogRoundStore?.getById(latestRoundId) ?? undefined)
       : undefined;
+    // 盘面缺失兜底：abort / 暂停 / done.failed / 抛错均非成功；其余保持旧兼容口径。
+    const fallbackSuccess = !controller.signal.aborted && !pausedOnPurpose && !flowFailed;
+    const flowSucceeded = isSettledFlowSuccessful(settledRound, fallbackSuccess);
     if (this._eventLogRoundStore && eventsByRound.size > 0) {
-      // success 兜底口径（进程内旧口径 = 未 abort 且非软暂停）：只在盘面缺失时使用，且只在本块内
-      // 计较——metrics 不发射时它压根不是判据。盘面缺失（存储缺轮 / GC 竞态）若不兜底就静默判失败
-      // = 把好轮标成失败（与 TERMINUS-SSOT-1 消灭的「误标」同族，反方向）；故留痕、不隐瞒。
-      const fallbackSuccess = !controller.signal.aborted && !pausedOnPurpose;
       if (!settledRound && latestRoundId) {
         console.warn('Memora metrics.success 盘面缺失回合，退回进程内口径', latestRoundId);
       }
-      const metricsNow = agent.getMetrics();
-      emitEvent('metrics', {
-        durationMs: Date.now() - flowStartMs,
-        tokenIn: Math.max(0, metricsNow.llm.totalInputTokens - metricsBefore.in),
-        tokenOut: Math.max(0, metricsNow.llm.totalOutputTokens - metricsBefore.out),
-        // 工具失败计数（本轮增量）：普通工具沿用 !ok 且排除策略拦截；
-        // delegate_task 只把四态里的 failed 当失败——incomplete/interrupted 不是失败
-        // （用户自己按停止不应被记成「一次失败」，否则轮指标失真）。
-        // 注意：内核累计口径（metrics.toolFailureCount）仍是 outcome 级，二者不直接对齐。
-        toolFailureCount: countToolFailures([...eventsByRound.values()].flat()),
-        // 本轮未解析文本工具意图增量：「想调用工具却未走原生协议」不得显示为成功收尾
-        unparsedToolIntentCount: Math.max(
-          0,
-          agent.getMetrics().tools.unparsedToolIntentCount - metricsBefore.unparsed,
-        ),
-        // 空响应兜底增量：正文是兜底文案而非模型产出——同族诚实信号，展示层合成「不算成功收尾」
-        emptyResponseCount: Math.max(
-          0,
-          metricsNow.llm.emptyResponseCount - metricsBefore.emptyResp,
-        ),
-        // 截断救回增量：曾截断但换策略重试救回——正文是真实产出（不影响成功收尾），仅观测留痕
-        truncationRecoveryCount: Math.max(
-          0,
-          agent.getMetrics().llm.truncationRecoveryCount - metricsBefore.truncRecover,
-        ),
-        // success 口径改盘面投影（TERMINUS-SSOT-1）：盘面成功才算出成功（判据 = 内核
-        // isRoundSuccessful 单点，宿主不自写比较）；盘面缺失时退回进程内口径
-        // （见 fallbackSuccess 声明处），不让「无值」静默等价于「失败」。
-        success: settledRound ? isRoundSuccessful(settledRound.status) : fallbackSuccess,
-      });
+      emitEvent(
+        'metrics',
+        buildFlowMetricsPayload({
+          durationMs: Date.now() - flowStartMs,
+          before: metricsBefore,
+          now: agent.getMetrics(),
+          events: [...eventsByRound.values()].flat(),
+          success: flowSucceeded,
+        }),
+      );
       // 流尾最终落盘复用同一合并语义（SSOT）——
       // 与 step_boundary 时的增量检查点共用 mergeProcessEvents，靠 seq 幂等不重复、保序；
       // 跨流身份去重 / 终态净化均在 mergeProcessEvents 内，此处不重复实现。
       for (const [roundId, roundEvents] of eventsByRound) {
         this.checkpointRound(roundId, roundEvents, changedFiles.get(roundId));
+      }
+      // 最终 checkpoint 后重读：done 前刚发出的 error / evidence 可能只在内存里，
+      // 通知器与 webview 不能拿 checkpoint 前的旧快照做失败归因。
+      if (latestRoundId) {
+        settledRound = this._eventLogRoundStore.getById(latestRoundId) ?? undefined;
       }
     }
     // 流期间 view 重建过 → 新 webview 未投影本流（隐藏期消息被丢弃），数据已完整落盘 →
@@ -3862,72 +3856,54 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 此处推一次快照让 webview 同步——正常/中断 → 空 items（顶部条收起）；
     // 暂停 → 保留当前 plan（paused 分支前面，plan 还没被清，继续供 resume 消费）
     this.postPlanUpdate();
-    // 交回 / 落定分流（P2）：收场文本命中 [HAND_BACK] 即接管本轮，否则走原落定三档；
-    // 判据单点在 noteHandBackOrSettlement，面板不写第二份「先交回还是先落定」。
-    // 暂停可续跑、不是终态，仍走通知器原判据。
-    noteHandBackOrSettlement(
-      this._hostedNotifier,
+    // 托管收场：交回 / 落定通知 + workStatus 同域组合；自助会话由下游各自短路。
+    settleHostedFlow({
+      notifier: this._hostedNotifier,
+      sessionStore: this.sessionStore,
       sessionId,
-      latestRoundId,
-      latestRoundId ? textByRound.get(latestRoundId) : undefined,
-      pausedOnPurpose,
-      controller.signal.aborted,
-    );
-    // ↓ P1 新增：托管 Worker 会话终态 → workStatus='completed'|'failed'|保持 'working'（helper 抽离）
-    //   aborted → 'failed'；正常收场 → 'completed'；pausedOnPurpose → 不写（软暂停还能续跑）
-    noteFlowSettled(sessionId, this.sessionStore, controller.signal.aborted, pausedOnPurpose);
+      roundId: latestRoundId,
+      finalText: latestRoundId ? textByRound.get(latestRoundId) : undefined,
+      paused: pausedOnPurpose,
+      aborted: controller.signal.aborted,
+      succeeded: flowSucceeded,
+      settledRound,
+    });
     // 每轮文件改动清单（收场快照）：优先读盘面，无 store 降级用本流归集
     const settledFilesField = buildRoundChangedFilesField(
       this._eventLogRoundStore,
       latestRoundId,
       changedFiles,
     );
-    if (controller.signal.aborted) {
-      this.postToSession(sessionId, {
-        type: 'interrupted',
-        roundId: latestRoundId,
-        evidence: settledRound?.evidence,
-        ...settledFilesField,
-      });
-      this.postToSession(sessionId, { type: 'status', state: 'done' });
-      this.postTurnUpdateFor(sessionId, liveTurn);
-    } else if (pausedOnPurpose) {
-      // 软暂停：不推送 done/interrupted，切换为 paused 状态（允许用户继续）
-      this.postToSession(sessionId, { type: 'status', state: 'paused' });
-      this.postTurnUpdateFor(sessionId, liveTurn);
-    } else {
-      this.postToSession(sessionId, {
-        type: 'done',
-        roundId: latestRoundId,
-        evidence: settledRound?.evidence,
-        roundStatus: settledRound?.status,
-        ...settledFilesField,
-      });
-      this.postTurnUpdateFor(sessionId, liveTurn);
-      // 交互提醒（完成）：仅正常收场分支——用户停/软暂停都不是「任务完成」。
-      if (latestRoundId) this._attention.onRoundSettled({ roundId: latestRoundId });
-      // 判据输入补本轮内存事件：盘面快照在流尾 checkpoint 前读，末段回执可能只在内存——
-      // 传 liveTurn 与盘面按 seq 合并，防漏判回执误起补派轮。
-      this._runOps.maybeWakeDispatchRepair(sessionId, settledRound, latestRoundId, liveTurn);
-      // status:done 延后到摘要完成（或 5s 兜底）——防 done 后立即删除导致孤儿 round-summary。
-      // 竞速 / 对称解绑 / 失败出口全在 helper；本流实例已在上方捕获（agent），闭包不读
-      // this._agent（用户切走后它已是另一会话实例，读它即串台）。
-      // 删后注记（2026-10-18 · 5.0.0）：此处曾在轮次正常收尾时推送 Follow-up 建议
-      // （governance.suggest() → 'suggestions' 协议）。该连锁随内核治理链整链退役同步拆除。
-      armSummaryDoneGate(agent, {
-        sessionId,
-        isStreaming: () => runtime.streaming,
-        viewsMayShow: () => this.viewsMayShow(sessionId),
-        postDone: () => this.postToSession(sessionId, { type: 'status', state: 'done' }),
-        postErrorNotice: (message) => this.post({ type: 'notice', level: 'error', message }),
-        warnBackground: (sid) =>
-          console.warn('Memora background session memory summary failed', sid),
-        isCurrentSession: () => sessionId === this._currentSessionId,
-        summaryFailureText: l10n.t(
-          'Failed to generate the memory summary for this turn; its content will not be persisted automatically (the conversation itself is unaffected)',
-        ),
-      });
-    }
+    finishFlowPresentation({
+      roundId: latestRoundId,
+      settledRound,
+      flowFailed,
+      flowSucceeded,
+      aborted: controller.signal.aborted,
+      paused: pausedOnPurpose,
+      changedFilesField: settledFilesField,
+      post: (message) => this.postToSession(sessionId, message),
+      postTurnUpdate: () => this.postTurnUpdateFor(sessionId, liveTurn),
+      onSuccess: () => {
+        if (latestRoundId) this._attention.onRoundSettled({ roundId: latestRoundId });
+        // 按 seq 合并盘面与本流事件，防漏判末段派活回执。
+        this._runOps.maybeWakeDispatchRepair(sessionId, settledRound, latestRoundId, liveTurn);
+        // 本流 agent 已捕获；闭包不读 this._agent，避免切会话后串台。
+        armSummaryDoneGate(agent, {
+          sessionId,
+          isStreaming: () => runtime.streaming,
+          viewsMayShow: () => this.viewsMayShow(sessionId),
+          postDone: () => this.postToSession(sessionId, { type: 'status', state: 'done' }),
+          postErrorNotice: (message) => this.post({ type: 'notice', level: 'error', message }),
+          warnBackground: (sid) =>
+            console.warn('Memora background session memory summary failed', sid),
+          isCurrentSession: () => sessionId === this._currentSessionId,
+          summaryFailureText: l10n.t(
+            'Failed to generate the memory summary for this turn; its content will not be persisted automatically (the conversation itself is unaffected)',
+          ),
+        });
+      },
+    });
     // 本轮流式结束 → 推送活动指标快照（指纹 + 累计指标，默认折叠展示）
     this.postMetrics();
     // 预算可视化：推送上下文占用快照（输入区常驻指示器，脱离 showMetrics 独立常驻）

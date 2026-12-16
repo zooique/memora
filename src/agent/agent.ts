@@ -876,7 +876,10 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       content: streamState.content,
       aborted: streamState.aborted,
       paused: streamState.paused || paused,
-      failed: false,
+      // done.failed 是 loop 对「空响应兜底 / 半截工具调用 / 降级结果」的终态裁决。
+      // 此前正常流结束恒返 false，导致主会话把这些轮 appendAssistant 成 complete；
+      // 子会话因直接读 streamState.failed 不受影响，两条消费链曾因此结论相反。
+      failed: streamState.failed,
     };
   }
 
