@@ -515,6 +515,28 @@ describe('ContextManager.truncateMessages()', () => {
       const result = smallManager.truncateMessages(messages);
       expect(result.some((m) => m.content.includes('ORIGINAL_QUESTION_MARKER'))).toBe(true);
     });
+    it('裁剪线落在批次内部时回扩到 owner：兄弟结果不残留孤儿（批次判据守卫）', () => {
+      const smallManager = createContextManager(240);
+      const messages: Message[] = [
+        createMessage('S', { role: 'system' }),
+        createMessage('OLD_QUESTION'.repeat(10)),
+        createMessage('调用两次', {
+          role: 'assistant',
+          toolCalls: [
+            { id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+            { id: 'c2', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+          ],
+        }),
+        createMessage('x'.repeat(900), { role: 'tool', toolCallId: 'c1' }),
+        createMessage('y'.repeat(20), { role: 'tool', toolCallId: 'c2' }),
+      ];
+      const result = smallManager.truncateMessages(messages);
+      // 回扩后整批进 tail：c1（大）与 c2（小）都不得被拆成孤儿
+      const keptC1 = result.some((m) => m.role === 'tool' && m.toolCallId === 'c1');
+      const keptC2 = result.some((m) => m.role === 'tool' && m.toolCallId === 'c2');
+      expect({ keptC1, keptC2 }).toEqual({ keptC1: true, keptC2: true });
+      expect(auditToolCallPairing(result)).toEqual([]);
+    });
   });
 
   describe('截断边界', () => {
