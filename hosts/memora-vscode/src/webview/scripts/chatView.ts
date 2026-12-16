@@ -2966,8 +2966,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         // 派发凭证（DISPATCH-RECEIPT-1）：重放与实时共用同一轮级投影；无回执的轮一字不加
         projectDispatchReceiptInRound(document, messages, r, dispatchCards);
         // 正文不完整标记（ROUND-INCOMPLETE-TERMINUS-1 ③）：重放面与实时面同判据、同文案、同投影
-        if (r.status === 'complete')
-          projectIncompleteReplyMark(document, messages, r.id, r.evidence);
+        // 判据复用上面已变量化的 `settledReplay`（不得在此另写 `status === 'complete'`：收场判据单源）
+        if (settledReplay) projectIncompleteReplyMark(document, messages, r.id, r.evidence);
         // ASSISTANT-WECHAT-UX-1：同上一处——助手形态上屏行是终位，不回收（删了就丢）。
         if (r.id && roundBlockEl?.isConnected && document.body.dataset.form !== 'assistant') {
           messages
