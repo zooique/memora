@@ -1389,58 +1389,65 @@ describe('chatView 打断能力（mvp-scope stop / 插话）', () => {
     expect(activityBar.textContent).toContain('Stopped generating');
   });
 
-  it('done 带 output_truncated 证据 → 提示「输出被截断」（轮仍是已完成，不静默）', () => {
-    mountChatView();
+  /** 造一条实时收场前的正文流（有正文块，标记才有落点）；roundId 与 done 同值 */
+  function streamThenDone(roundId: string, evidence: unknown[]): void {
     dispatch({
-      type: 'done',
-      roundId: 'r-trunc',
-      roundStatus: 'complete',
-      evidence: [
-        {
-          type: 'output_truncated',
-          ts: '2026-12-15T00:00:00.000Z',
-          meetingRound: false,
-          payload: {
-            iteration: 1,
-            finishReason: 'length',
-            thinkingChars: 900,
-            contentChars: 2,
-            attempts: 1,
-          },
-        },
-      ],
+      type: 'process_event',
+      event: {
+        type: 'meta',
+        seq: 1,
+        ts: '2026-12-15T00:00:00.000Z',
+        payload: { role: 'AI', llm: 'm' },
+      },
     });
-    const activityBar = document.getElementById('activityBar') as HTMLElement;
-    expect(activityBar.hidden).toBe(false);
-    expect(activityBar.textContent).toContain('cut off by the output limit');
-  });
+    dispatch({ type: 'chunk', content: '半截正文' });
+    dispatch({ type: 'done', roundId, roundStatus: 'complete', evidence });
+  }
 
-  it('done 带 step_limit_reached 证据 → 提示「跑到步数上限」（两因各说各的后果）', () => {
+  it('done 带 output_truncated 证据 → 正文尾标记「输出被截断」（轮仍是已完成，不静默）', () => {
     mountChatView();
-    dispatch({
-      type: 'done',
-      roundId: 'r-step',
-      roundStatus: 'complete',
-      evidence: [
-        {
-          type: 'step_limit_reached',
-          ts: '2026-12-16T00:00:00.000Z',
-          meetingRound: false,
-          payload: { iteration: 3, limit: 3 },
+    streamThenDone('r-trunc', [
+      {
+        type: 'output_truncated',
+        ts: '2026-12-15T00:00:00.000Z',
+        meetingRound: false,
+        payload: {
+          iteration: 1,
+          finishReason: 'length',
+          thinkingChars: 900,
+          contentChars: 2,
+          attempts: 1,
         },
-      ],
-    });
-    const activityBar = document.getElementById('activityBar') as HTMLElement;
-    expect(activityBar.hidden).toBe(false);
-    // 与截断句区分：补救手段不同（调步数上限 / 继续推进 ≠ 调输出上限 / 重试）
-    expect(activityBar.textContent).toContain('step limit');
-  });
-
-  it('对照：done 无截断证据 → 不提示（不泛化成「每轮都提醒」）', () => {
-    mountChatView();
-    dispatch({ type: 'done', roundId: 'r-ok', roundStatus: 'complete', evidence: [] });
+      },
+    ]);
+    // 形态定案：不进 hover 才显形的活动条/底栏，标记挂在正文气泡尾部（与重放同一投影）
+    const mark = document.querySelector('.round-group__incomplete');
+    expect(mark?.textContent).toContain('cut off by the output limit');
+    expect(mark?.closest('.msg-body')).not.toBeNull();
     const activityBar = document.getElementById('activityBar') as HTMLElement;
     expect(activityBar.textContent ?? '').not.toContain('cut off by the output limit');
+  });
+
+  it('done 带 step_limit_reached 证据 → 标记「跑到步数上限」（两因各说各的后果）', () => {
+    mountChatView();
+    streamThenDone('r-step', [
+      {
+        type: 'step_limit_reached',
+        ts: '2026-12-16T00:00:00.000Z',
+        meetingRound: false,
+        payload: { iteration: 3, limit: 3 },
+      },
+    ]);
+    const mark = document.querySelector('.round-group__incomplete');
+    // 与截断句区分：补救手段不同（调步数上限 / 继续推进 ≠ 调输出上限 / 重试）
+    expect(mark?.textContent).toContain('step limit');
+    expect(mark?.textContent).not.toContain('output limit');
+  });
+
+  it('对照：done 无截断证据 → 零标记（不泛化成「每轮都提醒」）', () => {
+    mountChatView();
+    streamThenDone('r-ok', []);
+    expect(document.querySelector('.round-group__incomplete')).toBeNull();
   });
 
   it('输入为空时发送按钮禁用（空闲态），输入后解除禁用', () => {

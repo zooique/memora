@@ -106,9 +106,8 @@ import { createSanitizer } from '../helpers/sanitizer.js';
 import { createPlanBarView } from './planBarView.js';
 import { insertBeforeBody } from '../helpers/insertBeforeBody.js';
 import { setCursorStatus, setTerminus, type CursorStatus } from '../helpers/statusAttrs.js';
-// 正文不完整判据（轮证据 output_truncated / step_limit_reached）：展示层只消费判据，不自己按正文长度猜
-import { classifyReplyIncompleteness } from '../helpers/replyTruncation.js';
-import { incompleteNoticeText } from '../helpers/incompleteNotice.js';
+// 正文不完整（轮证据 output_truncated / step_limit_reached）：判据/文案/投影各归其模块，视图只接线
+import { projectIncompleteReplyMark } from '../helpers/incompleteReplyMark.js';
 import {
   buildMemoryHitsEvidenceResolver,
   buildSearchEvidenceResolver,
@@ -2966,6 +2965,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         renderRoundChangedFiles(document, finalEl, r.changedFiles, openToolFile);
         // 派发凭证（DISPATCH-RECEIPT-1）：重放与实时共用同一轮级投影；无回执的轮一字不加
         projectDispatchReceiptInRound(document, messages, r, dispatchCards);
+        // 正文不完整标记（ROUND-INCOMPLETE-TERMINUS-1 ③）：重放面与实时面同判据、同文案、同投影
+        if (r.status === 'complete')
+          projectIncompleteReplyMark(document, messages, r.id, r.evidence);
         // ASSISTANT-WECHAT-UX-1：同上一处——助手形态上屏行是终位，不回收（删了就丢）。
         if (r.id && roundBlockEl?.isConnected && document.body.dataset.form !== 'assistant') {
           messages
@@ -3403,10 +3405,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // 回填底栏时间戳 + 容器 footer 显形收口（commitTurnTs 前置契约已内嵌于
       // settleRoundWithFooter，无需调用方记顺序——时间戳补建读首段 ts）
       settleRoundWithFooter(msg.roundId, activeAssistantEl);
-      // 正文不完整 → 明确上屏（判据 = 轮证据，见 replyTruncation）：这类轮仍以 complete 收场、
-      // 终态仍是「已完成」，不单独提示就只剩「半截正文 + 已完成」。两因的话术在 incompleteNotice。
-      const incompletenessNote = incompleteNoticeText(classifyReplyIncompleteness(msg.evidence));
-      if (incompletenessNote) activityDrawerView.showActivity('info', incompletenessNote);
+      // 正文不完整 → 正文尾一行标记（判据 = 轮证据，见 replyTruncation）：这类轮仍以 complete
+      // 收场、终态仍是「已完成」，不标就只剩「半截正文 + 已完成」。投影入口与重放同一份实现。
+      projectIncompleteReplyMark(document, messages, msg.roundId, msg.evidence);
     } else if (msg.type === 'interrupted') {
       // 用户主动停止（mvp-scope 打断能力）：清除归档兜底定时器 + 等待指示器同步收尾
       // ③：done/error 均清，唯独中断漏清——残留的 pending-wait 会悬挂

@@ -1080,6 +1080,14 @@ export const chatStyles = `
     font-size: var(--font-xs, 10px);
     color: var(--text-secondary);
   }
+  /* 正文不完整标记（ROUND-INCOMPLETE-TERMINUS-1）：正文气泡尾部单行小字。与派发凭证**不同档**——
+   * 「没说完」必须当场看见，故不进 hover 才显形的底栏。只由 incompleteReplyMark 投影插入，
+   * 完整轮零 DOM；零新增色源（取既有次要文字色）。 */
+  .round-group__incomplete {
+    margin-top: var(--sp-1, 4px);
+    font-size: var(--font-xs, 10px);
+    color: var(--text-secondary);
+  }
   .round-group__actions { display: inline-flex; align-items: center; gap: var(--sp-1, 4px); }
   /* 终态标签收口底栏（2026-10-13，布局返修同日）：状态词/淡勾挂底栏 time 之后的
    * ::after，正文尾回归光标纯度。载体泛匹配（契约见 chatView TerminusKind）：有正文轮
