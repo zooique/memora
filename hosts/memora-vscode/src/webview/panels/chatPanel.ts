@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 对话面板 — 侧边栏 Webview 视图提供者（u1 UX 改进）
  *
  * 职责：
@@ -93,6 +93,7 @@ import {
 import { dedupeRefs } from '../../shared/refKey.js'; // 引用去重判据单点（与 webview 的 addRefs 共用，勿各自实现）
 // 未发送草稿（按会话落 workspaceState）：只搬文本，不参与 composer_state 的翻转判据
 import { createComposerDrafts, persistDraftPageMark } from '../helpers/composerDrafts.js';
+import { draftProjectionOf } from '../helpers/draftProjection.js';
 // 多视图广播（HOSTED-UI-SEAT-DECOUPLE-1）：同一会话的侧栏 + 托管编辑器页共用一份状态机，
 // 本器只扇出 postMessage；后台闸判据由本类现场提供，器内不复制任何状态。
 import { createViewBroadcaster, type ViewBroadcaster } from '../helpers/viewBroadcaster.js';
@@ -2837,7 +2838,6 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 而本方法是只读路径（桥按任意 sid 反复取投影），用它就是往只读面塞写副作用
       pendingQuestions: this._asks.get(sessionId)?.pendingQuestions() ?? [],
     });
-    const entry = this._composerDrafts.readEntry(sessionId);
     return {
       state: projection.state,
       rounds: projection.rounds,
@@ -2845,11 +2845,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 宿主侧排队投影（与 pendingQueue 是两套语义）。纯下行载荷、不设 caps；
       // view() 是只读投影（桥对任意 sid 反复取），不得在此制造入队/清理副作用
       queuedInputs: this._queueFeature.view(sessionId),
-      // 未发送草稿：空稿整键省略（「有没有草稿」由键在不在表达）。readEntry 只读不写，
-      // 不会把存量裸字符串升级落盘（见 composerDrafts 的「不迁移」纪律）
-      ...(entry.revision > 0 || entry.text.length > 0
-        ? { draft: { text: entry.text, revision: entry.revision } }
-        : {}),
+      // 未发送草稿：空稿整键省略（判据在 helpers/draftProjection.draftProjectionOf）
+      ...draftProjectionOf(this._composerDrafts, sessionId),
     };
   }
 

@@ -2494,3 +2494,112 @@ describe('RemoteBridge — 手机直接新建会话（ctl 帧 session_create）'
     expect(seen[0]!.title).toBeUndefined();
   });
 });
+
+describe('RemoteBridge — 草稿单写（S2）', () => {
+  /** 开一条已订阅 s1 的 LAN 档连接（回环档除 answer 外一律 forbidden，见 handleCommand） */
+  async function openSub(ports: RemoteBridgePorts): Promise<{ client: TestClient }> {
+    const { security } = makeSecurity({ tier: 'send' });
+    const { port } = await startBridge(ports, security);
+    const client = await TestClient.connect(port);
+    client.send({ t: 'hello', v: 1, deviceId: 'd1', nonce: 'n1', phoneFp: DEVICE_FP });
+    await client.next();
+    client.send({ t: 'sub', sid: 's1' });
+    await client.next();
+    return { client };
+  }
+
+  it('draft_set 落到 acceptDraft（text / baseRevision 原样），并回推该会话', async () => {
+    const calls: Array<{ sid: string; text: string; base: number }> = [];
+    const { ports } = makePorts({
+      acceptDraft: (sid, text, base) => {
+        calls.push({ sid, text, base });
+        return 'ok';
+      },
+    });
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'd-1',
+      sid: 's1',
+      kind: 'draft_set',
+      p: { text: '半句', baseRevision: 3 },
+    });
+    const evt = await client.next<{ t: string }>();
+    // 首推是快照还是增量取决于游标：这里只钉「确实回推了这个会话」，形态交给 S1/S2 的差分层用例
+    expect(evt.t).toBe('evt');
+    expect(calls).toEqual([{ sid: 's1', text: '半句', base: 3 }]);
+  });
+
+  it('宿主回 conflict → err draft_conflict（旧文本不落盘、不动快照）', async () => {
+    const { ports } = makePorts({ acceptDraft: () => 'conflict' });
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'd-2',
+      sid: 's1',
+      kind: 'draft_set',
+      p: { text: '半句', baseRevision: 0 },
+    });
+    const err = await client.next<{ t: string; code: string; rid: string }>();
+    expect(err.t).toBe('err');
+    expect(err.code).toBe('draft_conflict');
+    expect(err.rid).toBe('d-2');
+  });
+
+  it('未注入 acceptDraft → err forbidden（不假装写成功）', async () => {
+    // makePorts 默认不带 acceptDraft：这一档就是「本窗口没接草稿写入面」
+    const { ports } = makePorts();
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'd-3',
+      sid: 's1',
+      kind: 'draft_set',
+      p: { text: '半句', baseRevision: 1 },
+    });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.t).toBe('err');
+    expect(err.code).toBe('forbidden');
+  });
+
+  it('会话不存在 → err no_session，且不触达 acceptDraft', async () => {
+    const calls: string[] = [];
+    const { ports } = makePorts({
+      acceptDraft: (sid) => {
+        calls.push(sid);
+        return 'ok';
+      },
+    });
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'd-4',
+      sid: 's9',
+      kind: 'draft_set',
+      p: { text: '半句', baseRevision: 0 },
+    });
+    const err = await client.next<{ t: string; code: string }>();
+    expect(err.code).toBe('no_session');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('baseRevision 缺失 → 断言连接被 1008 关闭（写坏走协议错误，不造 err 帧）', async () => {
+    const { ports } = makePorts({ acceptDraft: () => 'ok' });
+    const { client } = await openSub(ports);
+    client.send({
+      t: 'cmd',
+      ch: 'cmd',
+      rid: 'd-5',
+      sid: 's1',
+      kind: 'draft_set',
+      p: { text: '半句' },
+    });
+    // `handleCommand` 对 malformed 的处理是 `ws.close(1008)`（与 send/answer 同一条协议面），
+    // 没有 err 帧可读——所以这里钉的是「连接被关」，而不是某个错误码
+    await client.waitClosed();
+  });
+});

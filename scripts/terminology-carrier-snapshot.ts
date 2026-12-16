@@ -535,6 +535,15 @@ const BASELINE_CODE: readonly string[] = [
   '步骤',
   '第N步',
   '迭代',
+  // 2026-12-16 补基线（G5「步数撞顶进轮终态」那批的自有符号）：`step_limit` 指内核迭代上限
+  // （与 `MAX_STEP_BUDGET` / `MAX_TOOL_STEP_LIMIT` 同族），不是「任务表步骤」；`r-step` 是
+  // roundId 的既有形态（测试夹具）。语义无误，补基线。
+  'STEP_LIMIT_SUFFIX',
+  'r-step',
+  'stepLimit',
+  'stepLimitEvidence',
+  'step_limit',
+  'step_limit_reached',
 ];
 const BASELINE_TEXT: readonly string[] = [
   'ALL_STEPS',
@@ -663,6 +672,16 @@ const BASELINE_TEXT: readonly string[] = [
   '步骤',
   '第N步',
   '迭代',
+  // 2026-12-16 补基线（同一次 G5 批的文档引用）：台账与规则文档在引用该批符号时的 `STEP_LIMIT_SUFFIX`
+  // / `step_limit_reached` 属「引用现行符号」；`_Step` / `multi-step` / `step_index` /
+  // `resolve_recorded_step` / `verify_recorded_step` 出现在构建产物与外部工具链命名中，均非任务表语义。
+  'STEP_LIMIT_SUFFIX',
+  '_Step',
+  'multi-step',
+  'resolve_recorded_step',
+  'step_index',
+  'step_limit_reached',
+  'verify_recorded_step',
 ];
 
 // ─── 输出 ──────────────────────────────────────

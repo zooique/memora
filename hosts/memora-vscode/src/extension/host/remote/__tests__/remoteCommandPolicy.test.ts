@@ -91,9 +91,17 @@ const EXPECTED: Record<RemoteCommand, Record<RemotePhase, ExpectedCell>> = {
     'waiting-pause': 'allow',
     'confirm-pending': 'allow',
   },
+  // 2026-12-16（S2）：草稿单写五格恒 allow——唯一拒绝面是版本，不进相位表
+  draft_set: {
+    idle: 'allow',
+    running: 'allow',
+    'waiting-ask': 'allow',
+    'waiting-pause': 'allow',
+    'confirm-pending': 'allow',
+  },
 };
 
-/** 固定错误码集合（方案 §6.1 的 cmd 侧七码）——写死期望值，防悄悄增删 */
+/** 固定错误码集合（方案 §6.1 的 cmd 侧码）——写死期望值，防悄悄增删 */
 const EXPECTED_CODES: readonly string[] = [
   'no_session',
   'stale_phase',
@@ -104,6 +112,9 @@ const EXPECTED_CODES: readonly string[] = [
   'forbidden',
   // 2026-11-30：执行期竞态（相位判 running 后本轮已收场），interject 复用，§6.1 已登记
   'not_running',
+  // 2026-12-16（S2）：草稿版本不符。与 stale_phase 的分别：版本变了不是相位变了，
+  // 重试前必须从 delta / 快照取回新 revision，而不是等相位变化
+  'draft_conflict',
 ];
 
 describe('remoteCommandPolicy — 错误码固定集合', () => {
@@ -124,6 +135,7 @@ describe('remoteCommandPolicy — 相位 × 命令 真值表逐格钉住', () =>
       'confirm_answer',
       'remove_pending_item',
       'clear_pending_queue',
+      'draft_set',
     ]);
     expect([...REMOTE_PHASES]).toEqual([
       'idle',
@@ -176,6 +188,8 @@ describe('remoteCommandPolicy — 档位 × 命令 准入表逐格钉住', () =>
       'resume',
       'remove_pending_item',
       'clear_pending_queue',
+      // 写自己刚打的草稿，与 send 同档（不是作答，不需要 approve）
+      'draft_set',
     ],
     approve: [
       'send',
@@ -187,22 +201,23 @@ describe('remoteCommandPolicy — 档位 × 命令 准入表逐格钉住', () =>
       'confirm_answer',
       'remove_pending_item',
       'clear_pending_queue',
+      'draft_set',
     ],
   };
 
-  it('档位全集与设备表的合法集合一致，且期望表覆盖九条命令', () => {
+  it('档位全集与设备表的合法集合一致，且期望表覆盖十条命令', () => {
     expect(Object.keys(EXPECTED_TIER).sort()).toEqual(['approve', 'observe', 'send']);
     for (const tier of ['observe', 'send', 'approve'] as const) {
       expect([...EXPECTED_TIER[tier]].sort()).toEqual(
         REMOTE_COMMANDS.filter((command) => EXPECTED_TIER[tier].includes(command)).sort(),
       );
     }
-    // 九条命令必须被某个档位覆盖（漏一条 = 该命令永远发不出去）
+    // 十条命令必须被某个档位覆盖（漏一条 = 该命令永远发不出去）
     const covered = new Set(Object.values(EXPECTED_TIER).flat());
     expect([...covered].sort()).toEqual([...REMOTE_COMMANDS].sort());
   });
 
-  // 3 档 × 9 命令 = 27 格，一格一条
+  // 3 档 × 10 命令 = 30 格，一格一条
   for (const tier of ['observe', 'send', 'approve'] as const) {
     for (const command of REMOTE_COMMANDS) {
       const allowed = EXPECTED_TIER[tier].includes(command);

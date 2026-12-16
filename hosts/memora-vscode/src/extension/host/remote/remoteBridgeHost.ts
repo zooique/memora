@@ -90,6 +90,7 @@ import {
 import { confirmModal } from '../ui/confirmModal.js';
 // 手机发图落盘端口（复用 imageIngest 真值链；本文件只装配，不复制校验）
 import { ingestRemoteImages } from './remoteImageIngest.js';
+import { createComposerDrafts } from '../../../webview/helpers/composerDrafts.js';
 import type { ImageCache } from '../imageCache.js';
 
 /** 桥需要的面板窄接口（只列本适配用到的三个方法，防止顺手把整个面板传进桥） */
@@ -135,6 +136,15 @@ export interface RemoteBridgeHostDeps {
   store: HostSessionStore;
   /** 日志口（扩展输出通道） */
   log: (message: string) => void;
+  /**
+   * 草稿工作区存储（`cmd.kind:'draft_set'` 的落点素材；未注入 = 该入口关闭）
+   *
+   * 传面板同一个 `workspaceState` 即可：草稿模块是**纯 Memento 读写、无内存缓存**，
+   * 因此桥侧自持一个实例与面板那个实例读写的仍是同一张表——写口唯一（同一个模块同一个
+   * `acceptAt`），不是两份真源。这么接线是为了不往 `chatPanel.ts` 增成员：该文件已顶
+   * `max-lines` 闸（台账 `CHATPANEL-EXTRACT-1`），为一条远端命令加 getter 就得先外置。
+   */
+  draftStore?: vscode.Memento;
   /**
    * 远程建会话执行面（桥的 `session_create` 落点；由调用方绑定面板的 `createSession`）
    *
@@ -506,6 +516,14 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     stopSession: deps.stopSession ?? (async () => 'not-here' as const),
     // 插话：落运行控制域的在途轮；未接线时 fail-closed（不静默当已入队）
     interjectSession: deps.interjectSession ?? (async () => 'not-here' as const),
+    // 草稿单写（S2）：落 `composerDrafts.acceptAt`（唯一写口）；未注入 draftStore 时保持未接线
+    acceptDraft: deps.draftStore
+      ? (() => {
+          const drafts = createComposerDrafts(() => deps.draftStore);
+          return (sessionId: string, text: string, baseRevision: number) =>
+            drafts.acceptAt(sessionId, text, baseRevision);
+        })()
+      : undefined,
     // 在途审批快照：订阅时补发审批卡（审批真源仍在 ConfirmCoordinator）
     pendingConfirm: (sessionId) => panel.pendingConfirm(sessionId),
     // 手机「＋」建会话：id 由宿主生成（身份归上游，手机不得自造 / 差分反推），

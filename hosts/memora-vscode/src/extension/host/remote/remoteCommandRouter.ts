@@ -177,6 +177,65 @@ export interface InterjectCommand {
 }
 
 /**
+ * 草稿单写命令（`cmd.kind:'draft_set'`，S2 · 2026-12-16）
+ *
+ * 单独成类而不是塞进 `RemoteInputCommand`：它**不产生轮次**，落的是面板草稿存取面
+ * （`ComposerDrafts.acceptAt`）。若塞进 input，就得为它造一条假 `input` 消息——那正是
+ * §6.6 断路器要防的形态（`send` 绝不走 isDraft 路径，否则手机会凭空造会话并抢焦点）。
+ *
+ * `baseRevision` 是并发凭证：与宿主当前版本不符即拒绝（`draft_conflict`），不做静默覆盖。
+ */
+export interface DraftSetCommand {
+  readonly kind: 'draft_set';
+  readonly text: string;
+  readonly baseRevision: number;
+}
+
+/** 草稿写入的宿主端口（实现必须就是面板 `composerDrafts.acceptAt`，不另建第二条写链） */
+export interface RemoteDraftPorts {
+  /** 会话是否存在且已装配（定址判据的唯一来源，与其他路由同一份） */
+  hasSession: (sessionId: string) => boolean;
+  /** 该会话当前相位（`draft_set` 列恒放行，查表只为不绕过真值表这张唯一判据） */
+  phaseOf: (sessionId: string) => RemotePhase;
+  /**
+   * 写草稿；`conflict` = 版本不符且**未落盘**（旧文本一字不动）
+   *
+   * 唯一写口（面板 `acceptAt`，冲突映射为固定码 `draft_conflict`）。
+   *
+   * 可选：未注入 = 本窗口还没接草稿写入面，按 `forbidden` 如实拒绝（fail-closed，
+   * 与 pause / 队列编辑两条未接入命令同款），不假装写成功、也不假装版本冲突。
+   */
+  acceptDraft?: (sessionId: string, text: string, baseRevision: number) => 'ok' | 'conflict';
+}
+
+/**
+ * 路由一条草稿写入命令
+ *
+ * 三段与 `routeInterjectCommand` 同构（定址 → 查相位表 → 落到专有执行面），差别在最后一段：
+ * 唯一写口是注入的 `acceptDraft`（面板 `acceptAt`），冲突映射为固定码 `draft_conflict`。
+ *
+ * 为什么冲突码不复用 `stale_phase`：相位没变、变的是**版本**。手机据此就知道该去
+ * `delta.p.kind:'draft'` 取新 revision 再写，而不是重发同一帧——两个码给的是两条动作。
+ */
+export function routeDraftSet(
+  command: DraftSetCommand,
+  sessionId: string,
+  ports: RemoteDraftPorts,
+): RemoteCommandDecision {
+  if (!ports.hasSession(sessionId)) {
+    return { ok: false, code: REMOTE_COMMAND_CODES.NO_SESSION };
+  }
+  const verdict = evaluateRemoteCommand(command.kind, ports.phaseOf(sessionId));
+  if (!verdict.allow) return { ok: false, code: verdict.code };
+  const accept = ports.acceptDraft;
+  // 未接线：如实拒绝（相位放行过但本窗口没有写入口，静默成功会让手机以为草稿已在 PC）
+  if (!accept) return { ok: false, code: REMOTE_COMMAND_CODES.FORBIDDEN };
+  return accept(sessionId, command.text, command.baseRevision) === 'ok'
+    ? { ok: true }
+    : { ok: false, code: REMOTE_COMMAND_CODES.DRAFT_CONFLICT };
+}
+
+/**
  * 宿主对一次插话请求的事实（由注入端口给出，桥只映射）
  *
  * - `queued`：已入队且已写入当前轮历史（内核 `'queued'`）；

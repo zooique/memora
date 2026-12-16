@@ -38,6 +38,10 @@ import type { RemoteDeviceTier } from './remoteDevices.js';
  *     （**执行期竞态**拒绝，如 `interject` 在相位判 running 后、真正入队前本轮已结束）。
  *     与 `stale_phase` 的区别：后者由相位表在**裁决期**判出；本码是裁决通过后、执行面
  *     复核「确实没有可插话的轮」时如实回报，绝不静默当成功，也绝不转成 `send` 新开一轮。
+ *   - `draft_conflict`：`draft_set` 的 `baseRevision` 与该会话当前草稿版本不符（**并发拒绝**）。
+ *     与 `stale_phase` 的区别：后者是「相位变了」，本码是「版本变了」——重试前必须先从
+ *     `delta.p.kind:'draft'` 取到新 `revision`，盲目重发同一帧只会一直撞。此码的存在就是为了
+ *     让「两台设备同时打字」这件事**可见**，而不是让后写的静默把先写的顶掉。
  *
  * ⚠️ 另外两个码不属于命令面，故**不在此登记**：`bad_passcode`（ctl 握手）、
  * `reset_required` 属传输/控制面，见方案 §5.3 与 §6.2。
@@ -50,6 +54,7 @@ export const REMOTE_COMMAND_CODES = {
   IN_FLIGHT: 'in_flight',
   FORBIDDEN: 'forbidden',
   NOT_RUNNING: 'not_running',
+  DRAFT_CONFLICT: 'draft_conflict',
 } as const;
 
 /** 远程命令错误码类型（由常量对象派生，禁止调用点自写字面量） */
@@ -92,7 +97,8 @@ export type RemotePhase = 'idle' | 'running' | 'waiting-ask' | 'waiting-pause' |
 /**
  * 远程命令（本策略表的列坐标）
  *
- * 取自方案 §6.5 的 `cmd.kind` 九条，**不新造动词**（新增命令必须先改该表，再改本表）。
+ * 取自方案 §6.5 的 `cmd.kind`，**不新造动词**（新增命令必须先改该表，再改本表）。
+ * 原九条 + 2026-12-16 补登 `draft_set`（草稿单写，方案 §6.6 同步加行）= 十条。
  */
 export type RemoteCommand =
   | 'send'
@@ -103,7 +109,8 @@ export type RemoteCommand =
   | 'stop'
   | 'confirm_answer'
   | 'remove_pending_item'
-  | 'clear_pending_queue';
+  | 'clear_pending_queue'
+  | 'draft_set';
 
 /** 单格判定结果：准入，或带固定错误码的拒绝 */
 export type RemoteCommandDecision =
@@ -138,6 +145,10 @@ function reject(code: RemoteCommandCode): RemoteCommandDecision {
  * - `confirm_answer`：仅 `confirm-pending`；其余相位没有待裁决项 ⇒ `stale_phase`。
  * - `remove_pending_item` / `clear_pending_queue`：编辑的是插话队列，与相位无关
  *   （队列空时是 no-op），**恒放行**。
+ * - `draft_set`：写的是**未发送草稿**（输入框里还没发出去的字），与轮次相位无关——
+ *   idle 时打字、running 时打字都是同一件事，故**恒放行**（与队列编辑同格）。
+ *   它唯一的拒绝面是**版本**（`baseRevision` 不符 ⇒ `draft_conflict`），属执行期判据，
+ *   不在相位表里；把它塞进相位表会让「打字被 busy 拦住」变成第二套语义。
  */
 const TABLE: Readonly<Record<RemoteCommand, Readonly<Record<RemotePhase, RemoteCommandDecision>>>> =
   {
@@ -204,6 +215,13 @@ const TABLE: Readonly<Record<RemoteCommand, Readonly<Record<RemotePhase, RemoteC
       'waiting-pause': ALLOW,
       'confirm-pending': ALLOW,
     },
+    draft_set: {
+      idle: ALLOW,
+      running: ALLOW,
+      'waiting-ask': ALLOW,
+      'waiting-pause': ALLOW,
+      'confirm-pending': ALLOW,
+    },
   };
 
 /** 表的行全集（供调用方/测试穷举，避免手抄一份键名） */
@@ -217,6 +235,7 @@ export const REMOTE_COMMANDS: readonly RemoteCommand[] = [
   'confirm_answer',
   'remove_pending_item',
   'clear_pending_queue',
+  'draft_set',
 ];
 
 /** 表的列全集（供调用方/测试穷举） */
@@ -249,7 +268,9 @@ export function evaluateRemoteCommand(
  *   - `observe`：看会话列表 / 轮次 / 状态——**不含任何命令**（只读即无写入口径）；
  *   - `send`：发消息、插话、暂停/停止，以及同属「执行控制面」的 `resume`
  *     （只给 `pause` 不给 `resume` 会让设备卡在暂停态，故二者同档）与插话队列编辑
- *     （`remove_pending_item` / `clear_pending_queue` 改的是自己刚发的内容）；
+ *     （`remove_pending_item` / `clear_pending_queue` 改的是自己刚发的内容），
+ *     以及 `draft_set`（写的是自己正在打的草稿，同属「自己刚写的内容」）；
+ *     ——这三条都没有跨用户 / 跨会话副作用，`observe` 档看都不该看，`send` 档即可写。
  *   - `approve`：在 `send` 全集之上，额外允许 `answer`（答 ask）与 `confirm_answer`
  *     （答执行类审批）——§5.9：新配对默认 `approve`（用户亲手添加的设备给完整控制），可下调。
  *
@@ -266,6 +287,7 @@ const TIER_ADDITIONS: Readonly<Record<RemoteDeviceTier, readonly RemoteCommand[]
     'resume',
     'remove_pending_item',
     'clear_pending_queue',
+    'draft_set',
   ],
   approve: ['answer', 'confirm_answer'],
 };

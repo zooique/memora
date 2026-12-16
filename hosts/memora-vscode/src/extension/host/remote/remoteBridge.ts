@@ -40,6 +40,7 @@ import type { Server as HttpsServer } from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import {
   routeConfirmAnswer,
+  routeDraftSet,
   routeInterjectCommand,
   routeRemoteCommand,
   routeStopCommand,
@@ -192,6 +193,15 @@ export interface RemoteBridgePorts {
    * 收场的竞态），绝不静默当成功、也绝不转成 `send` 新开一轮。
    */
   interjectSession: (sessionId: string, text: string) => Promise<RemoteInterjectOutcome>;
+  /**
+   * 按 sid 写入未发送草稿（`cmd.kind:'draft_set'` 的落点，S2）
+   *
+   * 实现必须就是面板的 `composerDrafts.acceptAt`（同一截断 / 同一删键 / 同一递增判据），
+   * **不另造第二条写链**；`conflict` = 版本不符且未落盘，桥映射为 `draft_conflict`。
+   * 可选：未注入时该命令回 `forbidden`（fail-closed，与 pause / 队列编辑同款），
+   * 既有替身不必为一个新命令集体补字段。
+   */
+  acceptDraft?: (sessionId: string, text: string, baseRevision: number) => 'ok' | 'conflict';
   /**
    * 该会话在途审批快照（`count` 角标用；`requestId`/`label` 订阅补发用）
    *
@@ -1234,6 +1244,21 @@ export class RemoteBridge {
         return;
       }
       // 受理即回推该会话：手机据此看到待发送队列 / 回执，无需再发 sub
+      if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
+      return;
+    }
+    // 草稿单写（S2）：独立控制路由，落的不是 handleInput（不产生轮次）
+    if (parsed.kind === 'draft_set') {
+      const decision = routeDraftSet(parsed, sid, {
+        hasSession: this.ports.hasSession,
+        phaseOf: this.ports.phaseOf,
+        acceptDraft: this.ports.acceptDraft,
+      });
+      if (!decision.ok) {
+        this.send(conn, { t: 'err', ch: 'cmd', rid, sid, code: decision.code });
+        return;
+      }
+      // 受理即回推：手机从这次推送上拿到新 revision（不必为此再 sub 一次）
       if (conn.subs.has(sid)) this.pushUpdate(conn, sid);
       return;
     }

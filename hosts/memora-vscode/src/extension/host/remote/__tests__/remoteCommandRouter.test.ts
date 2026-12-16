@@ -7,10 +7,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  routeDraftSet,
   routeInterjectCommand,
   routeRemoteCommand,
   routeStopCommand,
   type RemoteCommandPorts,
+  type RemoteDraftPorts,
   type RemoteInputCommand,
   type RemoteInputMessage,
   type RemoteInterjectOutcome,
@@ -320,5 +322,82 @@ describe('routeInterjectCommand — 插话控制路由', () => {
       { sid: 's-a', text: '同一句' },
       { sid: 's-a', text: '同一句' },
     ]);
+  });
+});
+
+/**
+ * 草稿端口的可变桩：记录 (sid, text, baseRevision)，返回预设写入结果
+ *
+ * @param outcome 本次写入的结果（`ok` = 已落盘 / `conflict` = 版本不符未落盘）
+ * @param overrides 只改需要的端口成员（相位 / 定址 / 是否接线）
+ */
+function draftPorts(outcome: 'ok' | 'conflict', overrides: Partial<RemoteDraftPorts> = {}) {
+  const calls: Array<{ sid: string; text: string; base: number }> = [];
+  const value: RemoteDraftPorts = {
+    hasSession: (sid: string) => sid === 's-a',
+    phaseOf: () => 'idle',
+    acceptDraft: (sid: string, text: string, baseRevision: number) => {
+      calls.push({ sid, text, base: baseRevision });
+      return outcome;
+    },
+    ...overrides,
+  };
+  return { value, calls };
+}
+
+describe('routeDraftSet — 草稿写入路由', () => {
+  it('会话不存在 → no_session，且不触达 acceptDraft', () => {
+    const h = draftPorts('ok');
+    expect(
+      routeDraftSet({ kind: 'draft_set', text: '半句', baseRevision: 3 }, 's-x', h.value),
+    ).toEqual({
+      ok: false,
+      code: 'no_session',
+    });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  // 五相位恒放行：草稿不是轮次，相位与它无关（表里只为不绕过那张唯一判据）
+  it.each<RemotePhase>(['idle', 'running', 'waiting-ask', 'waiting-pause', 'confirm-pending'])(
+    'draft_set @ 相位 %s → 放行一次，正文与 baseRevision 原样交给宿主',
+    (phase) => {
+      const h = draftPorts('ok', { phaseOf: () => phase });
+      expect(
+        routeDraftSet({ kind: 'draft_set', text: '半句', baseRevision: 7 }, 's-a', h.value),
+      ).toEqual({ ok: true });
+      expect(h.calls).toEqual([{ sid: 's-a', text: '半句', base: 7 }]);
+    },
+  );
+
+  it('宿主回 conflict → draft_conflict（不是 stale_phase：变的是版本不是相位）', () => {
+    const h = draftPorts('conflict');
+    expect(
+      routeDraftSet({ kind: 'draft_set', text: '半句', baseRevision: 1 }, 's-a', h.value),
+    ).toEqual({
+      ok: false,
+      code: 'draft_conflict',
+    });
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('未接线（acceptDraft 缺省）→ forbidden，且不假装成功、不假装冲突', () => {
+    const h = draftPorts('ok', { acceptDraft: undefined });
+    expect(
+      routeDraftSet({ kind: 'draft_set', text: '半句', baseRevision: 0 }, 's-a', h.value),
+    ).toEqual({
+      ok: false,
+      code: 'forbidden',
+    });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it('空文本（清空草稿）也走同一条路径，不被当写坏', () => {
+    const h = draftPorts('ok');
+    expect(routeDraftSet({ kind: 'draft_set', text: '', baseRevision: 2 }, 's-a', h.value)).toEqual(
+      {
+        ok: true,
+      },
+    );
+    expect(h.calls).toEqual([{ sid: 's-a', text: '', base: 2 }]);
   });
 });

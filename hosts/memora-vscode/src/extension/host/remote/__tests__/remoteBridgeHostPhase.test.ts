@@ -43,6 +43,7 @@ function makePanel(state: TurnState, pending: number): RemotePanelPort {
     getAssistantSessionId: () => undefined,
     answerConfirm: () => true,
     pendingConfirm: () => ({ count: pending }),
+    // 本用例只对拍相位派生：不给 draftStore ⇒ draft_set 保持未接线，不影响断言
   };
 }
 

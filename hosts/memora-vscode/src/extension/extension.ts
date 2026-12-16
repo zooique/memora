@@ -810,6 +810,8 @@ export function activate(context: vscode.ExtensionContext): void {
     workspacePath,
     imageCache,
     log: (message: string) => memoraOutput.appendLine(message),
+    // 草稿单写（S2）：与面板 `_composerDrafts` 同一个 workspaceState（同一张表、同一 acceptAt）
+    draftStore: context.workspaceState,
     // 手机「＋」建会话：后台建（不顶走 PC 当前页），出生来源缺省 user；
     // 远程桥只拿这个窄口，不把整个面板暴露进桥
     createSession: async (sessionId: string, options: { title?: string; role?: string } = {}) => {

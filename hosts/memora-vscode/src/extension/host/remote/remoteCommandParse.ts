@@ -11,6 +11,7 @@
 
 import type {
   ConfirmAnswerCommand,
+  DraftSetCommand,
   InterjectCommand,
   RemoteInputCommand,
   StopCommand,
@@ -29,6 +30,7 @@ export type ParsedCommand =
   | ConfirmAnswerCommand
   | InterjectCommand
   | StopCommand
+  | DraftSetCommand
   | 'malformed'
   | undefined;
 
@@ -61,6 +63,24 @@ function readConfirmAnswer(payload: unknown): { requestId: string; approved: boo
   if (typeof fields.requestId !== 'string' || fields.requestId.length === 0) return undefined;
   if (typeof fields.approved !== 'boolean') return undefined;
   return { requestId: fields.requestId, approved: fields.approved };
+}
+
+/**
+ * 从载荷取草稿写入的 `{ text, baseRevision }`（S2）
+ *
+ * 与 `readText` 有两处**刻意不同**：
+ * - `text` **允许空串**：清空草稿是合法操作（手机删掉输入框里的字），与「发一条空消息」
+ *   不是一回事；
+ * - `baseRevision` **必填**且必须是非负整数。它是并发凭证——缺了就只剩盲写，
+ *   「两台设备互相覆盖」这一点会原样回来。缺字段 / 类型错 / 负数 / 小数一律按写坏处理。
+ */
+function readDraftSet(payload: unknown): { text: string; baseRevision: number } | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const fields = payload as { text?: unknown; baseRevision?: unknown };
+  if (typeof fields.text !== 'string') return undefined;
+  const revision = fields.baseRevision;
+  if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) return undefined;
+  return { text: fields.text, baseRevision: revision };
 }
 
 /**
@@ -99,6 +119,12 @@ export function parseCommand(kind: RemoteCommand, payload: unknown): ParsedComma
       // 插话只需一段正文：与 send 同取 `p.text`，空串 / 纯空白按写坏处理（空插话没有意义）
       const text = readText(payload);
       return text === undefined ? 'malformed' : { kind: 'interject', text };
+    }
+    case 'draft_set': {
+      const draft = readDraftSet(payload);
+      return draft === undefined
+        ? 'malformed'
+        : { kind: 'draft_set', text: draft.text, baseRevision: draft.baseRevision };
     }
     default:
       // 其余三条本切片没有按 sid 的宿主落点（pause / remove_pending_item / clear_pending_queue），故未接入
