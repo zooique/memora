@@ -166,19 +166,29 @@ export function isRoundSettled(status: RoundStatus): boolean {
 }
 
 /**
- * 轮是否「成功收场」——**成功判据单一收口点（SSOT）**。
+ * 轮是否以「正常收场」结束——**`status` 面的判据单一收口点（SSOT）**。
  *
- * 与 `isRoundSettled` 的分野（勿混用）：`isRoundSettled` 回答「这轮还能不能当上下文用」，
- * 本函数回答「这轮算不算跑成功」。`interrupted` 是**定案**的正常收场（等同用户点停止，
- * 见 `isRoundSettled` 的语义定案），但**不等于成功**——它的正文可能是失败兜底 / 被打断。
+ * ⚠️ 它回答的是「这轮有没有以 `complete` 收场」，**不是「这轮把交付做完了没有」**。两者自 8.0.0
+ * 起分家：撞步数上限、输出被截断的轮，内核**仍以 `complete` 收场**（`loop.ts` 的
+ * `emitMaxIterationsReached` 明写「撞顶 = 交付没给完，不是失败」，术语锚点 §5.2：incomplete 与
+ * failed 互斥），但带上证据位：
+ * - `step_limit_reached`：步数撞顶（同时 yield `done.incomplete === true`）；
+ * - `output_truncated`：输出撞上下文/长度上限被截断；
+ * - 交付失败（`AgentOptions.messages.deliveryFailureNotice` 四 reason）：改记为 `interrupted`，
+ *   不落在本函数为真的一侧。
+ * ⇒ **「完整交付」的判据在证据面，不在 `status` 面**。凡要判「用户是否拿到了完整答案」的读取方，
+ * 必须读证据；用本函数判交付完整性 = 把 incomplete 记成 success。
  *
- * **为什么必须收口**：当前唯一消费面是宿主 `metrics.success`（执行指标「流程跑完了没有」，
- * 盘面缺失时降级为进程内口径）；凡将来新增「这轮算不算成功」的读取方，**一律调用本函数**，
- * 不得自写 `status === 'complete'`（第二真相源）。宿主侧自写比较已被 `roundStore.test.ts`
- * 的判据单源守卫拦过——`occupancyHistory.ts` 因此把收场判据改用 `isRoundSettled`。
+ * 与 `isRoundSettled` 的分野（勿混用）：`isRoundSettled` 回答「这轮还能不能当后续上下文用」
+ * （`complete` ∪ `interrupted`）；本函数只回答「`status === complete`」，供宿主 `metrics.success`
+ * 这类**流程级**指标消费。
+ *
+ * **全称句宽度纪律**：「唯一消费面」「一律调用」只对**同一语义（status 面）**成立。越界写成
+ * 「凡『这轮算不算成功』一律调用本函数」即假承诺——2026-12 实测：宿主把撞顶/截断轮记成 success，
+ * 与自家证据相反，正是这句越界带出来的。
  *
  * @param status - 轮状态
- * @returns 该轮是否成功收场（仅 `complete`）
+ * @returns 该轮是否以 `complete` 收场（**不含交付完整性**）
  */
 export function isRoundSuccessful(status: RoundStatus): boolean {
   return status === 'complete';

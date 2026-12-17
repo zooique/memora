@@ -1,6 +1,6 @@
 {
   "name": "@zooique/memora",
-  "version": "7.7.0",
+  "version": "8.0.0",
   "description": "Node.js 专用 Agent 架构 — 本地、私有、领域无关，摘要即记忆（memory-as-summary；零第三方运行时依赖，依赖 Node.js 内置模块）",
   "type": "module",
   "main": "./dist/index.js",
@@ -16,6 +16,7 @@
     "docs/memora-api-reference.md",
     "docs/memora-接入指南.md",
     "docs/memora-升级指南-4.x-到-5.0.0.md",
+    "docs/memora-升级指南-7.x-到-8.0.0.md",
     "docs/role-pack-开放键指南.md",
     "docs/architecture/role-pack-spec.md",
     "docs/architecture/role-pack-authoring-guide.md",

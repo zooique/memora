@@ -565,8 +565,8 @@ app.put('/api/sessions/:id/archive', (req, res) => {
 | `MemoraError` | 统一错误类型（结构化错误码 + 上下文） |
 | （无 Noop 导出） | 不注入 `tracer` 即自动降级为内核内部 Noop 实现（静默丢弃所有 span，零开销） |
 | `TRACE_SPANS` | AgentLoop 预定义 Span 名称常量（RECALL / LLM_CALL / TOOL_EXEC / RESPONSE） |
-| `ToolErrorCode` | 工具错误码枚举（10 种，含 PATH_NOT_ALLOWED / FILE_NOT_FOUND 等） |
-| `isRetryableErrorCode(code)` | 判断错误码是否可重试（5 种 retryable） |
+| `ToolErrorCode` | 工具错误码枚举（**条数以 `src/utils/errors.ts` 为真源，本表不写死**；含 `PATH_NOT_ALLOWED` / `FILE_NOT_FOUND` / `NOT_FOUND` 等） |
+| `isRetryableErrorCode(code)` | 判断错误码是否可重试（**可重试子集由该函数本身判定，文档不抄计数**） |
 | `TypedEventEmitter` | 类型安全的事件发射器（Agent 继承此类） |
 
 **注意**：基于 **better-sqlite3** 的 `SqliteStorage` 仍已移出到宿主项目（native 编译模块不入内核），宿主可继续自行实现 `IMemoryStorage`。**但自 5.0.0 起，内核另提供可选的 SQLite 实现**：`createNodeSqliteStorage(dbPath)`——基于 `node:*` 内建模块（不引入第三方/native 依赖），宿主**无需自写**即可接入 SQLite；也可选择不接（继续 JSON / 内存实现）。用法：

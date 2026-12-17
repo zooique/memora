@@ -379,7 +379,7 @@ type AgentChunk =
 
 > **记忆召回展示链已退役（2026-09-10）**：`recall` chunk 分支与 `RecalledMemorySummary` 类型已随自动注入退役**物理删除**。记忆纯工具化后，「召回了什么」由 `search_memories` 工具的 `tool_start` / `tool_result` 过程事件天然展示；检索命中含 `accessedAt` / 溯源字段（`sessionId`/`roundId`）。
 
-`ThinkingPhase` 取值：`'recalling' | 'processing' | 'archiving'`
+`ThinkingPhase` 取值：`'assembling' | 'processing' | 'llm_calling' | 'archiving'`（真源 = `src/agent/types.ts` 的 `ThinkingPhase`）
 
 ### 3.2 `chatSync(input, signal?)` — 同步版（聚合完整回复）
 
@@ -730,9 +730,9 @@ const lock = rp.getSwitchLockStatus(); // 切换防抖状态
 | `write_file` | 写入/创建文件（支持 overwrite/append/insert/replace 四种模式） | `path`, `content`, `mode?`, `insert_line?`, `old_string?` | 默认常驻 |
 | `list_dir` | 列出目录内容（递归深度 ≤ 3） | `path?`, `recursive?`, `maxDepth?` | 默认常驻 |
 | `search_memories` | 在记忆索引中搜索（支持 match/near 两种模式） | `query`, `limit?`, `mode?` | 默认常驻 |
-| `run_project_script` | 运行**项目内既有**脚本（内核子进程，cwd=项目根；路径白名单越界拒绝；扩展名推断 node/python/shell；超时 30s 上限 120s） | `script_path`, `args?` | 默认常驻（零注入） |
+| `run_project_script` | 运行**项目内既有**脚本（内核子进程，cwd=项目根；路径白名单越界拒绝；扩展名推断 node/python/shell）。超时参数是 **`timeout_seconds`（秒）**：缺省 60s、同步上限 600s（8.0.0 起由旧键 `timeoutMs` 改名并改单位；旧键传进来会被静默忽略、回落 60s） | `script_path`, `args?`, `timeout_seconds?` | 默认常驻（零注入） |
 | `run_skill_script` | 执行技能目录下的脚本（渐进披露 L3） | `skill_name`, `script_path`, `args?` | 默认常驻（来源=技能作者） |
-| `run_command` | 执行 shell 命令（裁决链：deny 恒拦 → 确认档位 → allow 白名单；`background: true` 转后台立即返回 taskId，结果经回流通知注入，详见 §8.7） | `command`, `cwd?`, `background?`, `timeoutMs?` | 默认常驻 |
+| `run_command` | 执行 shell 命令（裁决链：deny 恒拦 → 确认档位 → allow 白名单；`background: true` 转后台立即返回 taskId，结果经回流通知注入，详见 §8.7）。超时参数是 **`timeoutMs`（毫秒）**：缺省 60000（60s）、同步上限 600000（600s，超限夹到上限）；`background: true` 缺省不限时，显式传值时上限 1800000（30min）。⚠️ 与 `run_project_script` 的 `timeout_seconds`（**秒**）**异名异义**——按各工具自己的 schema 传参，两条工具间互抄参数名会被静默忽略 | `command`, `cwd?`, `background?`, `timeoutMs?` | 默认常驻 |
 | `kill_command` | 终止后台命令任务并取回截至当时的输出（仅可杀本 agent 实例起的任务，§8.7） | `taskId` | 默认常驻 |
 | `web_search` | 搜索互联网 | `query`, `limit?` | 条件暴露（注入 `IWebSearchProvider`） |
 | `web_fetch` | 抓取网页正文（与 `web_search` 成对闭环） | `url`, `limit?` | 条件暴露（注入 `IFetchProvider`） |
@@ -884,7 +884,8 @@ interface CodeExecutionResult {
 
 // 执行选项
 interface CodeExecutionOptions {
-  timeoutMs?: number;  // 单次执行超时上限（毫秒，默认 30000，最大 120000）
+  timeoutMs?: number;  // 单次执行超时（毫秒）。缺省 = 内核外层兜底 120000；调用方可调大（无上限承诺），
+                       // 宿主执行器可自行钳到更低——两侧数值不同步时以更早触发者为准
   cwd?: string;        // 工作目录（可选，未传由执行器决定）
   signal?: AbortSignal; // 中断信号：abort 后宿主执行器必须终止自己 spawn 的子进程树，
                         // 并在终止完成后才 settle；终止请调用内核导出的 killProcessTree（禁止自写一份）
@@ -986,7 +987,7 @@ interface BackgroundTask {
 **寿命与可见性边界（务必转达用户）**：
 
 * 结果**不会自动进入上下文**——需模型调 `kill_command` 传入该 `taskId`，取回截至当时的输出并终止；
-* 不取则一直跑到自己结束（未传 `timeoutMs` 时**没有超时上限**）；
+* 不取则一直跑到自己结束（未传 `timeout_seconds` 时**没有超时上限**）；
 * 正常退出 VS Code 时随扩展一并终止（扩展崩溃或被强制结束时不保证清理）。
 
 > 注册表类 `BackgroundTaskRegistry` **不进公共导出面**（内核内部模块）：导出它会让宿主
@@ -1045,7 +1046,10 @@ if (!rel.ok) return;                           // 非首根 / 越界 / 跨盘 / 
 const relativePath = rel.relPath;              // ⚠️ 禁用 vscode.workspace.asRelativePath（多根下会撒谎）
 // 宿主可选：先自行生成一句话描述（LLM 或用户输入）——内核只负责落盘
 const result = await agent.works?.registerWork(relativePath, description);
-// result: WorkProjectionEntry | null（null = 路径越界或索引文件格式异常被拒写）
+// result: RegisterWorkResult（判别联合，判定走 reason，不设 ok 布尔）
+//   { reason: 'registered', entry: WorkProjectionEntry, message: string }
+//   { reason: 'path-denied' | 'list-malformed' | 'write-failed', message: string }
+// 旧写法 `Entry | null` 已在 8.0.0 废止：三种失败成因不再塌缩成一个 null
 ```
 
 ---
@@ -1199,6 +1203,7 @@ TRACE_SPANS.REPORT           // 'round.report'       — 汇报闭环（预留�
 | `UNKNOWN_TOOL` | ❌ | 未知工具 |
 | `CUSTOM_TOOL_FAILED` | ✅ | 自定义工具执行失败 |
 | `NOT_AVAILABLE` | ❌ | 能力未装配 / 未注入回调（provider 或技能回调缺失）——重试无意义 |
+| `NOT_FOUND` | ✅ | 目标不存在（读工作目录清单时与 `FILE_NOT_FOUND` 分列：前者是「路径在、内容里没有」，后者是「路径不在」） |
 | `UNKNOWN` | ❌ | 通用错误 |
 
 > ⚠️ **订正（对齐 `src/utils/errors.ts` 实际枚举）**：旧版此表列有 `TOOL_TIMEOUT`（★可重试），
@@ -1312,7 +1317,8 @@ export { FetchWebFetchProvider } from '@zooique/memora';
 export type { ICodeExecutionProvider, CodeExecutionResult, CodeExecutionOptions } from '@zooique/memora';
 
 // 作品投影
-export type { WorkProjectionEntry } from '@zooique/memora';
+export type { WorkProjectionEntry, RegisterWorkResult } from '@zooique/memora';
+// RegisterWorkResult = `agent.works.registerWork()` 的返回面（判别联合：`reason` 四态，`registered` 带 `entry`）
 
 // 记忆
 export { SOURCE_LABELS, SUMMARY_TYPES } from '@zooique/memora';

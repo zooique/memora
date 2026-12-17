@@ -326,6 +326,8 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'ProviderConfig',
   'ProviderRouter',
   'ReadOnlyMemoryStorage',
+  // 作品投影登记结果（§十六 承诺面）：`agent.works.registerWork()` 的判别联合返回面
+  'RegisterWorkResult',
   'RolePackManager',
   'RolePackMeta',
   // 包内工具声明（§8）：宿主批准命令据此列清单、取脚本 hash

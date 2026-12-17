@@ -268,7 +268,7 @@ describe('SecurityGuard · 路径白名单', () => {
 
   // ─── 符号链接逃逸防护 ────────────
 
-  it.skipIf(process.platform === 'win32')('应该拒绝通过项目内符号链接逃逸到项目外目录', () => {
+  it.skipIf(process.platform === 'win32')('应该拒绝通过项目内符号链接逃逸到项目外目录', (ctx) => {
     // 攻击场景：项目内存在指向项目外的符号链接，read_file 通过该链接读取敏感文件
     const evilDir = makeTempDir('memora-evil-');
     // 在 evilDir 中放置一个文件（确保 realpath 有解析目标）
@@ -279,9 +279,10 @@ describe('SecurityGuard · 路径白名单', () => {
       symlinkSync(evilDir, symlinkPath);
       symlinkCreated = true;
     } catch {
-      // Windows 无管理员权限/开发者模式时无法创建符号链接，静默跳过
+      // 无创建符号链接的权限（受限容器 / 无 CAP_SYS_ADMIN）
     }
-    if (!symlinkCreated) return;
+    // 显式 skip：静默 return 会让报告显示「通过」，而断言一条都没跑（假绿）
+    if (!symlinkCreated) ctx.skip();
 
     const filePath = join(symlinkPath, 'secret.txt');
     // 符号链接被 resolveRealpath 解析为 evilDir/secret.txt，不在白名单内
@@ -1095,7 +1096,7 @@ describe('pathGuard · 导出判据面（常驻层复用入口）', () => {
     expect(resolveRealpath(target)).toBe(resolveRealpath(projectPath) + sep + 'docs');
   });
 
-  it.skipIf(process.platform === 'win32')('resolveRealpath：符号链接解析为目标真实路径', () => {
+  it.skipIf(process.platform === 'win32')('resolveRealpath：符号链接解析为目标真实路径', (ctx) => {
     const realDir = makeTempDir('memora-real-');
     const linkPath = join(projectPath, 'link-to-real');
     let created = false;
@@ -1103,9 +1104,10 @@ describe('pathGuard · 导出判据面（常驻层复用入口）', () => {
       symlinkSync(realDir, linkPath);
       created = true;
     } catch {
-      // 无权限创建符号链接时跳过（与上方逃逸用例同口径）
+      // 无创建符号链接的权限
     }
-    if (!created) return;
+    // 显式 skip（同上方逃逸用例）：无权限时静默 return = 报告记「通过」但零断言
+    if (!created) ctx.skip();
     expect(resolveRealpath(linkPath)).toBe(resolveRealpath(realDir));
   });
 });

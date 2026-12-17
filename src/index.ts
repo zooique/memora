@@ -81,9 +81,9 @@ export type {
   AgentSearchHit,
   AgentStats,
 } from '@/agent/managers/memoryInspector.js';
-// 作品投影只出类型不出类：Manager 为 Agent 实例级组件（宿主经 agent.workProjection 访问器消费），
+// 作品投影只出类型不出类：Manager 为 Agent 实例级组件（宿主经 agent.works 访问器消费），
 // 出类会引导宿主绕过 Agent 生命周期自建实例
-export type { WorkProjectionEntry } from '@/agent/managers/workProjection.js';
+export type { RegisterWorkResult, WorkProjectionEntry } from '@/agent/managers/workProjection.js';
 // accumulateStream: 宿主可复用的 LLM 流式响应累积工具（用于生成标题、描述等短文本）
 export { accumulateStream } from '@/agent/managers/streamAccumulator.js';
 // agent.polish getter 返回值类型，消费者可独立标注变量类型

@@ -8,6 +8,33 @@
 >
 > 本文件 2026-10-19 起按 `CHLOG-TRIM-1` 精简：只记「改了什么 + 为什么 + 对消费者的影响」；逐批拍板过程、变异验证收据、台账叙事的 SSOT 在仓库台账 `tasks/待完成任务.md` 对应 ID 条目（npm 包不含），此处只留 ID 锚保交叉引用。
 
+## [8.0.0] · 2026-12-17
+
+> **版本号判定：major**——依据见下三处破坏性；其中两处**不产生编译错误**（B 类受众：照收旧值、行为悄悄变），按更严的一类定档。区间（`v7.7.0..HEAD`）内的**导出面零删**（`src/index.ts` 仅新增一个类型），破坏全部落在返回形状 / 参数面 / 收场语义三处非符号级位置。**逐项改法与 30 秒自查见[升级指南 7.x → 8.0.0](docs/memora-升级指南-7.x-到-8.0.0.md)**。本区同时收录区间内已落地但此前从未在版本面登记的行为收紧——不补记会让「升级后行为变了」无处可查。
+
+### Breaking（内核）
+
+- **`registerWork` 返回面改为判别联合**（`WORK-REGISTER-RESULT-1` · **消费者可感知 · 编译期红**）：`Promise<WorkProjectionEntry | null>` → `Promise<RegisterWorkResult>`（`reason` 四态：`registered` / `path-denied` / `list-malformed` / `write-failed`，只有 `registered` 带 `entry`）。旧形态把三种失败成因塌缩成一个 `null`，宿主分不出「该换路径」还是「该重试落盘」。**对消费者**：`=== null` 判定需改写为 `switch (reason)`；`RegisterWorkResult` 与 `UnregisterWorkResult` 同源词表，判定只走 `reason`，不设 `ok` 布尔。
+
+- **`run_project_script` 超时参数改名并换单位**（`TIMEOUT-UNIT-1` · **消费者可感知 · 静默破坏**）：`timeoutMs`（毫秒）→ `timeout_seconds`（秒；缺省 60、同步上限 600）。旧键不在新 schema 里，传进来**不报错、直接回落 60s**——长脚本会在日志上像「自己挂了」。`run_command` 未变（仍 `timeoutMs` 毫秒）；两条工具目前异名异义，手册已明写不可互抄。**对消费者**：凡给 `run_project_script` 传过 `timeoutMs` 的提示词模板 / 宿主脚本必须改成秒值并除以 1000（`tsc` 抓不到，见升级指南 §3）。
+
+- **「已 `complete`」不再等价于「交付完整」**（`DELIVERY-FERMINUS-1` · **消费者可感知 · 指标语义收紧**）：撞步数上限、输出被截断的轮仍以 `complete` 收场（「撞顶 = 交付没给完，不是失败」），但带 `step_limit_reached`（且 `done.incomplete === true`）/ `output_truncated` 证据；交付失败（空响应 / 半截工具调用 / 请求失败 / 流中断）改记 `interrupted`，不再静默成已完成。`isRoundSuccessful` 的语义已收窄为「`status` 面判据」——用它判「用户拿到了完整答案」即把 incomplete 记成 success。**对消费者**：`metrics.success` 等「成功」判定须叠加证据复核。
+
+### Added（内核）
+
+- **`RegisterWorkResult` 从包根导出**（§十六 承诺面同批登记）：需要显式标注返回类型时可直接 `import type`，不必再用 `Awaited<ReturnType<...>>` 推导。
+- **`ToolErrorCode.NOT_FOUND`**：与 `FILE_NOT_FOUND` 分列（「路径在、内容里没有」vs「路径不在」）。穷举 `switch` 的调用方需补分支（`tsc` 的 `never` 检查会提示）。
+- **`AgentOptions.messages.deliveryFailureNotice`**（可选钩子）：收尾不可交付时按 `reason`（四值）生成提示文案，宿主可覆盖为本地语言；不接则用英文默认。
+- **`ProcessMetaPayload.model`**（可选）：轮 meta 记录本次调用所用模型显示名；旧数据缺省即「不知道」，不推测、不回填。
+
+### Fixed（内核）
+
+- **随包文档与代码相反处订正**（`DOC-FACT-ANCHOR-1`）：`ThinkingPhase` 值域（`'recalling'` 已随召回链退役，实际为 `assembling|processing|llm_calling|archiving`）；`run_project_script` 的超时口径与缺失参数；`run_command` 超时单位说明；`CodeExecutionOptions.timeoutMs` 的缺省（120s 兜底，非「默认 30s / 最大 120s」）；后台任务参数名；`registerWork` 示例返回形态；§14.1 错误码表缺 `NOT_FOUND`；接入指南写死「N 种错误码」。**这类漂移全部落在三个既有文档守卫的盲区**（它们只比标识符、不比值域/数值/计数），故新增 `docFactAnchorGuard` 把四类事实钉到代码真源（值域读类型声明、参数名读工具 schema、数值调行为、错误码双向比集合），并已用变异探针实证能红。
+- **`isRoundSuccessful` 注释语义订正**：删掉「成功判据唯一收口点」这句越界全称句，改为「`status` 面判据」并写明完整性判据在证据面。
+- **`src/index.ts` 注释写错访问器名**：`agent.workProjection` → `agent.works`（真实访问器），免得读者按注释去摸不存在的成员。
+- **`pathGuard` 两处符号链接用例静默 `return`** → `ctx.skip()`：无创建符号链接权限时，报告此前记「通过」而断言一条没跑（假绿）。
+- **`readBoundedBody` 截断落在多字节码点中间**：退到最后一个完整 UTF-8 序列，不再输出带 U+FFFD 的乱码尾巴；补直接用例（此前仅被 provider 的 mock 间接跑过，函数自身「读到上限即停 + 取消 body」从未被断言）。
+
 ## [0.15.1] · 2026-12-02 · 宿主
 
 > **随包内核代次 = `7.7.0`**（本版不改内核代码）。**版本号判定：patch**——只修远程控制首次配对的阻断缺陷；远程桥协议帧形状、命令、配置键与既有行为均不变。
