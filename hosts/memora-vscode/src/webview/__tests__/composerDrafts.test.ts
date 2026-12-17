@@ -35,7 +35,7 @@ function makeState(initial?: Record<string, string>): {
 }
 
 describe('composerDrafts — 按会话归属', () => {
-  it('写入 / 读取互不串会话；空文本删键，表空了连键一起移除', () => {
+  it('写入 / 读取互不串会话；清空写墓碑（版本递增、键保留），会话删除才移除键', () => {
     const { state, raw } = makeState();
     const drafts = createComposerDrafts(() => state);
 
@@ -45,13 +45,23 @@ describe('composerDrafts — 按会话归属', () => {
     expect(drafts.read('session-b')).toBe('B 的草稿');
     expect(drafts.read('session-c')).toBe('');
 
-    // 清空一个 → 只删这一条，另一条不受影响（归属边界）
+    // 清空一个 → 该条置空且版本 +1，另一条不受影响（归属边界）
     drafts.accept('session-a', '   ');
     expect(drafts.read('session-a')).toBe('');
     expect(drafts.read('session-b')).toBe('B 的草稿');
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({
+      'session-a': { text: '', revision: 2 },
+      'session-b': { text: 'B 的草稿', revision: 1 },
+    });
 
-    // 全空 → 整键移除，不留 `{}` 垃圾
+    // 两条都清空 ⇒ 仍是墓碑表，不整键移除（表空了才有「删键」这一步，由 forget 触发）
     drafts.accept('session-b', '');
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({
+      'session-a': { text: '', revision: 2 },
+      'session-b': { text: '', revision: 2 },
+    });
+    drafts.forget('session-a');
+    drafts.forget('session-b');
     expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toBeUndefined();
   });
 
@@ -76,9 +86,12 @@ describe('composerDrafts — 按会话归属', () => {
       text: '还没点发送的新会话草稿',
     });
 
-    // 清空 / 离开空白页删的都是同一个键：不留孤儿
+    // 清空 / 离开空白页都走墓碑：键保留、文本清空、版本递增（旧客户端 base=0 写不回来）
     drafts.clear('');
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toBeUndefined();
+    expect(drafts.read('')).toBe('');
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({
+      [DRAFT_PAGE_OWNER]: { text: '', revision: 2 },
+    });
   });
 
   it('超长文本按输入框上限截断（不让一次粘贴撑大工作区存储）', () => {
@@ -88,7 +101,7 @@ describe('composerDrafts — 按会话归属', () => {
     expect(drafts.read('session-a')).toHaveLength(MAX_INPUT_CHARS);
   });
 
-  it('clear / forget / restore：发送即删、删会话即清、restore 只造消息不落盘', () => {
+  it('clear / forget / restore：发送即置空、删会话才清键、restore 只造消息不落盘', () => {
     const { state, raw } = makeState({ 'session-a': '草稿' });
     const drafts = createComposerDrafts(() => state);
 
@@ -100,12 +113,18 @@ describe('composerDrafts — 按会话归属', () => {
 
     drafts.clear('session-a');
     expect(drafts.read('session-a')).toBe('');
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toBeUndefined();
+    expect(drafts.readEntry('session-a')).toEqual({ text: '', revision: 1 });
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({
+      'session-a': { text: '', revision: 1 },
+    });
 
-    // forget = clear 的语义别名（删会话路径专用，便于在调用点读出意图）
+    // forget = 会话永久删除，这里才真正移除键（便于在调用点读出意图）
     drafts.accept('session-b', '要删的会话的草稿');
     drafts.forget('session-b');
     expect(drafts.read('session-b')).toBe('');
+    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toEqual({
+      'session-a': { text: '', revision: 1 },
+    });
   });
 
   it('未注入持久层：全程空操作（单测 / 嵌入宿主与改造前一致）', () => {
@@ -135,9 +154,9 @@ describe('composerDrafts — revision（远端单写的并发凭证）', () => {
     drafts.accept('s1', '第一版加字');
     expect(drafts.readEntry('s1').revision).toBe(2);
 
-    // 空文本删键 ⇒ revision 随条目一起归零（不是「清空即 +1」，否则下一次写入没有基线）
+    // 空文本写墓碑 ⇒ revision 继续递增（清空不得把版本归零，否则旧客户端 base=0 能写回旧稿）
     drafts.accept('s1', '');
-    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 0 });
+    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 3 });
   });
 
   it('acceptAt 冲突：版本不符时不落盘，旧文本一字不动（判据①）', () => {
@@ -163,9 +182,13 @@ describe('composerDrafts — revision（远端单写的并发凭证）', () => {
     expect(drafts.acceptAt('s1', '手机再改', 2)).toBe('ok');
     expect(drafts.readEntry('s1').revision).toBe(3);
 
-    // 空稿也走同一口径：base 相符 ⇒ 清空（revision 归零，不是递增）
+    // 空稿也走同一口径：base 相符 ⇒ 清空并 +1（不归零）
     expect(drafts.acceptAt('s1', '', 3)).toBe('ok');
-    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 0 });
+    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 4 });
+
+    // 关键回归：清空后旧客户端拿 base=0 写回旧稿 ⇒ 必须冲突（这就是本轮要堵的那条）
+    expect(drafts.acceptAt('s1', '清空前的旧稿', 0)).toBe('conflict');
+    expect(drafts.readEntry('s1')).toEqual({ text: '', revision: 4 });
   });
 
   it('存量裸字符串按 revision 0 解读，且读取不触发落盘升级（不迁移）', () => {

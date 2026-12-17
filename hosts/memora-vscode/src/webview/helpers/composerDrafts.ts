@@ -7,7 +7,10 @@
  * 存储只落 `workspaceState`（工作区级，与形态/座位同一个 Memento），不写 `.memora`。
  *
  * 四条纪律：
- * - **空文本删键**：不留 `''` 垃圾，避免键数随会话增长；
+ * - **空文本写墓碑，不删键**（`{ text: '', revision: prev + 1 }`）：清空必须保住「单调递增」
+ *   的版本基线——否则 revision 归零、旧客户端拿 `base=0` 就能把用户已清空的旧稿写回来
+ *   （2026-12-17 改；此前是删键，与本段自己的单调承诺自相矛盾）。键只在**会话永久删除**
+ *   （`forget`）时移除，条数上界 = 会话数；
  * - **会话删除即 `forget`**：调用点 = 面板删会话成功路径；
  * - **空白页的键在页面变成真会话那一刻清掉**（面板发送分支）：文本已发出，迁移只会让
  *   重启后的旧字复现到那条真会话上；
@@ -129,10 +132,10 @@ export interface ComposerDrafts {
    * 远端写入（带版本凭证）
    *
    * `baseRevision` 与当前不符 ⇒ 返回 `'conflict'` 且**不落盘**（旧文本一字不动）。
-   * 相符 ⇒ 走与本地同一写口 `accept`（同一截断 / 同一删键 / 同一递增判据，不另建第二条写链）。
+   * 相符 ⇒ 走与本地同一写口 `accept`（同一截断 / 同一墓碑 / 同一递增判据，不另建第二条写链）。
    */
   acceptAt(sessionId: string, text: string, baseRevision: number): DraftWriteOutcome;
-  /** 发送成功：立即删键（不延迟，避免重启把已发出的文本又放回输入框） */
+  /** 发送成功：置空并递增版本（墓碑）；不删键，避免版本归零后被旧客户端写回旧稿 */
   clear(sessionId: string): void;
   /**
    * 追加文本（A6-d / A9 边界的落笔处）
@@ -185,8 +188,9 @@ export function createComposerDrafts(getState: () => vscode.Memento | undefined)
       const all = readAll();
       const prev = entryOf(all[key]);
       if (capped.trim().length === 0) {
-        if (!(key in all)) return false;
-        delete all[key];
+        // 墓碑：保住 revision 单调，内容置空。已经空着且版本也在 ⇒ 不写（幂等上报）
+        if (!(key in all) || (prev.text === '' && prev.revision > 0)) return false;
+        all[key] = { text: '', revision: prev.revision + 1 };
         writeAll(all);
         return false;
       }
@@ -205,11 +209,8 @@ export function createComposerDrafts(getState: () => vscode.Memento | undefined)
       return 'ok';
     },
     clear(sessionId) {
-      const key = storageKeyOf(sessionId);
-      const all = readAll();
-      if (!(key in all)) return;
-      delete all[key];
-      writeAll(all);
+      // 发送成功的清空同样落墓碑：不回退版本（理由见模块头第①条纪律）
+      this.accept(sessionId, '');
     },
     append(sessionId, text) {
       const incoming = text.trim();
@@ -224,7 +225,12 @@ export function createComposerDrafts(getState: () => vscode.Memento | undefined)
       this.accept(sessionId, merged);
     },
     forget(sessionId) {
-      this.clear(sessionId);
+      // 会话永久删除：这里才真正移除键（墓碑只保版本，不留已删会话的痕迹）
+      const key = storageKeyOf(sessionId);
+      const all = readAll();
+      if (!(key in all)) return;
+      delete all[key];
+      writeAll(all);
     },
     restore(sessionId) {
       return { type: 'composer_draft_restore', sessionId, text: this.read(sessionId) };

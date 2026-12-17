@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import type { Round, RoundStatus, IRoundStore } from '@zooique/memora';
 import { logger, isRoundSettled, isWithinLocalDay } from '@zooique/memora';
 import { atomicWriteFileSync } from './atomicWriteSync.js';
+import { ensureSchemaAnchor, isStorageCompatible } from './storageSchema.js';
 import { resolveProjectDataDir } from './projectDataDir.js';
 
 /**
@@ -192,6 +193,8 @@ export class WorkspaceRoundStore implements IRoundStore {
   private index: Map<string, RoundIndexEntry> = new Map();
   /** rounds 目录绝对路径 */
   private readonly roundsDir: string;
+  /** 工作区根（版本锚点核对用；路径仍由 projectDataDir 推导，不另存第二份） */
+  private readonly workspacePath: string;
   /** 索引文件路径 */
   private readonly indexPath: string;
   /** 回收站目录绝对路径（`.trash`，活轮扫描的显式排除面） */
@@ -216,6 +219,7 @@ export class WorkspaceRoundStore implements IRoundStore {
 
   constructor(workspacePath: string) {
     // 轮次目录经单点推导（唯一计算点 = projectDataDir.ts，禁就地拼字面量）
+    this.workspacePath = workspacePath;
     this.roundsDir = join(resolveProjectDataDir(workspacePath), 'rounds');
     this.indexPath = join(this.roundsDir, 'index.json');
     this.trashDir = join(this.roundsDir, ROUND_TRASH_DIR_NAME);
@@ -252,6 +256,15 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 加载前先清理回收站中超过保留期的文件（保留期内可人工找回）。
    */
   load(): void {
+    // 锚点比本版新 ⇒ 拒绝读取（连回收站清理都不做：那会删掉新版留下的记录）
+    if (!isStorageCompatible(this.workspacePath)) {
+      logger.warn(
+        { workspacePath: this.workspacePath },
+        '数据目录版本高于本版，拒绝读取 Round 索引',
+      );
+      this.index.clear();
+      return;
+    }
     this.cleanupTrash();
     // 加载索引（旧档条目可能带历史引用字段：只取派生字段，副本作废）
     if (existsSync(this.indexPath)) {
@@ -424,6 +437,7 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 保存索引到文件（**副本作废**：只写派生字段，不写引用信息）
    */
   private saveIndex(): void {
+    if (!isStorageCompatible(this.workspacePath)) return;
     const entries: RoundIndexEntry[] = Array.from(this.index.values()).map((e) => ({
       id: e.id,
       status: e.status,
@@ -472,6 +486,11 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 未注入 provider = 单进程 / 测试模式，闸关闭（生产装配点唯一：sessionStore 构造函数）。
    */
   save(round: Round): void {
+    if (!isStorageCompatible(this.workspacePath)) {
+      logger.warn({ roundId: round.id }, '数据目录版本高于本版，拒绝写入 Round');
+      return;
+    }
+    ensureSchemaAnchor(this.workspacePath);
     // 读盘上现值判「是否已收场」：不能读内存缓存（缓存可能是旧快照）
     const stored = this.loadRoundFromFile(round.id);
     if (stored && isRoundSettled(stored.status)) {

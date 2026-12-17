@@ -2460,9 +2460,12 @@ describe('未发送草稿按会话持久化（O5）', () => {
       { timeout: 5000 },
     );
 
-    // 清空 → 删键，不留空壳（空草稿不要留垃圾）
+    // 清空 → 墓碑：文本归零、版本递增、键保留（版本归零会让旧客户端把旧稿写回来）
     h.fireMessage({ type: 'composer_draft', sessionId: seat, text: '   ' });
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toBeUndefined();
+    expect(storedText(raw, seat)).toBe('');
+    expect(
+      (raw.get(UI_COMPOSER_DRAFTS_KEY) as Record<string, { revision: number }>)[seat].revision,
+    ).toBeGreaterThan(0);
   });
 
   it('会话被删除 ⇒ 它的草稿一起清理，别的会话不受影响', async () => {
@@ -2680,8 +2683,8 @@ describe('空白草稿页的草稿（O5-B）', () => {
     expect(storedText(raw, DRAFT_PAGE_OWNER)).toBe('没发出去的字');
 
     await h.provider.switchToSession(seat);
-    // 页面已不是空白页：旧字随页面作废，键与标记都必须复位
-    expect(raw.get(UI_COMPOSER_DRAFTS_KEY)).toBeUndefined();
+    // 页面已不是空白页：旧字随页面作废（墓碑保住版本），空白页标记复位
+    expect(storedText(raw, DRAFT_PAGE_OWNER)).toBe('');
     expect(raw.get(UI_DRAFT_PAGE_KEY)).toBeUndefined();
   });
 

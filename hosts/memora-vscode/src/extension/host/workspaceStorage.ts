@@ -24,6 +24,7 @@ import {
 } from '@zooique/memora';
 import { atomicWriteFileSync } from './atomicWriteSync.js';
 import { resolveProjectDataDir } from './projectDataDir.js';
+import { ensureSchemaAnchor, isStorageCompatible } from './storageSchema.js';
 
 /**
  * 退役 source 集合：设定记忆标签（persona/rule/skill）。
@@ -42,9 +43,12 @@ export class WorkspaceStorage implements IMemoryStorage {
   private store = new Map<string, Memory>();
   /** 记忆文件绝对路径 */
   private readonly filePath: string;
+  /** 工作区根（跨版本读写核对锚点用；与 filePath 同源推导，不另存第二份路径真源） */
+  private readonly workspacePath: string;
 
   constructor(workspacePath: string) {
     // 存放到工作区数据目录下的 memories.json（目录经单点推导 = projectDataDir.ts）
+    this.workspacePath = workspacePath;
     this.filePath = join(resolveProjectDataDir(workspacePath), 'memories.json');
   }
 
@@ -72,6 +76,15 @@ export class WorkspaceStorage implements IMemoryStorage {
    */
   /** @returns false = 整档不可读 / JSON 损坏 / 顶层结构非法；单条坏数据跳过仍返回 true */
   load(): boolean {
+    // 版本锚点比本版新 ⇒ 整体拒绝读取（新版字段读进来再写回会静默丢掉，见 storageSchema）
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error(
+        'Memora 数据目录版本高于本版，拒绝读取记忆库（不改动任何文件）',
+        this.workspacePath,
+      );
+      this.store.clear();
+      return false;
+    }
     if (!existsSync(this.filePath)) return true;
     let raw: string;
     try {
@@ -113,6 +126,12 @@ export class WorkspaceStorage implements IMemoryStorage {
 
   /** 将当前内存原子写回文件（先写 .tmp 再 rename，防崩溃损坏） */
   private save(): void {
+    // 锚点比本版新 ⇒ 连写也挡下（否则一次保存就覆盖掉新版写入的数据）
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error('Memora 数据目录版本高于本版，跳过记忆库落盘', this.workspacePath);
+      return;
+    }
+    ensureSchemaAnchor(this.workspacePath);
     const list = [...this.store.values()];
     atomicWriteFileSync(this.filePath, JSON.stringify(list, null, 2));
   }

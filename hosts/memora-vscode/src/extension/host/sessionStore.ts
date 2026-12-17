@@ -35,6 +35,7 @@ import {
 } from '@zooique/memora';
 import { IDENTITY_L10N, sessionDisplayTitle, type SessionTitleL10n } from './sessionTitle.js';
 import { atomicWriteFileSync } from './atomicWriteSync.js';
+import { ensureSchemaAnchor, isStorageCompatible } from './storageSchema.js';
 import { resolveProjectDataDir } from './projectDataDir.js';
 import { CrossProcessSessionLock } from './sessionLock.js';
 // 存活保护常量与 sweepOrphans 同源（一处来源，deleteSession 复用，不另写第二份 24h）
@@ -93,6 +94,8 @@ export class WorkspaceSessionStore implements ISessionStore {
   private readonly roundStore: IRoundStore;
   /** 会话目录绝对路径（`sessions/`，每会话一文件） */
   private readonly sessionsDir: string;
+  /** 工作区根（版本锚点核对用；目录仍由 projectDataDir 推导，不另存第二份路径） */
+  private readonly workspacePath: string;
   /** 旧单文件绝对路径（迁移源） */
   private readonly legacyFilePath: string;
   /** 迁移完成后的旧文件保留路径（回退副本） */
@@ -160,6 +163,7 @@ export class WorkspaceSessionStore implements ISessionStore {
     private readonly l10n: SessionTitleL10n = IDENTITY_L10N,
   ) {
     // 落盘目录经单点推导（唯一计算点 = projectDataDir.ts，禁就地拼字面量）
+    this.workspacePath = workspacePath;
     const dataDir = resolveProjectDataDir(workspacePath);
     this.sessionLock = new CrossProcessSessionLock(dataDir);
     this.sessionsDir = join(dataDir, SESSIONS_DIR_NAME);
@@ -211,6 +215,15 @@ export class WorkspaceSessionStore implements ISessionStore {
    * 顺序固定：先补摊旧单文件 → 再摊旧全局态 → 最后扫会话文件（扫描只认 `sessions/*.json`，旧数据不摊进来就永远看不见）
    */
   load(): void {
+    // 锚点比本版新 ⇒ 拒绝读取，连目录创建与迁移都不做（那都是写）
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error('Memora 数据目录版本高于本版，拒绝读取会话库', this.workspacePath);
+      this.metas.clear();
+      this.roundIdsStore.clear();
+      this.archivedIdsSet.clear();
+      this.lastActiveAtStore.clear();
+      return;
+    }
     this.metas.clear();
     this.roundIdsStore.clear();
     this.archivedIdsSet.clear();
@@ -478,6 +491,11 @@ export class WorkspaceSessionStore implements ISessionStore {
    * 与轮引用彻底解耦——「meta 补写缩短 roundIds」这一整类事故不再可能发生。
    */
   private writeSessionFile(sessionId: string): void {
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error('Memora 数据目录版本高于本版，跳过会话文件落盘', sessionId);
+      return;
+    }
+    ensureSchemaAnchor(this.workspacePath);
     this.assertSessionWriteAllowed(sessionId);
     const meta = this.metas.get(sessionId) ?? null;
     const roundIds = this.roundIdsStore.get(sessionId) ?? [];
