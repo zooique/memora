@@ -18,9 +18,18 @@ import { describe, expect, it } from 'vitest';
 import { createQueuedInputFeature } from '../queuedInputFeature.js';
 import type { ExtensionToWebviewMessage } from '../../../shared/protocol.js';
 
+/** 可控异步闸：让「send 还在跑一整轮」成为可复位的真实窗口（不是发送立即返回的桩） */
+function makeDefer() {
+  let release: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 function makeFeature(
   overrides: {
-    send?: () => Promise<void | boolean>;
+    send?: (text: string) => Promise<void | boolean>;
     /** 视图事实（缺省 true = 既有「回填输入框」通道） */
     mayShow?: (sid: string) => boolean;
     /** 草稿落点捕获（无视图撤回 / 停用并入） */
@@ -87,9 +96,10 @@ describe('queuedInputFeature · 停止撤回（A9）', () => {
     expect(feature.view('bg')).toEqual([]);
   });
 
-  it('重入：send 期间本轮收场再次触发 drain ⇒ 同一条只发一次（不清槽前不重取）', async () => {
-    // 实测回归：drain 的 send 会跑完整一轮，该轮收场又调 drain；此时上一条还没 commit，
-    // peek 仍返回它 ⇒ 同一条被发两次。修复 = feature 侧 inFlight 重入防护。
+  it('重入：send 期间本轮收场再次触发 drain ⇒ 同一条只发一次（在途已移出 + 单飞闸）', async () => {
+    // 实测回归（旧形态）：drain 的 send 会跑完整一轮，该轮收场又调 drain；上一条还没 commit，
+    // peek 仍返回它 ⇒ 同一条被发两次。现在两重保障：`take` 取走即移出（结构上取不到第二次），
+    // feature 侧 inFlight 再挡一次并发发送面。
     let sends = 0;
     let featureRef: ReturnType<typeof createQueuedInputFeature>;
     const { feature } = makeFeature({
@@ -125,6 +135,38 @@ describe('queuedInputFeature · 停止撤回（A9）', () => {
     expect(feature.enqueue('s1', { text: 'a' })).toBe(true);
     expect(feature.enqueue('s1', { text: 'b' })).toBe(false);
     expect(feature.view('s1').map((x) => x.text)).toEqual(['a']);
+  });
+
+  it('在途期间停止撤回 ⇒ 不回填已开轮的那条（在途不在队列）', async () => {
+    const defer = makeDefer();
+    const { feature, posts } = makeFeature({ send: () => defer.promise });
+    feature.enqueue('s1', { text: '已开轮的那条' });
+    const draining = feature.drain('s1', 'complete', false, false);
+    // 此刻该条已移出队列（正在跑一轮），停止撤回取不到它 ⇒ 不回填、不重复
+    expect(feature.recall('s1')).toBe(0);
+    expect(recalls(posts)).toEqual([]);
+    defer.release();
+    await draining;
+    expect(feature.view('s1')).toEqual([]);
+  });
+
+  it('撤回 A 后再排 B：A 那轮结束不得吞掉 B（既不发送也不在队列）', async () => {
+    const defer = makeDefer();
+    const sent: string[] = [];
+    const { feature } = makeFeature({
+      send: async (text) => {
+        sent.push(text);
+        await defer.promise;
+      },
+    });
+    feature.enqueue('s1', { text: 'A' });
+    const draining = feature.drain('s1', 'complete', false, false);
+    feature.recall('s1'); // 在途 A 不回填
+    feature.enqueue('s1', { text: 'B' }); // 用户改排 B
+    defer.release();
+    await draining;
+    expect(sent).toEqual(['A']); // B 没有被偷发
+    expect(feature.view('s1').map((x) => x.text)).toEqual(['B']); // B 仍在队列
   });
 });
 

@@ -2,13 +2,17 @@
  * 默认档「收场后自动发新轮」的执行面（INPUT-DUAL-TRACK-1 分期 2）
  *
  * 从 chatPanel 外置（贴 max-lines 基线）。判据在 `queueDrainGate.shouldDrainQueue`，
- * 本模块只做副作用：出队一条 → 发新轮 → 成功才 commit。注入窄依赖，便于单测。
+ * 本模块只做副作用：原子出队一条 → 发新轮 → 未落地才按身份回填。注入窄依赖，便于单测。
  *
- * 失败策略（F3，同族 `flushPendingTurnEndTasks` 先例）：**成功才清槽**——两种失败都保留
- * 队列文本 + 告警：(a) 面板 `sendInput` 同步拒收（返回 `false`，本条根本没落到任何地方）；
+ * 失败策略（F3，同族 `flushPendingTurnEndTasks` 先例）：**成功才清**——两种失败都把同一条
+ * （原 id）回填原位 + 告警：(a) 面板 `sendInput` 同步拒收（返回 `false`，本条根本没落到任何地方）；
  * (b) `send` 抛错。⚠️ 进入执行后的失败（如内核 chatLock busy）由 `runFlow` 内部 catch 转
- * error 通道、`sendInput` 仍返回 `true`，此处**不重排**——重排会重复开轮；该轮用户原文已
+ * error 通道、`sendInput` 仍返回 `true`，此处不回填——回填会重复开轮；该轮用户原文已
  * 上屏可见，失败经既有 error 消息暴露。
+ *
+ * 为什么不再有 `commit`：出队是原子动作（`take` 取走即移出）。旧形态「看一眼 → 发出去 → 回头
+ * 删队首」在两步之间给队列留了窗口：撤回 A 后再入队 B，A 那轮结束按队首删就吃掉了 B
+ * （`QUEUE-INFLIGHT-1`）。现在「在途」在队列里根本不存在，删无可删。
  * 一次只发一条——新轮收场后钩子再自然触发下一条（方案 R7 逐条开轮）。
  */
 import type { ChatRef, InjectionSource, SessionRef } from '../../shared/protocol.js';
@@ -90,29 +94,30 @@ export async function maybeDrainQueue(
   return drainOneQueuedInput(deps, sessionId);
 }
 
-/** 执行一条排队输入的自动发送，返回是否成功（成功才清槽） */
+/** 执行一条排队输入的自动发送，返回是否成功（未落地才回填） */
 export async function drainOneQueuedInput(
   deps: QueueDrainDeps,
   sessionId: string,
 ): Promise<boolean> {
-  const next = deps.queue.peek(sessionId);
-  if (!next) return false;
+  const taken = deps.queue.take(sessionId);
+  if (!taken) return false;
   try {
-    const sent = await deps.send(sessionId, next);
+    const sent = await deps.send(sessionId, taken.input);
     // L7：`send` 返回 false = 进入执行前被同步拒收（Agent 未就绪 / 图片限额 / ask 挂起 /
-    // 切会话失败）。此时本条**没有落到任何地方**，必须保留在队列里并告警，不能 commit。
+    // 切会话失败）。此时本条**没有落到任何地方**，必须按原身份放回队列并告警。
     // `undefined` 视为成功（旧注入方/桩未返回值，保持既有语义）。
     if (sent === false) {
-      console.warn('Memora 排队输入被同步拒收，文本保留待重试', sessionId);
+      console.warn('Memora 排队输入被同步拒收，文本回填队列待重试', sessionId);
+      deps.queue.releaseBack(sessionId, taken);
       deps.postNotice(sessionId, deps.retryNotice);
       return false;
     }
-    deps.queue.commit(sessionId); // 成功才清槽（F3）
     deps.syncProjection(sessionId);
     return true;
   } catch (err) {
-    // 失败保留队列文本（F3）：不清槽、不吞错，用户可见告警 + 留痕
-    console.warn('Memora 排队输入自动发送失败，文本保留待下一安全点', sessionId, err);
+    // 失败回填（F3）：不吞错，用户可见告警 + 留痕。队列净变化为零，故不推投影。
+    console.warn('Memora 排队输入自动发送失败，文本回填待下一安全点', sessionId, err);
+    deps.queue.releaseBack(sessionId, taken);
     deps.postNotice(sessionId, deps.retryNotice);
     return false;
   }

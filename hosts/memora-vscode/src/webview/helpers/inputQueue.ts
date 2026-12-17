@@ -11,7 +11,10 @@
  * 四纪律（与 `pendingQueueActions.ts` 同构）：
  * - **真源单点**：宿主持真相，webview 只读投影；禁止第二份队列；
  * - **先读后变**：撤回 / 清空前先取被丢文本，供「丢弃信号帧 → 快照帧」成对消耗；
- * - **成功才清**：出队发新轮撞 `chatLock` busy 时文本保留（F3 先例 `flushPendingTurnEndTasks`）；
+ * - **出队即移出、失败按身份回填**：`take` / `takeAt` 取走即离开队列——「在途」在结构上不再
+ *   是队列成员，故撤回 / 清空不可能重复回填一条已开轮的字；发送被同步拒收或抛错时
+ *   `releaseBack` 把**同一条（原 id）**放回原位（F3「成功才清」的等价形态）。
+ *   禁止按位置删队首：撤回 A 后再入队 B，A 那轮结束按队首删会吃掉 B。
  * - **会话删除即 forget**：调用点 = 面板删会话成功路径。
  *
  * 为什么外置：`chatPanel.ts` 贴 max-lines 基线，面板只留字段与单行调用。
@@ -35,6 +38,12 @@ export interface QueuedInput {
   sessionRefs?: SessionRef[];
 }
 
+/** 出队结果：身份（会话内递增序号）+ 载荷。`releaseBack` 靠这个 id 回填同一条 */
+export interface TakenInput {
+  id: number;
+  input: QueuedInput;
+}
+
 /** 输入队列外露面（窄口：只暴露路由 / 收场 / 投影三处用到的能力） */
 export interface InputQueue {
   /**
@@ -54,10 +63,27 @@ export interface InputQueue {
   removeAt(sessionId: string, index: number): readonly string[];
   /** 清空（停止 / 切轮取消）：返回全部被丢文本（空 = no-op） */
   clear(sessionId: string): readonly string[];
-  /** 出队首条（收场钩子发新轮用）：先读后删，成功才清——由调用方发新轮成功后调 commit */
-  peek(sessionId: string): QueuedInput | undefined;
-  /** 确认消费首条（发新轮成功才调；撞 busy 不调 ⇒ 文本保留） */
-  commit(sessionId: string): void;
+  /**
+   * 出队首条（收场钩子发新轮用）：**原子**——取走即移出，返回身份 + 载荷
+   *
+   * 「在途」= 已不在队列。发送失败由 {@link releaseBack} 按原 id 放回；
+   * 成功则无需二次动作（不存在「回头删队首」这一步，因此不可能删掉别人）。
+   * @returns 空队列 = undefined
+   */
+  take(sessionId: string): TakenInput | undefined;
+  /**
+   * 指定位置出队（「补到本轮」用）：同样取走即移出，返回身份 + 载荷
+   * @returns 位置越界 = undefined
+   */
+  takeAt(sessionId: string, index: number): TakenInput | undefined;
+  /**
+   * 发送未能落地时按**原身份**回填（同 id、同载荷），默认放回队首
+   *
+   * 唯一用途 = F3：同步拒收 / 抛错时文本不得丢。回填不是「重排新条目」——
+   * 保留原 id，投影与撤回定位都仍指向同一条。
+   * @param index 回填位置（`takeAt` 的补充路径传原位置；缺省 0 = 队首）
+   */
+  releaseBack(sessionId: string, taken: TakenInput, index?: number): void;
   /** 会话永久删除：整条忘记 */
   forget(sessionId: string): void;
   /**
@@ -122,13 +148,20 @@ export function createInputQueue(): InputQueue {
       slot.items = [];
       return discarded;
     },
-    peek(sessionId) {
-      const first = bySession.get(sessionId)?.items[0];
-      return first ? toQueued(first) : undefined;
+    take(sessionId) {
+      const first = bySession.get(sessionId)?.items.shift();
+      return first ? { id: first.id, input: toQueued(first) } : undefined;
     },
-    commit(sessionId) {
+    takeAt(sessionId, index) {
       const slot = bySession.get(sessionId);
-      if (slot) slot.items.shift();
+      if (!slot || index < 0) return undefined;
+      const removed = slot.items.splice(index, 1)[0];
+      return removed ? { id: removed.id, input: toQueued(removed) } : undefined;
+    },
+    releaseBack(sessionId, taken, index = 0) {
+      const slot = slotOf(sessionId);
+      const at = Math.min(Math.max(index, 0), slot.items.length);
+      slot.items.splice(at, 0, { ...taken.input, id: taken.id });
     },
     forget(sessionId) {
       bySession.delete(sessionId);

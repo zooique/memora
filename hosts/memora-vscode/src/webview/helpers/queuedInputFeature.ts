@@ -152,13 +152,12 @@ export function createQueueFeatureFor(
 export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFeature {
   const queue = createInputQueue();
   /**
-   * 在途会话集合（防重入）
+   * 在途会话集合（同一会话同一时刻只允许一条发送在途）
    *
-   * 为什么必须有：`send` 内部会跑**完整一轮**，该轮收场又调用 `drain`；此刻被送出的条目
-   * 还没 `commit`（commit 在 await 之后），`peek` 仍返回同一条 ⇒ 同一条排队输入会被
-   * 重复发送（实测：1 条排队变成 2 次开轮）。这不是"两把锁"问题，是执行面重入，
-   * 故锁在 feature（唯一执行入口），队列真源不持执行态。
-   * 覆盖两条消费路径：收场出队（drain）与「补到本轮」（supplement 走 resume 也会跑一轮）。
+   * 2026-12-17 起**不再承担「防重复发同一条」**：出队已原子化（`take` / `takeAt` 取走即移出），
+   * 同一队首在结构上不可能被取两次。保留本集合只剩一条职责——drain 与 supplement 共用同一
+   * 发送面，两者并发会为同一会话各开一轮；当前上限 1 条使并发取到的必然是不同条目（或取空），
+   * 但「一条一轮」是语义约束，不该随容量常量变化而失效，故仍在 feature（唯一执行入口）单飞。
    */
   const inFlight = new Set<string>();
   /** 告警（重试 / 失败）成帧点：level 与文案组合只在 helper 内一份，面板不拼消息 */
@@ -191,27 +190,29 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
    * 不做自己的相位判断：直接交给 `sendInput`，由它按真实相位路由
    * （streaming → `interjectInput` 插话 / pause → 带文本续跑 / ask → 拒收），
    * 这样补充动作与「输入框插话」共用同一条守卫链，不会出现第二套相位口径。
-   * 成功才出队（同 F3 出队纪律）：失败保留该条并告警，绝不静默丢文本。
-   * 出队走 `removeAt` 但不发丢弃信号——文本已被当前轮消费，不是「被丢弃」。
+   * 成功才出队（同 F3 出队纪律）：失败按**原身份**回填原位并告警，绝不静默丢文本。
+   * 出队是原子动作（`takeAt`），不是「发完再按下标删」——下标在 await 期间会漂移，
+   * 按下标删会删掉用户新入队的那条（`QUEUE-INFLIGHT-1`）。
    */
   const supplementAt = async (sid: string, index: number): Promise<void> => {
-    const item = queue.snapshot(sid)[index];
-    if (!item) return;
     // 该会话已有一条在途发送（这条正被送出）⇒ 不重复发表
     if (inFlight.has(sid)) return;
+    const taken = queue.takeAt(sid, index);
+    if (!taken) return;
     inFlight.add(sid);
     try {
-      const sent = await drainDeps.send(sid, item);
-      // L7：同步拒收（进入执行前被拒）⇒ 本条没落到任何地方，保留在队列并告警，绝不出队。
+      const sent = await drainDeps.send(sid, taken.input);
+      // L7：同步拒收（进入执行前被拒）⇒ 本条没落到任何地方，按原身份回填原位并告警。
       if (sent === false) {
-        console.warn('Memora 排队项补充到本轮被同步拒收，文本保留', sid);
+        console.warn('Memora 排队项补充到本轮被同步拒收，文本回填', sid);
+        queue.releaseBack(sid, taken, index);
         postNotice(sid, deps.retryNotice);
         return;
       }
-      queue.removeAt(sid, index);
       deps.syncProjection(sid);
     } catch (err) {
-      console.warn('Memora 排队项补充到本轮失败，文本保留待重试', sid, err);
+      console.warn('Memora 排队项补充到本轮失败，文本回填待重试', sid, err);
+      queue.releaseBack(sid, taken, index);
       postNotice(sid, deps.retryNotice);
     } finally {
       inFlight.delete(sid);
@@ -241,7 +242,7 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
       return true;
     },
     drain: async (sid, status, aborted, pausedOnPurpose) => {
-      // 重入防护（见 inFlight 注释）：本轮收场时上一条还在 drive 一整轮 ⇒ 跳过本次
+      // 单飞闸（见 inFlight 注释）：上一条还在 drive 一整轮时，本次收场钩子跳过
       if (inFlight.has(sid)) return;
       inFlight.add(sid);
       try {
@@ -270,6 +271,8 @@ export function createQueuedInputFeature(deps: QueueFeatureDeps): QueuedInputFea
       // 这里再 clear + 投影 + 回填。若先推投影，快照会跑到信号前面，webview 丢弃
       // 缓冲吃不到信号 ⇒ 表现为「撤回条目又冒出来」（实测回归）。
       // 回填消息排在快照之后：先撤条、再见到字，避免同帧「条还在 + 框里也有」。
+      // 在途条目不在队列里（`take` 已移出），故 clear 取不到它——停止不会把一条已经
+      // 开轮的字再回填一次（`QUEUE-INFLIGHT-1` 的第二个后果）。
       const recalled = queue.clear(sid);
       deps.syncProjection(sid);
       if (recalled.length > 0) recallText(sid, recalled.join('\n'));

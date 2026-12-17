@@ -5,11 +5,13 @@
  *  1. 真源单点：队列按会话分片，跨会话互不串台；
  *  2. **上限单条**（A8）：满员入队返回 null 且队列一字不改——不静默替换、不静默丢弃；
  *  3. 先读后变：撤回 / 清空返回被丢文本（供宿主发丢弃信号帧），空操作返回空数组；
- *  4. 成功才清：peek 不删，commit 才删——撞 busy 不 commit ⇒ 文本保留；
+ *  4. 出队即移出：`take` 取走即离开队列（在途不再是队列成员）；未落地才 `releaseBack`
+ *     按**原 id**放回原位——撤回 / 清空碰不到在途条目，回填也不会顶掉用户新排的那条；
  *  5. 会话删除即 forget。
  *
  * 变异验证：把上限判断删掉（允许入第 2 条）→「满员拒收」用例红；
- * 把 commit 并进 peek、或让 removeAt 不返回被丢文本 → 对应用例红。
+ * 把 `take` 改回「先读不删 + 事后按位置删队首」→「在途期间新入队」用例红；
+ * 让 `removeAt` 不返回被丢文本 → 撤回 / 清空用例红。
  */
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
@@ -46,14 +48,39 @@ describe('createInputQueue', () => {
     expect(q.view('s1')).toEqual([{ id: 1, text: 'b' }]);
   });
 
-  it('peek 不删、commit 才删（撞 busy 不 commit ⇒ 文本保留）', () => {
+  it('take 取走即移出（在途不在队列）；失败按原 id 回填原位', () => {
     const q = createInputQueue();
     q.enqueue('s1', { text: 'a' });
-    expect(q.peek('s1')?.text).toBe('a');
-    expect(q.size('s1')).toBe(1); // peek 后仍在
-    q.commit('s1'); // 只有发新轮成功才 commit
-    expect(q.peek('s1')).toBeUndefined();
-    expect(q.size('s1')).toBe(0);
+    const taken = q.take('s1');
+    expect(taken?.input.text).toBe('a');
+    expect(taken?.id).toBe(0);
+    expect(q.size('s1')).toBe(0); // 出队即移出：撤回 / 清空都碰不到它
+    q.releaseBack('s1', taken!); // 未落地才回填
+    expect(q.view('s1')).toEqual([{ id: 0, text: 'a' }]); // 同一条、原身份
+    expect(q.take('s1')?.id).toBe(0); // 回填后仍是同一条可以再取（重试）
+  });
+
+  it('在途期间新入队的新条目，回头不会被「删队首」吃掉（身份 vs 位置）', () => {
+    const q = createInputQueue();
+    q.enqueue('s1', { text: 'A' });
+    const taken = q.take('s1'); // A 已开轮，不在队列
+    q.enqueue('s1', { text: 'B' }); // 撤回 A 后用户又排了 B
+    expect(q.size('s1')).toBe(1);
+    expect(q.view('s1')).toEqual([{ id: 1, text: 'B' }]); // B 完好
+    q.releaseBack('s1', taken!); // 旧形态会在这里「删队首」删掉 B
+    expect(q.view('s1').map((x) => x.text)).toEqual(['A', 'B']); // 回填不会顶掉 B
+  });
+
+  it('takeAt 按位置取走；同位置不存在时返回 undefined（不误删邻居）', () => {
+    const q = createInputQueue();
+    q.enqueue('s1', { text: 'a' });
+    const taken = q.takeAt('s1', 0);
+    expect(taken?.input.text).toBe('a');
+    expect(q.takeAt('s1', 0)).toBeUndefined();
+    q.releaseBack('s1', taken!, 0);
+    expect(q.view('s1').map((x) => x.text)).toEqual(['a']);
+    q.releaseBack('s1', { id: taken!.id, input: { text: 'a' } }, 9); // 越界位置夹到末尾
+    expect(q.size('s1')).toBe(2);
   });
 
   it('撤回先读后删：返回被丢文本，越界 = 空操作', () => {
@@ -89,7 +116,8 @@ describe('createInputQueue', () => {
       skillName: 'code',
       refs: [{ path: '/a.ts', kind: 'file' }],
     });
-    expect(q.peek('s1')).toEqual({
+    const taken = q.take('s1');
+    expect(taken?.input).toEqual({
       text: 'hi',
       skillName: 'code',
       refs: [{ path: '/a.ts', kind: 'file' }],
