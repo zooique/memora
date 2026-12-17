@@ -509,6 +509,9 @@ const BASELINE_CODE: readonly string[] = [
   'step-atomic-persistence',
   // 2026-11-17：工作台「逐步输出」提示的英文短语（step 阵营，非任务表语义）
   'step-by-step',
+  // 2026-12-17 · DELIVERY-COMPLETE-1：`RoundDeliveryVerdict` 的枚举值 `'step-limit'`（交付停在
+  // 「步数撞顶」这一因），是判据取值、非任务表语义 ⇒ 补基线。
+  'step-limit',
   'step-pending-2',
   'step-timeout',
   'step0',
@@ -635,6 +638,9 @@ const BASELINE_TEXT: readonly string[] = [
   'step-atomic-persistence',
   'step-boundary',
   'step-end',
+  // 2026-12-17 · DELIVERY-COMPLETE-1 的文档引用：CHANGELOG / 随包手册 / 升级指南在描述判据时写
+  // `step-limit`（枚举值）与 `step_limit`（宿主同族投影 `ReplyIncompleteness` 的取值）⇒ 属引用现行符号。
+  'step-limit',
   'step1',
   'step2',
   'step5',
@@ -680,6 +686,7 @@ const BASELINE_TEXT: readonly string[] = [
   'multi-step',
   'resolve_recorded_step',
   'step_index',
+  'step_limit',
   'step_limit_reached',
   'verify_recorded_step',
 ];

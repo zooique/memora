@@ -21,10 +21,16 @@
  *      Windows 下「孙进程被重生父」正是这种形状：它握着管道，却已不在 `taskkill /T` 的树里。
  *   4. 超时**不得**被记成绿，也不得被记成用例红——它是「没跑完」，由调用方如实标注。
  *
- * 阈值取值（用实测说话，不是拍的）：2026-12-13 本机门禁日志里单步最坏
- * `host:test` 272s、`kernel:test` 151s、`kernel:coverage` 29s（沙箱已比常规慢约 7×）。
- * 15 分钟 = 最坏观测值的 3.3 倍余量；沿用 `local-ci` 自 2026 年起就在用的同一个值，
- * 不新造第二套阈值。
+ * 阈值取值（用实测说话，不是拍的）：
+ *   2026-12-13 本机门禁日志单步最坏 `host:test` 272s、`kernel:test` 151s、`kernel:coverage` 29s，
+ *   当时定 15 分钟 = 3.3 倍余量。
+ *   2026-12-17 实测推翻了这个基线：同机 pre-push full 档里 `host:test` 跑 896s（exit=0，刚好贴线），
+ *   紧接着复跑在同一台机上 >900s 未跑完被强杀。逐文件核对后确认**不是用例变慢**——单文件
+ *   内部用例仍是几十毫秒级；涨的是每文件启动/收集开销（84 个文件的用例时间合计仅 237s，
+ *   其余近 660s 花在逐文件装载上，未改动过的文件同样是 8s 级）。
+ *   ⇒ 阈值改为 20 分钟（约 1.3 倍余量）。**这是容量调整，不是「红转绿」**：超时文案仍要求
+ *   「先查它卡在哪个文件」，下次再贴线必须去削逐文件开销（复用 worker / 收窄导入面），
+ *   不许再把阈值往上抬。
  */
 
 import { spawnSync } from 'node:child_process';
@@ -37,8 +43,8 @@ import { spawnSync } from 'node:child_process';
  */
 export const STEP_TIMEOUT_ENV = 'MEMORA_GATE_STEP_TIMEOUT_MS';
 
-/** 默认单步上限：15 分钟（依据见文件头「阈值取值」） */
-export const DEFAULT_STEP_TIMEOUT_MS = 15 * 60 * 1000;
+/** 默认单步上限：20 分钟（依据见文件头「阈值取值」，2026-12-17 按实测改） */
+export const DEFAULT_STEP_TIMEOUT_MS = 20 * 60 * 1000;
 
 /**
  * `exit` 已到、`close` 未到时的排空窗口
