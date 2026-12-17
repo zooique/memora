@@ -18,7 +18,7 @@
 
 - **`run_project_script` 超时参数改名并换单位**（`TIMEOUT-UNIT-1` · **消费者可感知 · 静默破坏**）：`timeoutMs`（毫秒）→ `timeout_seconds`（秒；缺省 60、同步上限 600）。旧键不在新 schema 里，早期分支会**静默回落 60s**（长脚本被提前强杀、日志上像「自己挂了」）；本版补齐为**当场报参数错误**并给出「除以 1000」的换算建议，不再静默。`run_command` 未变（仍 `timeoutMs` 毫秒）；两条工具目前异名异义，手册已明写不可互抄。**对消费者**：凡给 `run_project_script` 传过 `timeoutMs` 的提示词模板 / 宿主脚本必须改成秒值并除以 1000（`tsc` 抓不到，见升级指南 §3）。
 
-- **「已 `complete`」不再等价于「交付完整」**（`DELIVERY-FERMINUS-1` · **消费者可感知 · 指标语义收紧**）：撞步数上限、输出被截断的轮仍以 `complete` 收场（「撞顶 = 交付没给完，不是失败」），但带 `step_limit_reached`（且 `done.incomplete === true`）/ `output_truncated` 证据；交付失败（空响应 / 半截工具调用 / 请求失败 / 流中断）改记 `interrupted`，不再静默成已完成。`isRoundSuccessful` 的语义已收窄为「`status` 面判据」——用它判「用户拿到了完整答案」即把 incomplete 记成 success。**对消费者**：`metrics.success` 等「成功」判定须叠加证据复核。
+- **「已 `complete`」不再等价于「交付完整」**（`DELIVERY-FERMINUS-1` · **消费者可感知 · 指标语义收紧**）：撞步数上限、输出被截断的轮仍以 `complete` 收场（「撞顶 = 交付没给完，不是失败」），但带 `step_limit_reached`（且 `done.incomplete === true`）/ `output_truncated` 证据；交付失败（空响应 / 半截工具调用 / 请求失败 / 流中断）改记 `interrupted`，不再静默成已完成。`isRoundSuccessful` 的语义已收窄为「`status` 面判据」——用它判「用户拿到了完整答案」即把 incomplete 记成 success。**对消费者**：凡「这一轮算不算成功交付」的判定，改调本版新增的 `judgeRoundDelivery` / `isRoundDeliveryComplete`（或读 `metrics.deliveryComplete`）；`metrics.success` 保持原义（流程跑完没有），**不随本版改语义**——它同时是宿主「提醒 / 补派 / 摘要」等成功副作用的闸门，收紧会把截断轮的收尾动作一并砍掉，属于换一种伤法。
 
 ### Added（内核）
 
@@ -26,6 +26,8 @@
 - **`ToolErrorCode.NOT_FOUND`**：与 `FILE_NOT_FOUND` 分列（「路径在、内容里没有」vs「路径不在」）。穷举 `switch` 的调用方需补分支（`tsc` 的 `never` 检查会提示）。
 - **`AgentOptions.messages.deliveryFailureNotice`**（可选钩子）：收尾不可交付时按 `reason`（四值）生成提示文案，宿主可覆盖为本地语言；不接则用英文默认。
 - **`ProcessMetaPayload.model`**（可选）：轮 meta 记录本次调用所用模型显示名；旧数据缺省即「不知道」，不推测、不回填。
+- **`judgeRoundDelivery` / `isRoundDeliveryComplete` 从包根导出**（`DELIVERY-COMPLETE-1`）：证据面的交付完整性单一判据，返回 `delivered` / `step-limit` / `truncated` / `not-complete`（两因并存时撞顶优先）；状态面仍走 `isRoundSuccessful`，两者不许互替。宿主据此写入下面的新指标字段。
+- **`ProcessMetricsPayload.deliveryComplete`**（可选）：与 `success` 正交的「交付是否完整」信号——撞顶 / 截断轮会是 `success: true` + `deliveryComplete: false`。缺省 = 未求值（旧数据 / 盘面缺轮），读方**不得按 true 解释**；不还原、不回填。
 
 ### Fixed（内核）
 

@@ -194,6 +194,52 @@ export function isRoundSuccessful(status: RoundStatus): boolean {
   return status === 'complete';
 }
 
+/**
+ * 交付完整性档位（**证据面**判据；与 `isRoundSuccessful` 的 status 面正交）
+ *
+ * - `delivered`：以 `complete` 收场且证据面没有「没给完」信号；
+ * - `step-limit`：步数撞顶（`step_limit_reached`）——模型还想继续，被步数闸掐断；
+ * - `truncated`：输出被长度/上下文闸截断（`output_truncated`）——正文是半截；
+ * - `not-complete`：压根没以 `complete` 收场（中断 / 交付失败 / 未收场）。
+ *
+ * **并列时的优先级**（同轮既有撞顶又有截断）：判 `step-limit`——步数用尽是「不能再推进」，
+ * 截断只是「这一次说短了」，前者更接近「交付停在哪」。两者都不判失败（术语锚点 §5.2：
+ * `incomplete` 与 `failed` 互斥）。
+ */
+export type RoundDeliveryVerdict = 'delivered' | 'step-limit' | 'truncated' | 'not-complete';
+
+/**
+ * 判定一轮「交付是否完整」——**证据面的单一收口点**
+ *
+ * 为什么要它：`status === 'complete'` 分不出「说完了」与「跑到没劲 / 被切一半」（8.0.0 起
+ * 这两种收场都记 `complete` 并留证据）。凡要回答「用户是否拿到完整答案」的读取方，
+ * 一律调用本函数（或 `isRoundDeliveryComplete`），**禁止各仓自写证据扫描**——
+ * 本轮之前宿主就只能靠 `isRoundSuccessful`，把撞顶/截断轮记成 success。
+ *
+ * @param round 至少含 `status` 与 `evidence` 的轮投影（`Pick<Round,…>`，宿主可直接传盘面轮）
+ * @returns 交付档位（见 {@link RoundDeliveryVerdict}）
+ */
+export function judgeRoundDelivery(
+  round: Pick<Round, 'status' | 'evidence'>,
+): RoundDeliveryVerdict {
+  // 状态面仍走既有单一判据（不在本函数里另写一次 `status === 'complete'`）
+  if (!isRoundSuccessful(round.status)) return 'not-complete';
+  const types = round.evidence?.map((event) => event.type) ?? [];
+  if (types.includes('step_limit_reached')) return 'step-limit';
+  if (types.includes('output_truncated')) return 'truncated';
+  return 'delivered';
+}
+
+/**
+ * 「本轮交付完整」布尔捷径（`judgeRoundDelivery(round) === 'delivered'`）
+ *
+ * @param round 至少含 `status` 与 `evidence` 的轮投影
+ * @returns true = 以 `complete` 收场且证据面无「没给完」信号
+ */
+export function isRoundDeliveryComplete(round: Pick<Round, 'status' | 'evidence'>): boolean {
+  return judgeRoundDelivery(round) === 'delivered';
+}
+
 // ─── 过程事件（ProcessEvent）────────────────────────────
 // 每轮「过程事件」= UI 状态重建的最小信息（运行时与重放共用同一份数据）。
 // 落位决策：ProcessEvent 是 Round 的组成部分（存储面），故定义于 memory/；
@@ -264,6 +310,15 @@ export interface ProcessMetricsPayload {
    * 合成「不算成功收尾」——避免把「流程未完」与「产出不合格」两种语义压进一个布尔。
    */
   emptyResponseCount?: number;
+  /**
+   * 本轮**交付是否完整**（选填，旧数据缺省）
+   *
+   * 与 `success` 是两条正交信号：`success` 回答「这段流程跑完了没有」（流程面），本字段回答
+   * 「用户拿到的是不是完整答案」（证据面，由 `judgeRoundDelivery` 求出）。撞顶 / 截断的轮二者
+   * 会是 `success: true` + `deliveryComplete: false`——这正是 `Round.status === 'complete'`
+   * 分不出的那一格。缺省 = 该轮未求值（旧数据 / 非流尾路径），**不得**按 true 理解。
+   */
+  deliveryComplete?: boolean;
   /**
    * 本轮截断救回次数（选填，旧数据缺省）
    * >0 = 本轮曾出现截断型空响应（思考吃满输出预算）但被换策略重试救回，正文是真实模型产出。

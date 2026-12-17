@@ -49,6 +49,7 @@ import * as pinned from '../../extension/host/pinnedContext.js';
 import { dispatchFileChangeAction } from '../helpers/fileChangeDispatch.js';
 import {
   resolveContextWindow,
+  isRoundDeliveryComplete,
   type Agent,
   type AgentChunk,
   type AgentEventMap,
@@ -3819,10 +3820,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
           streamingText: textByRound.get(latestRoundId),
         }
       : undefined;
-    // 过程事件落盘：metrics 末条归入最后 turn + 按 turn roundId 分组写入各自 Round
-    //（SSOT：归属来自内核 chunk.roundId）。fire-and-forget：失败仅记日志不阻塞展示（SSOT 不藏错）
-    // 本轮收场信息读盘面（SSOT：与内核共享同一 WorkspaceRoundStore；内核收场写盘在 chat()
-    // 返回前 await 无时序窗口）：evidence 补渲归因；status=roundStatus 投影兼供 metrics 判据。
+    // 过程事件落盘：metrics 末条归入最后 turn + 按 turn roundId 分组写入各自 Round（SSOT：归属来自内核 chunk.roundId）。
+    // fire-and-forget：失败仅记日志不阻塞展示（SSOT 不藏错）。收场信息读盘面（SSOT：与内核共享同一 WorkspaceRoundStore；
+    // 内核收场写盘在 chat() 返回前 await 无时序窗口）：evidence 补渲归因；status=roundStatus 投影兼供 metrics 判据。
     let settledRound = latestRoundId
       ? (this._eventLogRoundStore?.getById(latestRoundId) ?? undefined)
       : undefined;
@@ -3830,9 +3830,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     const fallbackSuccess = !controller.signal.aborted && !pausedOnPurpose && !flowFailed;
     const flowSucceeded = isSettledFlowSuccessful(settledRound, fallbackSuccess);
     if (this._eventLogRoundStore && eventsByRound.size > 0) {
-      if (!settledRound && latestRoundId) {
-        console.warn('Memora metrics.success 盘面缺失回合，退回进程内口径', latestRoundId);
-      }
+      if (!settledRound && latestRoundId)
+        console.warn('Memora metrics 缺盘面回合，退回进程内口径', latestRoundId);
       emitEvent(
         'metrics',
         buildFlowMetricsPayload({
@@ -3841,14 +3840,13 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
           now: agent.getMetrics(),
           events: [...eventsByRound.values()].flat(),
           success: flowSucceeded,
+          deliveryComplete: settledRound ? isRoundDeliveryComplete(settledRound) : undefined,
         }),
       );
-      // 流尾最终落盘复用同一合并语义（SSOT）——
-      // 与 step_boundary 时的增量检查点共用 mergeProcessEvents，靠 seq 幂等不重复、保序；
-      // 跨流身份去重 / 终态净化均在 mergeProcessEvents 内，此处不重复实现。
-      for (const [roundId, roundEvents] of eventsByRound) {
+      // 流尾最终落盘复用同一合并语义（SSOT）——与 step_boundary 的增量检查点共用 mergeProcessEvents，
+      // 靠 seq 幂等不重复、保序；跨流身份去重 / 终态净化均在 mergeProcessEvents 内，此处不重复实现。
+      for (const [roundId, roundEvents] of eventsByRound)
         this.checkpointRound(roundId, roundEvents, changedFiles.get(roundId));
-      }
       // 最终 checkpoint 后重读：done 前刚发出的 error / evidence 可能只在内存里，
       // 通知器与 webview 不能拿 checkpoint 前的旧快照做失败归因。
       if (latestRoundId) {

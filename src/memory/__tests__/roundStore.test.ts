@@ -9,6 +9,8 @@ import { InMemoryRoundStore } from '@/memory/inMemoryRoundStore.js';
 import {
   generateRoundId,
   generateMessageId,
+  isRoundDeliveryComplete,
+  judgeRoundDelivery,
   type ProcessEvent,
   type Round,
 } from '@/memory/roundStore.js';
@@ -583,5 +585,51 @@ describe('isRoundSettled 判据单源守卫', () => {
       }
     }
     expect(unusedAllowed).toEqual([]);
+  });
+});
+
+describe('judgeRoundDelivery（证据面交付完整性，8.0.0）', () => {
+  /** 最小证据条目（字段按 RoundEvidenceEvent 的真实形状给，不造假 payload） */
+  const stepLimit = {
+    type: 'step_limit_reached' as const,
+    ts: '2026-12-17T00:00:00.000Z',
+    meetingRound: false,
+    payload: { iteration: 3, limit: 3 },
+  };
+  const truncated = {
+    type: 'output_truncated' as const,
+    ts: '2026-12-17T00:00:01.000Z',
+    meetingRound: false,
+    payload: { iteration: 2, thinkingChars: 0, contentChars: 12, attempts: 1 },
+  };
+
+  it('complete 且无「没给完」证据 → delivered', () => {
+    expect(judgeRoundDelivery({ status: 'complete' })).toBe('delivered');
+  });
+
+  it('撞顶（step_limit_reached）→ step-limit，且不判失败', () => {
+    expect(judgeRoundDelivery({ status: 'complete', evidence: [stepLimit] })).toBe('step-limit');
+  });
+
+  it('输出截断（output_truncated）→ truncated', () => {
+    expect(judgeRoundDelivery({ status: 'complete', evidence: [truncated] })).toBe('truncated');
+  });
+
+  it('两因并存 → step-limit（撞顶优先；步数用尽比「这一次说短了」更接近交付停点）', () => {
+    expect(judgeRoundDelivery({ status: 'complete', evidence: [truncated, stepLimit] })).toBe(
+      'step-limit',
+    );
+  });
+
+  it('非 complete（中断 / 交付失败）→ not-complete，证据再多也不改判', () => {
+    expect(judgeRoundDelivery({ status: 'interrupted', evidence: [truncated] })).toBe(
+      'not-complete',
+    );
+  });
+
+  it('isRoundDeliveryComplete 与档位一致（delivered 才为真）', () => {
+    expect(isRoundDeliveryComplete({ status: 'complete' })).toBe(true);
+    expect(isRoundDeliveryComplete({ status: 'complete', evidence: [stepLimit] })).toBe(false);
+    expect(isRoundDeliveryComplete({ status: 'interrupted' })).toBe(false);
   });
 });

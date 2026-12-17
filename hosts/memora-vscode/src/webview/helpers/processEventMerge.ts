@@ -47,6 +47,12 @@ export interface FlowMetricsInput {
   events: readonly ProcessEvent[];
   /** 盘面优先、缺轮流内兜底后的成功态 */
   success: boolean;
+  /**
+   * 盘面轮的「交付是否完整」（证据面，内核 `judgeRoundDelivery` 求值）
+   *
+   * 缺省 = 盘面缺轮 / 未求值：旧数据与缺轮兜底路径不伪造该信号（`success` 仍按旧口径）。
+   */
+  deliveryComplete?: boolean;
 }
 
 /**
@@ -69,6 +75,7 @@ export function buildFlowMetricsPayload(input: FlowMetricsInput): ProcessMetrics
     emptyResponseCount: delta(now.llm.emptyResponseCount, before.emptyResp),
     truncationRecoveryCount: delta(now.llm.truncationRecoveryCount, before.truncRecover),
     success: input.success,
+    ...(input.deliveryComplete === undefined ? {} : { deliveryComplete: input.deliveryComplete }),
   };
 }
 
@@ -94,6 +101,12 @@ export function mergeMetricsPayload(
     tokenOut: prior.tokenOut + fresh.tokenOut,
     toolFailureCount: prior.toolFailureCount + fresh.toolFailureCount,
     success: fresh.success,
+    // 交付完整性同理取末段：续跑后的终局是否给完，只有最后一段的盘面能答
+    ...(fresh.deliveryComplete === undefined
+      ? prior.deliveryComplete === undefined
+        ? {}
+        : { deliveryComplete: prior.deliveryComplete }
+      : { deliveryComplete: fresh.deliveryComplete }),
     ...(prior.unparsedToolIntentCount !== undefined || fresh.unparsedToolIntentCount !== undefined
       ? {
           unparsedToolIntentCount:

@@ -233,7 +233,17 @@ export const REMOTE_COMMANDS: readonly RemoteCommand[] = [
   'pause',
   'stop',
   'confirm_answer',
+  /**
+   * ⚠️ **同名异物**（`REMOTE-DUP-CHANNEL-CMD-1`）：本命令编辑的是**宿主会话级排队队列**
+   * （等下一条消息发出去的那批，对应 webview 侧的 `queued_input` 家族）；而 webview 协议里
+   * 同名的 `remove_pending_item` 编辑的是**内核 interject 队列**（插进当前正在跑的这轮）。
+   * 两者通道不同、落地符号不同（这里走 `CommandSurfaceDeps.queueEdit` 端口，那边调
+   * `agent.removePendingInterject`），故不串线；但名字一样会误导人——由
+   * `queueCommandNamingGuard.test.ts` 钉住「同名但接的是不同下游」这条事实。
+   * 要改名得连手机 fixture 一起换代，故暂留，见台账同 ID 条目。
+   */
   'remove_pending_item',
+  /** ⚠️ 同上方 `remove_pending_item` 的同名异物说明：本命令清的是宿主排队区，不是内核 interject 队列 */
   'clear_pending_queue',
   'draft_set',
 ];

@@ -1320,6 +1320,14 @@ export type { ICodeExecutionProvider, CodeExecutionResult, CodeExecutionOptions 
 export type { WorkProjectionEntry, RegisterWorkResult } from '@zooique/memora';
 // RegisterWorkResult = `agent.works.registerWork()` 的返回面（判别联合：`reason` 四态，`registered` 带 `entry`）
 
+// 轮收场判据（status 面与证据面分离；8.0.0 起「complete」不再等价「交付完整」）
+export { isRoundSettled, isRoundSuccessful, judgeRoundDelivery, isRoundDeliveryComplete } from '@zooique/memora';
+export type { RoundDeliveryVerdict } from '@zooique/memora';
+// `isRoundSettled`：能否当后续上下文（complete ∪ interrupted）
+// `isRoundSuccessful`：只判 `status === 'complete'`（流程面）；**不是**交付完整性判据
+// `judgeRoundDelivery` / `isRoundDeliveryComplete`：读证据面（`step_limit_reached` / `output_truncated`），
+//   返回 `delivered` / `step-limit` / `truncated` / `not-complete`；两因并存时撞顶优先
+
 // 记忆
 export { SOURCE_LABELS, SUMMARY_TYPES } from '@zooique/memora';
 export type { Memory } from '@zooique/memora';

@@ -391,6 +391,13 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   // 收口在内核状态真源，禁止宿主自写 `status === 'complete'`（判据单源守卫会拦）。
   // 定性 = 真能力（有真实消费者：hosts chatPanel 执行指标），非 no-op 谎报。
   'isRoundSuccessful',
+  // judgeRoundDelivery / isRoundDeliveryComplete（2026-12-17 新增）：**证据面**判据——
+  // 撞步数上限、输出被截断的轮仍以 complete 收场，status 面分不出「说完了」与「没给完」。
+  // 定性 = 真能力（有真实消费者：宿主 metrics 的 deliveryComplete），非 no-op 谎报。
+  'judgeRoundDelivery',
+  'isRoundDeliveryComplete',
+  // RoundDeliveryVerdict（同上批）：judgeRoundDelivery 的返回类型，与函数同批登记
+  'RoundDeliveryVerdict',
   'isWithinLocalDay',
   'killProcessTree',
   'listBuiltinToolFaces',
@@ -442,6 +449,11 @@ const SECTION_SIXTEEN_NON_EXPORT_TOKENS: ReadonlySet<string> = new Set([
   'IDE',
   // 枚举成员（属性引用，非模块级导出）
   'NOT_AVAILABLE',
+  // 状态叙述词（2026-12-17 起 §十六 用来说明轮状态语义）：`status` / `complete` / `interrupted`
+  // 是 `RoundStatus` 的字段名与字面量值，不是模块级符号——真正的符号是那几个判据函数本身。
+  'status',
+  'complete',
+  'interrupted',
 ]);
 
 /**

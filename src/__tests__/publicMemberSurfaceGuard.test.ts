@@ -1056,6 +1056,7 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
   ProcessMetricsPayload: {
     kind: 'interface',
     members: [
+      'deliveryComplete',
       'durationMs',
       'emptyResponseCount',
       'success',
@@ -1652,7 +1653,14 @@ describe('公开成员面登记守卫（PUBLIC-MEMBER-SURFACE-1）', () => {
       `        按 §7.2 单轴规则派生 allowedGroups（assistant ⇒ 只留 orchestrate 组）。\n` +
       `    缺省即保守：无 group ⇒ fail-closed 归 act；无 kind ⇒ work（存量包行为零变化）。\n` +
       `    代价 = 零（两个都是可选字段：老 manifest / 老工具定义读不到即按缺省解释，\n` +
-      `    无 deprecation 需求，不还原、不写 CHANGELOG）。`;
+      `    无 deprecation 需求，不还原、不写 CHANGELOG）。\n` +
+      `  ㉔ ProcessMetricsPayload.deliveryComplete 新增（2026-12-17 · 证据面交付完整性，非 Breaking）：\n` +
+      `    定性 = **真能力**（非 no-op 谎报）：消费面 = 宿主流尾 metrics 构造\n` +
+      `      （webview/helpers/processEventMerge.buildFlowMetricsPayload 透传、\n` +
+      `      mergeMetricsPayload 取末段），值由内核 judgeRoundDelivery 从盘面证据求值。\n` +
+      `    为什么必须与 success 并列：撞顶 / 截断轮以 complete 收场 ⇒ success:true，\n` +
+      `      把它压回 success 就等于继续把「没给完」记成成功（DELIVERY-COMPLETE-1 的症状）。\n` +
+      `    代价 = 零（可选字段：旧数据缺省 = 未求值，读方不得按 true 解释，无需 deprecation）。`;
     expect(
       issues,
       `\n成员面差异 ${issues.length} 项：\n${issues.map((s) => `  - ${s}`).join('\n')}\n${hint}`,
