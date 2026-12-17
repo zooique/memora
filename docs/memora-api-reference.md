@@ -730,9 +730,9 @@ const lock = rp.getSwitchLockStatus(); // 切换防抖状态
 | `write_file` | 写入/创建文件（支持 overwrite/append/insert/replace 四种模式） | `path`, `content`, `mode?`, `insert_line?`, `old_string?` | 默认常驻 |
 | `list_dir` | 列出目录内容（递归深度 ≤ 3） | `path?`, `recursive?`, `maxDepth?` | 默认常驻 |
 | `search_memories` | 在记忆索引中搜索（支持 match/near 两种模式） | `query`, `limit?`, `mode?` | 默认常驻 |
-| `run_project_script` | 运行**项目内既有**脚本（内核子进程，cwd=项目根；路径白名单越界拒绝；扩展名推断 node/python/shell）。超时参数是 **`timeout_seconds`（秒）**：缺省 60s、同步上限 600s（8.0.0 起由旧键 `timeoutMs` 改名并改单位；旧键传进来会被静默忽略、回落 60s） | `script_path`, `args?`, `timeout_seconds?` | 默认常驻（零注入） |
+| `run_project_script` | 运行**项目内既有**脚本（内核子进程，cwd=项目根；路径白名单越界拒绝；扩展名推断 node/python/shell）。超时参数是 **`timeout_seconds`（秒）**：缺省 60s、同步上限 600s（8.0.0 起由旧键 `timeoutMs` 改名并改单位；旧键传进来会**当场报参数错误**并给出换算建议，不静默回落 60s） | `script_path`, `args?`, `timeout_seconds?` | 默认常驻（零注入） |
 | `run_skill_script` | 执行技能目录下的脚本（渐进披露 L3） | `skill_name`, `script_path`, `args?` | 默认常驻（来源=技能作者） |
-| `run_command` | 执行 shell 命令（裁决链：deny 恒拦 → 确认档位 → allow 白名单；`background: true` 转后台立即返回 taskId，结果经回流通知注入，详见 §8.7）。超时参数是 **`timeoutMs`（毫秒）**：缺省 60000（60s）、同步上限 600000（600s，超限夹到上限）；`background: true` 缺省不限时，显式传值时上限 1800000（30min）。⚠️ 与 `run_project_script` 的 `timeout_seconds`（**秒**）**异名异义**——按各工具自己的 schema 传参，两条工具间互抄参数名会被静默忽略 | `command`, `cwd?`, `background?`, `timeoutMs?` | 默认常驻 |
+| `run_command` | 执行 shell 命令（裁决链：deny 恒拦 → 确认档位 → allow 白名单；`background: true` 转后台立即返回 taskId，结果经回流通知注入，详见 §8.7）。超时参数是 **`timeoutMs`（毫秒）**：缺省 60000（60s）、同步上限 600000（600s，超限夹到上限）；`background: true` 缺省不限时，显式传值时上限 1800000（30min）。⚠️ 与 `run_project_script` 的 `timeout_seconds`（**秒**）**异名异义**——按各工具自己的 schema 传参；两键**互不认**，传错键任一侧都当场报 `ARGUMENT_ERROR`（不再静默忽略） | `command`, `cwd?`, `background?`, `timeoutMs?` | 默认常驻 |
 | `kill_command` | 终止后台命令任务并取回截至当时的输出（仅可杀本 agent 实例起的任务，§8.7） | `taskId` | 默认常驻 |
 | `web_search` | 搜索互联网 | `query`, `limit?` | 条件暴露（注入 `IWebSearchProvider`） |
 | `web_fetch` | 抓取网页正文（与 `web_search` 成对闭环） | `url`, `limit?` | 条件暴露（注入 `IFetchProvider`） |

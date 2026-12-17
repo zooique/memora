@@ -2379,6 +2379,17 @@ export class ToolExecutor {
         // 脚本内 API 调用/批处理等长耗时任务由 LLM 按需传参，避免误超时。
         // 参数名带单位后缀是刻意的：run_command 的 `timeoutMs` 是毫秒，两者同名（timeout_ms）不同义
         // 会让模型按名字猜单位、差 1000 倍。
+        // 旧键 `timeoutMs` 显式拒绝（8.0.0 改名遗留）：schema 不认它 ⇒ 会被静默忽略、回落 60s，
+        // 长脚本于是被提前强杀，日志上却像「脚本自己挂了」。静默比报错难查得多，故这里改成当场上报。
+        if (args['timeoutMs'] !== undefined) {
+          throw toolError(
+            'run_project_script 的超时参数已改名：timeoutMs（毫秒）→ timeout_seconds（秒）',
+            '超时参数用的是旧键 timeoutMs，本次未执行（旧键会被静默忽略并回落 60 秒）',
+            ['改为 timeout_seconds 并换算成秒：60000 → 60；上限 600'],
+            undefined,
+            ToolErrorCode.ARGUMENT_ERROR,
+          );
+        }
         const timeoutMs = Number.isFinite(args['timeout_seconds'])
           ? Number(args['timeout_seconds']) * 1000
           : undefined;
@@ -2420,6 +2431,17 @@ export class ToolExecutor {
             'run_command 缺少 command 参数',
             '命令为空',
             ['传要执行的 shell 命令，如 "npm test"'],
+            undefined,
+            ToolErrorCode.ARGUMENT_ERROR,
+          );
+        }
+        // 键不互认的另一半：`timeout_seconds` 是 run_project_script 的键（秒），run_command 不认它。
+        // 放过就静默回落缺省、单位还差 1000 倍，故与脚本侧对称地当场报错。
+        if (args['timeout_seconds'] !== undefined) {
+          throw toolError(
+            'run_command 的超时参数是 timeoutMs（毫秒），不认 timeout_seconds',
+            '传了脚本工具的单位键 timeout_seconds，本次未执行',
+            ['改传 timeoutMs 毫秒值：60 秒 → 60000'],
             undefined,
             ToolErrorCode.ARGUMENT_ERROR,
           );

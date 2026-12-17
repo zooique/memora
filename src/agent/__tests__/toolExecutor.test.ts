@@ -747,6 +747,18 @@ describe('工具执行器（6 个工具）', () => {
         expect(result).toContain('SCRIPT_TIMEOUT');
       },
     );
+
+    it('旧键 timeoutMs 被显式拒绝（不静默回落 60s，且脚本不执行）', async () => {
+      // 8.0.0 改名遗留：schema 不认 timeoutMs，若放过就会按 60s 跑——长脚本被提前杀且日志像「脚本自己挂了」
+      mkdirSync(join(tmpProject, 'scripts'), { recursive: true });
+      writeFileSync(join(tmpProject, 'scripts/noop.js'), "console.log('should-not-run');", 'utf-8');
+      await expect(
+        executor.execute(
+          'run_project_script',
+          JSON.stringify({ script_path: 'scripts/noop.js', timeoutMs: 60_000 }),
+        ),
+      ).rejects.toThrow(/timeout_seconds/);
+    });
   });
 
   describe('read_skill（渐进披露 L2）', () => {
@@ -4006,6 +4018,14 @@ describe('run_command / kill_command（命令执行工具层）', () => {
       await expect(exec.execute('run_command', JSON.stringify({ command: '   ' }))).rejects.toThrow(
         /缺少 command 参数/,
       );
+    });
+
+    it('传脚本工具的 timeout_seconds → 当场拒绝（不静默回落，不差 1000 倍跑）', async () => {
+      // 两个工具异名异义：run_command 只认 timeoutMs（毫秒）。放过 timeout_seconds 就会按缺省秒数跑
+      const exec = makeExecutor();
+      await expect(
+        exec.execute('run_command', JSON.stringify({ command: OK_CMD, timeout_seconds: 60 })),
+      ).rejects.toThrow(/timeoutMs/);
     });
 
     it('cwd 越界 → PATH_DENIED 且不执行', async () => {

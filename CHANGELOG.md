@@ -16,7 +16,7 @@
 
 - **`registerWork` 返回面改为判别联合**（`WORK-REGISTER-RESULT-1` · **消费者可感知 · 编译期红**）：`Promise<WorkProjectionEntry | null>` → `Promise<RegisterWorkResult>`（`reason` 四态：`registered` / `path-denied` / `list-malformed` / `write-failed`，只有 `registered` 带 `entry`）。旧形态把三种失败成因塌缩成一个 `null`，宿主分不出「该换路径」还是「该重试落盘」。**对消费者**：`=== null` 判定需改写为 `switch (reason)`；`RegisterWorkResult` 与 `UnregisterWorkResult` 同源词表，判定只走 `reason`，不设 `ok` 布尔。
 
-- **`run_project_script` 超时参数改名并换单位**（`TIMEOUT-UNIT-1` · **消费者可感知 · 静默破坏**）：`timeoutMs`（毫秒）→ `timeout_seconds`（秒；缺省 60、同步上限 600）。旧键不在新 schema 里，传进来**不报错、直接回落 60s**——长脚本会在日志上像「自己挂了」。`run_command` 未变（仍 `timeoutMs` 毫秒）；两条工具目前异名异义，手册已明写不可互抄。**对消费者**：凡给 `run_project_script` 传过 `timeoutMs` 的提示词模板 / 宿主脚本必须改成秒值并除以 1000（`tsc` 抓不到，见升级指南 §3）。
+- **`run_project_script` 超时参数改名并换单位**（`TIMEOUT-UNIT-1` · **消费者可感知 · 静默破坏**）：`timeoutMs`（毫秒）→ `timeout_seconds`（秒；缺省 60、同步上限 600）。旧键不在新 schema 里，早期分支会**静默回落 60s**（长脚本被提前强杀、日志上像「自己挂了」）；本版补齐为**当场报参数错误**并给出「除以 1000」的换算建议，不再静默。`run_command` 未变（仍 `timeoutMs` 毫秒）；两条工具目前异名异义，手册已明写不可互抄。**对消费者**：凡给 `run_project_script` 传过 `timeoutMs` 的提示词模板 / 宿主脚本必须改成秒值并除以 1000（`tsc` 抓不到，见升级指南 §3）。
 
 - **「已 `complete`」不再等价于「交付完整」**（`DELIVERY-FERMINUS-1` · **消费者可感知 · 指标语义收紧**）：撞步数上限、输出被截断的轮仍以 `complete` 收场（「撞顶 = 交付没给完，不是失败」），但带 `step_limit_reached`（且 `done.incomplete === true`）/ `output_truncated` 证据；交付失败（空响应 / 半截工具调用 / 请求失败 / 流中断）改记 `interrupted`，不再静默成已完成。`isRoundSuccessful` 的语义已收窄为「`status` 面判据」——用它判「用户拿到了完整答案」即把 incomplete 记成 success。**对消费者**：`metrics.success` 等「成功」判定须叠加证据复核。
 

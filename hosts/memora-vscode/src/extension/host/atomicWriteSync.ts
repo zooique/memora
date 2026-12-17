@@ -21,18 +21,9 @@
  * @module atomicWriteSync
  */
 import { randomUUID } from 'node:crypto';
-import { writeFileSync, renameSync, mkdirSync, unlinkSync } from 'node:fs';
+import { writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
-
-/** rename 覆盖时「目标被占用」的错误码（Windows 为主，POSIX 偶发） */
-const TRANSIENT_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-/** 重试退避（毫秒）：总等待 ≈ 60ms，覆盖杀毒/索引器的瞬时扫描窗口，又不至于拖慢写盘 */
-const RETRY_BACKOFF_MS = [5, 15, 40];
-
-function sleepSync(ms: number): void {
-  // 同步存储路径不能引入异步等待（调用方全是同步 API），故用 Atomics.wait 阻塞
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
+import { renameSyncWithRetry } from './renameWithRetry.js';
 
 /**
  * 同步原子写入文本文件（UTF-8）
@@ -51,16 +42,7 @@ export function atomicWriteFileSync(filePath: string, content: string): void {
   const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmpPath, content, { encoding: 'utf-8', flag: 'wx' });
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        renameSync(tmpPath, filePath);
-        return;
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code ?? '';
-        if (attempt >= RETRY_BACKOFF_MS.length || !TRANSIENT_RENAME_CODES.has(code)) throw err;
-        sleepSync(RETRY_BACKOFF_MS[attempt] as number);
-      }
-    }
+    renameSyncWithRetry(tmpPath, filePath);
   } catch (err) {
     // 失败路径清掉自己的临时文件：残留会被 sessionFileMigration 的白名单跳过，
     // 但它们会一直留在用户目录里，且让「失败」看起来像「写了两次」

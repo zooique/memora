@@ -11,7 +11,7 @@
 8.0.0 是 major，**导出面没有删任何符号**（`src/index.ts` 区间 diff 为空，仅新增 `RegisterWorkResult` 一个类型）。破坏性落在三处**非符号级**的地方：
 
 1. `registerWork` 的返回形状变了（编译期会红，好改）；
-2. `run_project_script` 的超时参数**改名并换单位**（不红，静默回落 60s，最难查）；
+2. `run_project_script` 的超时参数**改名并换单位**（不红，旧键当场报错；早期分支曾静默回落 60s）；
 3. 「轮已 `complete`」不再等价于「交付完整」（不红，指标语义反转）。
 
 SemVer 定 major 的依据是第 2、3 条：**静默行为变化**优先于编译期红——A 类受众（编译期报错）看得见，B 类受众（照收旧值、行为变）看不见，按更严的那类定档。
@@ -36,7 +36,7 @@ SemVer 定 major 的依据是第 2、3 条：**静默行为变化**优先于编�
 |---|---|---|---|
 | 公开导出符号 | 不变 | 不变（+1 类型） | 新增 `RegisterWorkResult`（§2） |
 | `WorkProjectionManager.registerWork` 返回类型 | `Promise<WorkProjectionEntry \| null>` | `Promise<RegisterWorkResult>` | 破坏性 · 编译期红 |
-| `run_project_script` 超时参数 | `timeoutMs`（毫秒） | `timeout_seconds`（秒） | 破坏性 · 静默回落 |
+| `run_project_script` 超时参数 | `timeoutMs`（毫秒） | `timeout_seconds`（秒） | 破坏性 · 旧键当场报错 |
 | 轮收场语义 | `complete` ≈ 成功 | `complete` = 已收场（完整性看证据） | 破坏性 · 行为收紧 |
 | `ToolErrorCode` | 无 `NOT_FOUND` | 新增 `NOT_FOUND` | 增量 · 穷举 `switch` 需补分支 |
 | `AgentOptions.messages.deliveryFailureNotice` | 无 | 新增 | 增量 · 可选 |
@@ -78,7 +78,7 @@ switch (result?.reason) {
 | 缺省 | 60000（60s） | 60 |
 | 同步上限 | 600000（600s） | 600 |
 
-⚠️ **这是静默破坏**：旧键 `timeoutMs` **不在新 schema 里**，传进来不会被拒绝、不会报错，直接回落缺省 60s。长任务（冷缓存构建、脚本内 API 等待）会因此被提前强杀，且日志上看起来像「脚本自己挂了」。
+⚠️ **这是静默破坏的**形态在先、诊断在后的项：旧键 `timeoutMs` **不在新 schema 里**，未加守卫时会直接回落缺省 60s——长任务（冷缓存构建、脚本内 API 等待）被提前强杀，日志上却像「脚本自己挂了」。现口径已改为**当场报参数错误**（`ARGUMENT_ERROR`，文案给出「除以 1000」的换算），脚本不会带着错误超时跑起来；但**旧键本身仍是破坏性变更**（调用方必须改参数名与单位），只是失败从静默变显式。
 
 **改法**：
 

@@ -33,7 +33,8 @@
  * **不执行包内任何脚本**：只把条目当普通文件落盘（`.js` / `.py` 只写不跑）。
  */
 import { randomBytes } from 'node:crypto';
-import { cp, copyFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { renameWithRetry } from '../renameWithRetry.js';
 import { basename, dirname, join } from 'node:path';
 // 值导入（非 import type）：`reason` 是用户可见文案（命令层按 `Import failed: {0}` 直接上屏），
 // 必须经 vscode.l10n.t 出本地化版本；`logger.*` 的实参属内部事实，保持中文不译。
@@ -104,6 +105,9 @@ async function cleanupStaleArtifacts(dir: string): Promise<void> {
  * 换名提交暂存区（覆盖路径的唯一提交点）
  *
  * 顺序：备份已存在目标 → `rename(暂存 → 目标)` → 删备份。
+ * 换名统一走 `renameWithRetry`：Windows 上目标被杀毒/索引器持有时 `rename` 会被拒
+ * （`EPERM` / `EBUSY` / `EACCES`），按短退避重试；权限真拒、路径错误仍当场抛出
+ * （见 `HOST-ATOMIC-WRITE-EPERM-1`）。
  * 任一步失败：反向 `rename(备份 → 目标)` 恢复旧内容并删除暂存，保证**回滚后目标与导入前逐字节一致**
  * （备份是 `rename` 出来的，不是复制，字节零损耗）。
  *
@@ -129,21 +133,21 @@ async function commitStaged(
     for (const target of [targetPath, ...extraTargets]) {
       if (!(await pathExists(target))) continue;
       const backup = `${target}${IMPORT_BAK_MARK}${suffix}`;
-      await rename(target, backup);
+      await renameWithRetry(target, backup);
       backups.push({ from: backup, to: target });
     }
-    await rename(stagedPath, targetPath);
+    await renameWithRetry(stagedPath, targetPath);
   } catch (err) {
     // 回滚：先清掉可能已落到目标位置的新内容（正常路径下目标应不存在），再反向换名恢复旧内容
     for (const { from, to } of backups.reverse()) {
       try {
         if (await pathExists(to)) await rm(to, { recursive: true, force: true });
-        await rename(from, to);
+        await renameWithRetry(from, to);
       } catch (rollbackErr) {
         // 回滚失败：旧内容此刻只在这份备份里 ⇒ 改成清理永不碰的恢复形态并记录绝对路径
         const recovery = recoveryPathFor(to, suffix);
         try {
-          await rename(from, recovery);
+          await renameWithRetry(from, recovery);
           recoveries.push(recovery);
           logger.error({ rollbackErr, recovery }, '压缩包导入回滚失败（旧内容已保留为恢复备份）');
         } catch (markErr) {
