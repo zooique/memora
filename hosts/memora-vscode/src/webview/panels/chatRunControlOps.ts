@@ -11,7 +11,13 @@
  * （它们是队列投影的一对，与运行控制共享的只是「停止会丢弃排队插话」这一个调用点）。
  */
 import * as vscode from 'vscode';
-import { LOOP_CONSTANTS, type Agent, type AgentChunk, type ProcessEvent } from '@zooique/memora';
+import {
+  LOOP_CONSTANTS,
+  logger,
+  type Agent,
+  type AgentChunk,
+  type ProcessEvent,
+} from '@zooique/memora';
 import { toNoticeText } from '../../extension/host/noticeText.js';
 import { interjectUnsavedNotice, limitNotice } from '../../extension/host/windowNotices.js';
 import { interjectEcho } from '../helpers/interjectEcho.js';
@@ -250,12 +256,26 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
       const ask = deps.askFor(targetId);
       // 界面副作用按目标会话投递；单份长度缓存只对当前显示会话刷新（见下）
       const visible = targetId === deps.currentSessionId();
+      // 诊断：停止是静默路径（成功只 abort、失败只 return false，均不投递 UI 帧），
+      // 出问题时界面没有任何线索。入口留一条 payload，用来区分「消息没到宿主」与
+      // 「到了但没命中相位」——两者在界面上完全同形。
+      logger.info(
+        {
+          targetId,
+          visible,
+          streaming: runtime.streaming,
+          hasAbortController: runtime.abortController !== undefined,
+          agentStatus: deps.getAgent(targetId)?.sessionManager?.status ?? null,
+        },
+        'handleStop entered',
+      );
       // paused 分支的相位快照要排到本方法统一收尾里（见 finally 尾注），先记下相位
       let pauseSettled = false;
       try {
         // thinking 态：已有路径（abort 同步先发，撤回与快照在 finally）
         if (runtime.streaming && runtime.abortController) {
           runtime.abortController.abort();
+          logger.info({ targetId }, 'handleStop hit thinking: aborted');
           return true;
         }
         // paused 态：收场 + 彻底放弃暂停检查点（对称 pause 语义）
@@ -300,6 +320,16 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
           pauseSettled = true;
           return true;
         }
+        logger.warn(
+          {
+            targetId,
+            visible,
+            streaming: runtime.streaming,
+            hasAbortController: runtime.abortController !== undefined,
+            agentStatus: deps.getAgent(targetId)?.sessionManager?.status ?? null,
+          },
+          'handleStop matched no phase: returning false (no UI feedback)',
+        );
         return false;
       } finally {
         // 尾部统一收尾（顺序不可倒，两条都排在 try 内所有帧之后）：
