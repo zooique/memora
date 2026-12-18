@@ -320,11 +320,19 @@ export interface UIMessages {
    * request-failed / stream-interrupted=degrade 降级产物
    * @param detail 降级请求的原始错误，或被丢弃的半截调用数量（字符串形式）
    */
-  deliveryFailureNotice?: (
-    reason: 'empty-response' | 'dropped-tool-calls' | 'request-failed' | 'stream-interrupted',
-    detail?: string,
-  ) => string;
+  deliveryFailureNotice?: (reason: DeliveryFailureReason, detail?: string) => string;
 }
+
+/**
+ * 「本轮不可交付」的失败原因（**唯一字面量源**）
+ *
+ * 四值同时被两处消费：① `deliveryFailureNotice` 的文案分型；② 轮上 `delivery_failed`
+ * 证据的 `payload.reason`（`memory/roundStore.ts` 为解环另声明了一份同值字面量，改动须同步）。
+ * 不收窄成子集：降级两因（`request-failed` / `stream-interrupted`）与空响应、丢调用同属
+ * 「这一轮没交付出去」这一个事实，只是原因不同。
+ */
+export type DeliveryFailureReason =
+  'empty-response' | 'dropped-tool-calls' | 'request-failed' | 'stream-interrupted';
 
 // ─── 归档模式 ───────────────────────────────────────────
 

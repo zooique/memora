@@ -82,12 +82,20 @@ describe('AgentLoop · 裁决证据写点', () => {
 
     const chunks = await collect(loop, '问题');
 
-    expect(collected).toHaveLength(1);
+    // 两条证据、两件事：empty_response 记「为什么空」（诊断三字段），delivery_failed 记
+    // 「这一轮没交出去」（收场 = interrupted，与用户中断同态，只有证据面能分开）
+    expect(collected).toHaveLength(2);
     expect(collected[0]).toMatchObject({
       type: 'empty_response',
       meetingRound: false,
       // 诊断三字段：瞬态型口径——无 thinking、无 finishReason、3 次尝试（首试 + 2 重试）
       payload: { iteration: 1, thinkingChars: 0, attempts: 3 },
+    });
+    expect(collected[1]).toEqual({
+      type: 'delivery_failed',
+      ts: expect.any(String),
+      meetingRound: false,
+      payload: { reason: 'empty-response' },
     });
     // finishReason 缺省 = 服务端/中转未回传 → 按瞬态型降级裁决（payload 为判别联合，按 type 收窄后取）
     const first = collected[0];
@@ -118,12 +126,17 @@ describe('AgentLoop · 裁决证据写点', () => {
 
     const chunks = await collect(loop, '问题');
 
-    expect(collected).toHaveLength(1);
+    expect(collected).toHaveLength(2);
     expect(collected[0]).toMatchObject({
       type: 'empty_response',
       meetingRound: false,
       // finishReason='length' 判截断型；thinkingChars=7 末次口径（非 3+5+7=15 累计）
       payload: { iteration: 1, finishReason: 'length', thinkingChars: 7, attempts: 3 },
+    });
+    // 截断型空响应同样是「没交出东西」：交付失败证据的原因不随分型变化
+    expect(collected[1]).toMatchObject({
+      type: 'delivery_failed',
+      payload: { reason: 'empty-response' },
     });
     // 文案分型：截断型文案带尝试次数（可指导动作：调大输出上限）
     expect(chunks.some((c) => c.type === 'text' && c.content === '截断兜底文案-3')).toBe(true);
@@ -167,8 +180,11 @@ describe('AgentLoop · 裁决证据写点', () => {
 
     await collect(loop, '会议问题');
 
-    expect(collected).toHaveLength(1);
-    expect(collected[0]?.meetingRound).toBe(true);
+    expect(collected).toHaveLength(2);
+    // 两条证据都要带会议轮标记：空响应归因与交付失败归因同属该轮，标记不得只挂在一条上
+    expect(collected.map((ev) => ev.meetingRound)).toEqual([true, true]);
+    expect(collected[0]?.type).toBe('empty_response');
+    expect(collected[1]?.type).toBe('delivery_failed');
   });
 
   it('输出预算截断但有正文：产 output_truncated 证据（contentChars/thinkingChars/attempts）+ done.incomplete', async () => {

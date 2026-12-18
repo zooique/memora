@@ -602,6 +602,12 @@ describe('judgeRoundDelivery（证据面交付完整性，8.0.0）', () => {
     meetingRound: false,
     payload: { iteration: 2, thinkingChars: 0, contentChars: 12, attempts: 1 },
   };
+  const deliveryFailed = {
+    type: 'delivery_failed' as const,
+    ts: '2026-12-17T00:00:02.000Z',
+    meetingRound: false,
+    payload: { reason: 'empty-response' as const },
+  };
 
   it('complete 且无「没给完」证据 → delivered', () => {
     expect(judgeRoundDelivery({ status: 'complete' })).toBe('delivered');
@@ -621,10 +627,27 @@ describe('judgeRoundDelivery（证据面交付完整性，8.0.0）', () => {
     );
   });
 
-  it('非 complete（中断 / 交付失败）→ not-complete，证据再多也不改判', () => {
+  it('用户主动中断（interrupted 且无交付失败证据）→ not-complete，其它证据不改判', () => {
     expect(judgeRoundDelivery({ status: 'interrupted', evidence: [truncated] })).toBe(
       'not-complete',
     );
+  });
+
+  it('交付失败（interrupted + delivery_failed）→ delivery-failed，不被吞进 not-complete', () => {
+    // 两者收场状态完全相同，只有证据面能把「用户自己停的」与「内核没交出来的」分开
+    expect(judgeRoundDelivery({ status: 'interrupted', evidence: [deliveryFailed] })).toBe(
+      'delivery-failed',
+    );
+    expect(judgeRoundDelivery({ status: 'interrupted' })).toBe('not-complete');
+  });
+
+  it('交付失败优先于撞顶/截断（同轮并存时先把「没交出东西」说清）', () => {
+    expect(
+      judgeRoundDelivery({
+        status: 'complete',
+        evidence: [stepLimit, truncated, deliveryFailed],
+      }),
+    ).toBe('delivery-failed');
   });
 
   it('isRoundDeliveryComplete 与档位一致（delivered 才为真）', () => {

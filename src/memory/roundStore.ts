@@ -200,21 +200,26 @@ export function isRoundSuccessful(status: RoundStatus): boolean {
  * - `delivered`：以 `complete` 收场且证据面没有「没给完」信号；
  * - `step-limit`：步数撞顶（`step_limit_reached`）——模型还想继续，被步数闸掐断；
  * - `truncated`：输出被长度/上下文闸截断（`output_truncated`）——正文是半截；
- * - `not-complete`：压根没以 `complete` 收场（中断 / 交付失败 / 未收场）。
+ * - `delivery-failed`：这一轮**没交出去**（`delivery_failed`）——空响应兜底、半截工具调用被丢、
+ *   降级产物；收场状态是 `interrupted`，但与「用户主动中断」是两件事；
+ * - `not-complete`：以 `interrupted` 收场且**没有**交付失败证据（用户中断 / 崩溃打捞 / 未收场）。
  *
  * **并列时的优先级**（同轮既有撞顶又有截断）：判 `step-limit`——步数用尽是「不能再推进」，
- * 截断只是「这一次说短了」，前者更接近「交付停在哪」。两者都不判失败（术语锚点 §5.2：
- * `incomplete` 与 `failed` 互斥）。
+ * 截断只是「这一次说短了」，前者更接近「交付停在哪」。`delivery-failed` 优先于一切：交付失败
+ * 是「没交出东西」，另两档是「交出了半截」，不同量纲，且失败轮的收场状态本就压在 interrupted。
+ * 前两档都不判失败（术语锚点 §5.2：`incomplete` 与 `failed` 互斥）；`delivery-failed` 就是 failed。
  */
-export type RoundDeliveryVerdict = 'delivered' | 'step-limit' | 'truncated' | 'not-complete';
+export type RoundDeliveryVerdict =
+  'delivered' | 'step-limit' | 'truncated' | 'delivery-failed' | 'not-complete';
 
 /**
  * 判定一轮「交付是否完整」——**证据面的单一收口点**
  *
  * 为什么要它：`status === 'complete'` 分不出「说完了」与「跑到没劲 / 被切一半」（8.0.0 起
- * 这两种收场都记 `complete` 并留证据）。凡要回答「用户是否拿到完整答案」的读取方，
- * 一律调用本函数（或 `isRoundDeliveryComplete`），**禁止各仓自写证据扫描**——
- * 本轮之前宿主就只能靠 `isRoundSuccessful`，把撞顶/截断轮记成 success。
+ * 这两种收场都记 `complete` 并留证据）；`status === 'interrupted'` 又分不出「用户自己停的」
+ * 与「内核没交出来」（后者也记 `interrupted`，只多一条 `delivery_failed`）。凡要回答
+ * 「用户是否拿到完整答案」的读取方，一律调用本函数（或 `isRoundDeliveryComplete`），
+ * **禁止各仓自写证据扫描**——本轮之前宿主就只能靠 `isRoundSuccessful`，把撞顶/截断轮记成 success。
  *
  * @param round 至少含 `status` 与 `evidence` 的轮投影（`Pick<Round,…>`，宿主可直接传盘面轮）
  * @returns 交付档位（见 {@link RoundDeliveryVerdict}）
@@ -222,9 +227,12 @@ export type RoundDeliveryVerdict = 'delivered' | 'step-limit' | 'truncated' | 'n
 export function judgeRoundDelivery(
   round: Pick<Round, 'status' | 'evidence'>,
 ): RoundDeliveryVerdict {
+  const types = round.evidence?.map((event) => event.type) ?? [];
+  // 交付失败先判：它的收场状态（interrupted）与「用户中断」同档，只有证据面能分开。
+  // 顺序不可挪到 status 判据之后——否则本条证据永远读不到。
+  if (types.includes('delivery_failed')) return 'delivery-failed';
   // 状态面仍走既有单一判据（不在本函数里另写一次 `status === 'complete'`）
   if (!isRoundSuccessful(round.status)) return 'not-complete';
-  const types = round.evidence?.map((event) => event.type) ?? [];
   if (types.includes('step_limit_reached')) return 'step-limit';
   if (types.includes('output_truncated')) return 'truncated';
   return 'delivered';
@@ -464,6 +472,16 @@ export type ProcessEvent =
 // 本轨刻意不进 processEvents（内核直写 Round.evidence 持久化），混入切片即误报）───
 
 /**
+ * 交付失败原因（与 `agent/types.ts` 的 `DeliveryFailureReason` **同值**）
+ *
+ * 为什么在 memory 里再写一份：`agent` 依赖 `memory`，反向 import 会成环（同
+ * `ProcessThinkingPhase` 先例）。两处必须同步——只改一处，落盘证据的 `reason` 就和
+ * `deliveryFailureNotice` 的文案分型对不上，归因当场失真。
+ */
+export type RoundDeliveryFailureReason =
+  'empty-response' | 'dropped-tool-calls' | 'request-failed' | 'stream-interrupted';
+
+/**
  * 裁决证据事件（悬案取证轨，Round.evidence 元素）
  *
  * 定位：给「带伤悬案」提供跨会话可回溯的个案证据（回显命中 = 模型规避还是防重误拦、
@@ -549,6 +567,30 @@ export type RoundEvidenceEvent =
         iteration: number;
         /** 实际撞的那条线（角色包 `stepBudget` > 0 时为它，否则 `maxIterations`；不写死常量） */
         limit: number;
+      };
+    }
+  | {
+      /**
+       * 本轮**不可交付**（空响应兜底 / 半截工具调用被丢 / 请求重试耗尽 / 流式中断降级）
+       *
+       * 与 `step_limit_reached` / `output_truncated` 是**两种量纲**：那两格是「交出了半截」
+       * （轮仍以 `complete` 收场），本格是「没交出东西」（轮记 `interrupted`）。
+       *
+       * 落盘价值：`Round.status` 分不出「用户主动停的」与「内核没交出来的」——两者都是
+       * `interrupted`。此前只能从 error 过程事件的文案反推（文案可被宿主本地化，等于没有判据）。
+       * 有了本证据，`judgeRoundDelivery` 才能给出 `delivery-failed` 这一档，展示层才有资格
+       * 说「这一轮没交付」而不是笼统的「异常中断」。
+       */
+      type: 'delivery_failed';
+      /** 事件时刻（ISO 8601） */
+      ts: string;
+      /** 事件时刻是否会议轮（判据见类型注释） */
+      meetingRound: boolean;
+      payload: {
+        /** 失败原因（四值，与 `deliveryFailureNotice` 的同名参数一一对应） */
+        reason: RoundDeliveryFailureReason;
+        /** 归因补充：降级请求的最后一次异常原文 / 被丢弃的半截调用条数（字符串形式） */
+        detail?: string;
       };
     }
   | {

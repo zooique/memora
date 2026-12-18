@@ -29,6 +29,7 @@ import type {
   TextChunkStage,
   AskQuestion,
   ImageReadPort,
+  DeliveryFailureReason,
 } from '@/agent/types.js';
 import type { ITracer, AgentMetrics } from '@/agent/tracer.js';
 import type { ContextBudget, ContextOccupancy } from '@/agent/budget.js';
@@ -2198,6 +2199,25 @@ export class AgentLoop {
   }
 
   /**
+   * 落「本轮不可交付」的裁决证据（盘面上唯一能分开「不可交付」与「用户中断」的点）
+   *
+   * 为什么必须有：交付失败的轮以 `interrupted` 收场（`Round.status` 面与用户主动停同一档），
+   * 事后只看状态分不出「用户自己停的」还是「内核没交出来」——也就是手机 / 托管面只能一律
+   * 报「异常中断」。四个因共用一条证据、原因放 `payload.reason`，不按因分四种类型：它们的
+   * 后果完全同态（这一轮没交付），只有归因不同。
+   *
+   * 写点在 `emitDeliveryFailure` 内、`done.failed` 之前：证据随在途轮落盘，收场时一并持久化。
+   */
+  private appendDeliveryFailureEvidence(reason: DeliveryFailureReason, detail?: string): void {
+    this.appendRoundEvidence?.({
+      type: 'delivery_failed',
+      ts: nowIso(),
+      meetingRound: this.isMeetingRound(),
+      payload: { reason, ...(detail ? { detail } : {}) },
+    });
+  }
+
+  /**
    * 产出「本轮不可交付」的可见失败事实（不抛异常、不删除已生成正文）
    *
    * 走既有 error chunk：宿主实时显示并写入 error 过程事件，重放与托管落定通知
@@ -2209,6 +2229,7 @@ export class AgentLoop {
   ): Generator<AgentChunk, void, unknown> {
     const degraded = llmResult.degraded;
     if (degraded) {
+      this.appendDeliveryFailureEvidence(degraded.kind, degraded.error);
       yield {
         type: 'error',
         category: 'unknown',
@@ -2217,6 +2238,9 @@ export class AgentLoop {
       return;
     }
     if (opts.emptyResponse) {
+      // 空响应另有 `empty_response` 证据（诊断三字段，走会议空响应归因）——
+      // 那是「为什么空」，本证据是「这一轮没交出去」，两件事、两条证据，不合并。
+      this.appendDeliveryFailureEvidence('empty-response');
       yield {
         type: 'error',
         category: 'unknown',
@@ -2225,6 +2249,7 @@ export class AgentLoop {
       return;
     }
     if (opts.droppedToolCalls > 0) {
+      this.appendDeliveryFailureEvidence('dropped-tool-calls', String(opts.droppedToolCalls));
       yield {
         type: 'error',
         category: 'unknown',

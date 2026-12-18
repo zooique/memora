@@ -99,12 +99,13 @@ switch (result?.reason) {
 | 正常闭环 | `complete` | 无 | 完整回答 |
 | 撞步数上限 | `complete` | `step_limit_reached` + `done.incomplete === true` | 不完整（可能缺结论） |
 | 输出被截断 | `complete` | `output_truncated` | 不完整（尾巴被切） |
-| 交付失败（空响应 / 半截工具调用 / 请求失败 / 流中断） | `interrupted` | 对应 `deliveryFailureNotice` 原因 | 没有可用交付 |
+| 交付失败（空响应 / 半截工具调用 / 请求失败 / 流中断） | `interrupted` | `delivery_failed`（`payload.reason` 四值）+ 对应 `deliveryFailureNotice` 原因 | 没有可用交付 |
 | 用户停止 | `interrupted` | — | 用户主动终止 |
 
 **改法**：
 
 - 判「这轮是否成功」= `isRoundSuccessful(status)` **且**无 `step_limit_reached` / `output_truncated` 证据；
+- 判「用户拿到的是不是完整答案」直接调 `judgeRoundDelivery`（或 `isRoundDeliveryComplete`），不要自己扫证据：交付失败与用户中断的 `status` 完全相同，只有 `delivery_failed` 证据能分开，自写扫描必然漏这条；
 - 只判流程是否跑完（指标口径）可以继续单用 `status`，但**别把它写成「成功」**；
 - `isRoundSuccessful` 的语义已收窄为「`status` 面判据」，其注释不再承诺「交付完整」——以注释为准，不要再按旧注释宣传。
 

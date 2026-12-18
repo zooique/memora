@@ -1325,8 +1325,10 @@ export { isRoundSettled, isRoundSuccessful, judgeRoundDelivery, isRoundDeliveryC
 export type { RoundDeliveryVerdict } from '@zooique/memora';
 // `isRoundSettled`：能否当后续上下文（complete ∪ interrupted）
 // `isRoundSuccessful`：只判 `status === 'complete'`（流程面）；**不是**交付完整性判据
-// `judgeRoundDelivery` / `isRoundDeliveryComplete`：读证据面（`step_limit_reached` / `output_truncated`），
-//   返回 `delivered` / `step-limit` / `truncated` / `not-complete`；两因并存时撞顶优先
+// `judgeRoundDelivery` / `isRoundDeliveryComplete`：读证据面（`delivery_failed` / `step_limit_reached` /
+//   `output_truncated`），返回 `delivered` / `step-limit` / `truncated` / `delivery-failed` / `not-complete`；
+//   `delivery-failed`（交付失败轮的收场也是 `interrupted`，与用户中断只差这条证据）优先于另两档，
+//   撞顶与截断并存时撞顶优先
 
 // 记忆
 export { SOURCE_LABELS, SUMMARY_TYPES } from '@zooique/memora';
