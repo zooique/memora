@@ -627,6 +627,9 @@ const BASELINE_TEXT: readonly string[] = [
   'resolveMultiStepReasoning',
   'resolveStepBudget',
   'resolveToolStepLimit',
+  // 手机仓轮卡 banner key（memora-mobile round_card 的 ValueKey）：台账 DEVICE-TEST-SKIP
+  // 首批收口推演链点名引用该 key，属 text 层跨仓现行符号引用非误用，2026-12-18 补基线
+  'round-step-limit',
   'roundStepIndex',
   'runIterationLoop',
   'runStepSequence',
