@@ -28,6 +28,7 @@
         "changedFiles": ["src/foo.ts", "docs/deep/nested/note.md"]
       }
     ],
-    "pendingQueue": ["q-item-1"]
+    "pendingQueue": ["q-item-1"],
+    "pendingConfirmCount": 0
   }
 }

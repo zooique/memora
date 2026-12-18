@@ -77,14 +77,14 @@ const EXPECTED: Record<RemoteCommand, Record<RemotePhase, ExpectedCell>> = {
     'waiting-pause': 'stale_phase',
     'confirm-pending': 'allow',
   },
-  remove_pending_item: {
+  remove_queued_input: {
     idle: 'allow',
     running: 'allow',
     'waiting-ask': 'allow',
     'waiting-pause': 'allow',
     'confirm-pending': 'allow',
   },
-  clear_pending_queue: {
+  clear_queued_inputs: {
     idle: 'allow',
     running: 'allow',
     'waiting-ask': 'allow',
@@ -133,8 +133,8 @@ describe('remoteCommandPolicy — 相位 × 命令 真值表逐格钉住', () =>
       'pause',
       'stop',
       'confirm_answer',
-      'remove_pending_item',
-      'clear_pending_queue',
+      'remove_queued_input',
+      'clear_queued_inputs',
       'draft_set',
     ]);
     expect([...REMOTE_PHASES]).toEqual([
@@ -186,8 +186,8 @@ describe('remoteCommandPolicy — 档位 × 命令 准入表逐格钉住', () =>
       'pause',
       'stop',
       'resume',
-      'remove_pending_item',
-      'clear_pending_queue',
+      'remove_queued_input',
+      'clear_queued_inputs',
       // 写自己刚打的草稿，与 send 同档（不是作答，不需要 approve）
       'draft_set',
     ],
@@ -199,8 +199,8 @@ describe('remoteCommandPolicy — 档位 × 命令 准入表逐格钉住', () =>
       'pause',
       'stop',
       'confirm_answer',
-      'remove_pending_item',
-      'clear_pending_queue',
+      'remove_queued_input',
+      'clear_queued_inputs',
       'draft_set',
     ],
   };

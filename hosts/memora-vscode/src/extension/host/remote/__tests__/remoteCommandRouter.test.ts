@@ -422,7 +422,7 @@ function queuePorts(applied = true, overrides: Partial<RemoteQueuePorts> = {}) {
 describe('routeQueueEdit — 队列编辑路由', () => {
   it('会话不存在 → no_session，且不触达 queueEdit', () => {
     const h = queuePorts();
-    expect(routeQueueEdit({ kind: 'remove_pending_item', index: 0 }, 's-x', h.value)).toEqual({
+    expect(routeQueueEdit({ kind: 'remove_queued_input', index: 0 }, 's-x', h.value)).toEqual({
       ok: false,
       code: 'no_session',
     });
@@ -431,25 +431,25 @@ describe('routeQueueEdit — 队列编辑路由', () => {
 
   // 五相位恒放行：改队列不碰轮次（与 draft_set 同族）
   it.each<RemotePhase>(['idle', 'running', 'waiting-ask', 'waiting-pause', 'confirm-pending'])(
-    'remove_pending_item @ 相位 %s → 放行一次，位置原样交给宿主',
+    'remove_queued_input @ 相位 %s → 放行一次，位置原样交给宿主',
     (phase) => {
       const h = queuePorts(true, { phaseOf: () => phase });
-      expect(routeQueueEdit({ kind: 'remove_pending_item', index: 1 }, 's-a', h.value)).toEqual({
+      expect(routeQueueEdit({ kind: 'remove_queued_input', index: 1 }, 's-a', h.value)).toEqual({
         ok: true,
       });
       expect(h.calls).toEqual([{ sid: 's-a', op: { action: 'remove', index: 1 } }]);
     },
   );
 
-  it('clear_pending_queue → 只带 action，不传 index（清空不接受「清哪几条」）', () => {
+  it('clear_queued_inputs → 只带 action，不传 index（清空不接受「清哪几条」）', () => {
     const h = queuePorts();
-    expect(routeQueueEdit({ kind: 'clear_pending_queue' }, 's-a', h.value)).toEqual({ ok: true });
+    expect(routeQueueEdit({ kind: 'clear_queued_inputs' }, 's-a', h.value)).toEqual({ ok: true });
     expect(h.calls).toEqual([{ sid: 's-a', op: { action: 'clear' } }]);
   });
 
   it('宿主回 false（位置越界）→ stale_phase：手机该重拉快照，不是重发同一帧', () => {
     const h = queuePorts(false);
-    expect(routeQueueEdit({ kind: 'remove_pending_item', index: 5 }, 's-a', h.value)).toEqual({
+    expect(routeQueueEdit({ kind: 'remove_queued_input', index: 5 }, 's-a', h.value)).toEqual({
       ok: false,
       code: 'stale_phase',
     });
@@ -458,7 +458,7 @@ describe('routeQueueEdit — 队列编辑路由', () => {
 
   it('未接线（queueEdit 缺省）→ forbidden，且不假装撤成功', () => {
     const h = queuePorts(true, { queueEdit: undefined });
-    expect(routeQueueEdit({ kind: 'clear_pending_queue' }, 's-a', h.value)).toEqual({
+    expect(routeQueueEdit({ kind: 'clear_queued_inputs' }, 's-a', h.value)).toEqual({
       ok: false,
       code: 'forbidden',
     });

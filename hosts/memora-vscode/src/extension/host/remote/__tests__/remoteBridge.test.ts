@@ -663,8 +663,8 @@ describe('RemoteBridge — 命令（profile 2 只放行 answer）', () => {
       'pause',
       'stop',
       'confirm_answer',
-      'remove_pending_item',
-      'clear_pending_queue',
+      'remove_queued_input',
+      'clear_queued_inputs',
     ]) {
       client.send({ t: 'cmd', ch: 'cmd', rid: `u-${kind}`, sid: 's1', kind, p: {} });
       const err = await client.next<{ t: string; code: string; ch: string }>();
@@ -2617,7 +2617,7 @@ describe('RemoteBridge — 队列编辑（S3）', () => {
     return { client };
   }
 
-  it('remove_pending_item 落 queueEdit（位置原样），并回推该会话', async () => {
+  it('remove_queued_input 落 queueEdit（位置原样），并回推该会话', async () => {
     const calls: Array<{ sid: string; action: string; index?: number }> = [];
     const { ports } = makePorts({
       queueEdit: (sid, op) => {
@@ -2631,7 +2631,7 @@ describe('RemoteBridge — 队列编辑（S3）', () => {
       ch: 'cmd',
       rid: 'q-1',
       sid: 's1',
-      kind: 'remove_pending_item',
+      kind: 'remove_queued_input',
       p: { index: 1 },
     });
     const evt = await client.next<{ t: string }>();
@@ -2639,7 +2639,7 @@ describe('RemoteBridge — 队列编辑（S3）', () => {
     expect(calls).toEqual([{ sid: 's1', action: 'remove', index: 1 }]);
   });
 
-  it('clear_pending_queue → action clear，不带 index', async () => {
+  it('clear_queued_inputs → action clear，不带 index', async () => {
     const calls: Array<{ action: string; index?: number }> = [];
     const { ports } = makePorts({
       queueEdit: (_sid, op) => {
@@ -2648,7 +2648,7 @@ describe('RemoteBridge — 队列编辑（S3）', () => {
       },
     });
     const { client } = await openSub(ports);
-    client.send({ t: 'cmd', ch: 'cmd', rid: 'q-2', sid: 's1', kind: 'clear_pending_queue', p: {} });
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'q-2', sid: 's1', kind: 'clear_queued_inputs', p: {} });
     const evt = await client.next<{ t: string }>();
     expect(evt.t).toBe('evt');
     expect(calls).toEqual([{ action: 'clear', index: undefined }]);
@@ -2662,7 +2662,7 @@ describe('RemoteBridge — 队列编辑（S3）', () => {
       ch: 'cmd',
       rid: 'q-3',
       sid: 's1',
-      kind: 'remove_pending_item',
+      kind: 'remove_queued_input',
       p: { index: 9 },
     });
     const err = await client.next<{ t: string; code: string; rid: string }>();
@@ -2674,7 +2674,7 @@ describe('RemoteBridge — 队列编辑（S3）', () => {
   it('未注入 queueEdit → err forbidden（fail-closed，与 pause 同款）', async () => {
     const { ports } = makePorts();
     const { client } = await openSub(ports);
-    client.send({ t: 'cmd', ch: 'cmd', rid: 'q-4', sid: 's1', kind: 'clear_pending_queue', p: {} });
+    client.send({ t: 'cmd', ch: 'cmd', rid: 'q-4', sid: 's1', kind: 'clear_queued_inputs', p: {} });
     const err = await client.next<{ t: string; code: string }>();
     expect(err.t).toBe('err');
     expect(err.code).toBe('forbidden');
@@ -2688,7 +2688,7 @@ describe('RemoteBridge — 队列编辑（S3）', () => {
       ch: 'cmd',
       rid: 'q-5',
       sid: 's1',
-      kind: 'remove_pending_item',
+      kind: 'remove_queued_input',
       p: { index: 1.5 },
     });
     await client.waitClosed();

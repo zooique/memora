@@ -64,7 +64,7 @@ export type RemoteInputMessage = Extract<WebviewToExtensionMessage, { type: 'inp
  * 相位查表与投递必然指向同一条命令，杜绝「按 send 查表、投递 answer」的错配。
  * 其余命令各有落点：`confirm_answer` 走 `routeConfirmAnswer`（裁决面），
  * `stop` 走 `routeStopCommand`、`interject` 走 `routeInterjectCommand`（运行控制面），
- * `remove_pending_item` / `clear_pending_queue` 走 `routeQueueEdit`（队列编辑面）；
+ * `remove_queued_input` / `clear_queued_inputs` 走 `routeQueueEdit`（队列编辑面）；
  * 只剩 `pause` 未接入（命令面直接回 `forbidden`）。
  */
 export type RemoteInputCommand =
@@ -193,7 +193,7 @@ export interface DraftSetCommand {
 }
 
 /**
- * 排队队列编辑命令（`remove_pending_item` / `clear_pending_queue`，S3 · 2026-12-16）
+ * 排队队列编辑命令（`remove_queued_input` / `clear_queued_inputs`，S3 · 2026-12-16）
  *
  * 与 `stop` 分开：它**不改运行态**（不停轮、不回填输入框），只改「下一次收场要发什么」；
  * 也不走 `handleInput`（队列不是输入消息的落点）。
@@ -202,8 +202,8 @@ export interface DraftSetCommand {
  * `QueuedInputView.id`——那是会话内递增序号，跨设备读到的旧 id 必然错位（S1 已踩过）。
  */
 export type QueueEditCommand =
-  | { readonly kind: 'remove_pending_item'; readonly index: number }
-  | { readonly kind: 'clear_pending_queue' };
+  | { readonly kind: 'remove_queued_input'; readonly index: number }
+  | { readonly kind: 'clear_queued_inputs' };
 
 /** 草稿写入的宿主端口（实现必须就是面板 `composerDrafts.acceptAt`，不另建第二条写链） */
 export interface RemoteDraftPorts {
@@ -285,7 +285,7 @@ export function routeQueueEdit(
   // 未接线：如实拒绝（相位放行过但本窗口没有落点）
   if (!edit) return { ok: false, code: REMOTE_COMMAND_CODES.FORBIDDEN };
   const applied =
-    command.kind === 'clear_pending_queue'
+    command.kind === 'clear_queued_inputs'
       ? edit(sessionId, { action: 'clear' })
       : edit(sessionId, { action: 'remove', index: command.index });
   return applied ? { ok: true } : { ok: false, code: REMOTE_COMMAND_CODES.STALE_PHASE };

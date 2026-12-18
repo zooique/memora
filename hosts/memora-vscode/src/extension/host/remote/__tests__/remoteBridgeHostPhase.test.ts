@@ -147,6 +147,27 @@ describe('remoteBridgeHost · snapshot 带 live 投影（REMOTE-RICH-DELTA-1①�
   });
 });
 
+describe('remoteBridgeHost · snapshot 带待裁决数（快照精确清卡的真源）', () => {
+  it('快照载荷贴 `panel.pendingConfirm(sid).count`，且按 sid 取数', () => {
+    const panel: RemotePanelPort = {
+      ...makePanel(RUNNING, 0),
+      pendingConfirm: (sid: string) => ({ count: sid === 'busy' ? 2 : 0 }),
+    };
+    const ports = createRemoteBridgePorts({
+      panel,
+      store: { listSessions: () => ['busy', 'free'] } as never,
+      log: () => undefined,
+      createSession: async () => false,
+      listRolePacks: () => ({ packs: [] }),
+      workspacePath: '/tmp/memora-test',
+      imageCache: { preload: () => undefined } as never,
+    });
+    expect(ports.snapshot('busy').pendingConfirmCount).toBe(2);
+    // 0 也要显式写（手机靠「读到 0」才清旧审批卡，缺省与「旧宿主无此字段」不可区分）
+    expect(ports.snapshot('free').pendingConfirmCount).toBe(0);
+  });
+});
+
 describe('remoteBridgeHost · stopSession 接线（fail-closed）', () => {
   it('宿主未注入 stopSession → not-here（绝不把「不知道」当「已停」）', async () => {
     const ports = makePorts(IDLE, 0);

@@ -304,6 +304,7 @@
         }
       }
     ],
-    "pendingQueue": []
+    "pendingQueue": [],
+    "pendingConfirmCount": 0
   }
 }

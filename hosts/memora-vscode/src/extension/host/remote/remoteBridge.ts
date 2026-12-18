@@ -5,7 +5,7 @@
  *   - §19.2：桥是**新入口**，真理源是「按 sid 的命令执行面」；桥只写差异段
  *     （传输、按 sid 订阅扇出、rid → 载荷映射），裁决 / 投递 / 投影一律调下游
  *   - §19.3 profile 2（`loopback`）：只绑 `127.0.0.1`、只读 + 可答、**仅开发验证不交付**
- *   - §6.5 / §6.6 / §6.7：封套 19 条、命令九条、快照语义
+ *   - §6.5 / §6.6 / §6.7：封套 19 条、命令十条、快照语义
  *
  * ⚠️ 三条硬约束（§16.4，越界 = 方案作废）——本文件**刻意**没有这些东西：
  *   ① 不调 webview 的 `post()` / 不 import `chatPanel`：所有宿主能力经 `RemoteBridgePorts` 注入；
@@ -27,7 +27,7 @@
  *     `interject`（落运行控制域插话执行面，下一 step 边界消费）与 `draft_set`
  *     （落面板 `composerDrafts.acceptAt`，S2 草稿单写）；
  *     只剩 `pause` 未接入（档位表内允许，但宿主尚无按 sid 的暂停落点）⇒ 回 `forbidden`；
- *     `remove_pending_item` / `clear_pending_queue` 已随 S3 接入（落面板队列特性 `queueOp`，
+ *     `remove_queued_input` / `clear_queued_inputs` 已随 S3 接入（落面板队列特性 `queueOp`，
  *     位置定址、位置越界回 `stale_phase`）；
  *   - 命令执行段本身外置在 `remoteCommandSurface`（本文件只留薄委托与连接态收窄）。
  *   - 会话生命周期：ctl 帧 `session_create`（跨会话，不属 `cmd.kind`）已接入，与 `send` 同档，
@@ -198,7 +198,7 @@ export interface RemoteBridgePorts {
    */
   acceptDraft?: (sessionId: string, text: string, baseRevision: number) => 'ok' | 'conflict';
   /**
-   * 改该会话排队队列（`remove_pending_item` / `clear_pending_queue` 的落点，S3）
+   * 改该会话排队队列（`remove_queued_input` / `clear_queued_inputs` 的落点，S3）
    *
    * 实现必须就是面板队列特性的 `queueOp`（同一位置定址、同一 `syncProjection`），
    * **不另造第二条队列链**；`false` = 位置越界，桥映射为 `stale_phase`。

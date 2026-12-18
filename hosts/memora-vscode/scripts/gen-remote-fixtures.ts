@@ -188,6 +188,8 @@ const QUEUE_SNAPSHOT_INPUT = {
     rounds: [],
     pendingQueue: ['interject-item'],
     queuedInputs: QUEUE_ITEMS,
+    // 待裁决数：正数态由本例锁（0 态由其余快照样本锁，构造点恒写该键）
+    pendingConfirmCount: 2,
   },
 };
 

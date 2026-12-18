@@ -166,7 +166,7 @@ export interface ResumeFrame {
   sid?: string;
 }
 
-/** 业务命令（`kind` 九条复用真值表，不新造动词） */
+/** 业务命令（`kind` 十条复用真值表，不新造动词） */
 export interface CmdFrame {
   t: 'cmd';
   ch: 'cmd';
@@ -186,7 +186,7 @@ export interface SessionListFrame {
 /**
  * 手机直接新建会话（跨会话帧，**不带 `sid`**）
  *
- * 为什么不复用 `cmd.kind` 九条：`cmd` 的定址前提就是 `sid`，而新建会话正是「sid 尚不存在」
+ * 为什么不复用 `cmd.kind` 十条：`cmd` 的定址前提就是 `sid`，而新建会话正是「sid 尚不存在」
  * 的那件事——放进 `cmd` 会让定址判据与业务语义互相矛盾。这跟 `session_list` 同族
  * （跨会话例外），故用 ctl 帧。
  *
@@ -618,7 +618,7 @@ function isSeqNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** `cmd.kind` 是否在真值表的封闭集合内（复用 REMOTE_COMMANDS，不新抄九条） */
+/** `cmd.kind` 是否在真值表的封闭集合内（复用 REMOTE_COMMANDS，不新抄十条） */
 function isRemoteCommand(value: unknown): value is RemoteCommand {
   return typeof value === 'string' && (REMOTE_COMMANDS as readonly string[]).includes(value);
 }
@@ -793,6 +793,19 @@ export interface SnapshotPayload {
    * `baseRevision`，不得自增、不得缺省。
    */
   draft?: { readonly text: string; readonly revision: number };
+  /**
+   * 该会话当前待裁决的审批数（**恒下发**，0 也要写）
+   *
+   * 为什么必须显式写 0：手机此前只能靠「相位是 `settled` / `idle`」反推「不可能还有待裁决」，
+   * 其余相位一律保守留着旧审批卡（否则每次重拉快照都会误清活的卡）。代价是 running / waiting
+   * 相位下已失效的卡要留到用户点它才消失。给了计数才可能「收到 0 才清」——而 0 一旦省略，
+   * 手机无法区分「没有待裁决」与「旧宿主没这个字段」，只能退回保守判据，本字段等于白加。
+   *
+   * 真源 = 宿主 `ConfirmCoordinator.pendingSnapshot().count`（经 `panel.pendingConfirm(sid).count`
+   * 转述），桥不缓存、不自算——与 `BridgeSessionSummary.pendingConfirmCount` 同源不同层：
+   * 那个是列表角标，这个是当前订阅会话的精确态。
+   */
+  pendingConfirmCount?: number;
 }
 
 /**
@@ -832,6 +845,9 @@ export function buildSnapshotFrame(
       ...(snapshot.queuedInputs ? { queuedInputs: snapshot.queuedInputs } : {}),
       // 未发送草稿同理：空草稿整键不写（「有没有草稿」由键在不在表达）
       ...(snapshot.draft ? { draft: snapshot.draft } : {}),
+      // 待裁决审批数：**恒写**（缺省按 0 写），因为手机要靠「读到 0」才敢清旧审批卡——
+      // 省略 0 会让它与「旧宿主没这个键」不可区分，只能退回保守判据，字段失去意义。
+      pendingConfirmCount: snapshot.pendingConfirmCount ?? 0,
     },
   };
 }

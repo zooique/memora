@@ -185,7 +185,7 @@ export interface RemoteBridgeHostDeps {
   interjectSession?: (sessionId: string, text: string) => Promise<RemoteInterjectOutcome>;
 
   /**
-   * 按 sid 改排队队列（`remove_pending_item` / `clear_pending_queue` 的宿主落点，S3）
+   * 按 sid 改排队队列（`remove_queued_input` / `clear_queued_inputs` 的宿主落点，S3）
    *
    * 实现方 = 装配点（extension.ts）转发面板队列特性的 `queueOp`：同一位置定址、
    * 同一 `syncProjection`，不另造队列链。**不进 `RemotePanelPort`** 的理由与
@@ -512,9 +512,14 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
     // 该相位下准入由相位表裁决（`confirm_answer` 可答、`stop` 恒放行、其余按列拒绝）。
     // 折算逻辑收敛到本地 `phaseOfSession`（与 listSessions 在跑集合同源，防两份判据漂移）。
     phaseOf: (sessionId) => phaseOfSession(sessionId),
-    // 快照带 live：流中正文 / 过程事件在手机上可见（§6.4.1 唯一取数口）
-    snapshot: (sessionId) =>
-      panel.projectSession(sessionId, panel.buildLiveTurnFromBuffer(sessionId)),
+    // 快照带 live：流中正文 / 过程事件在手机上可见（§6.4.1 唯一取数口）。
+    // 待裁决数在桥层贴上去（真源仍是 `ConfirmCoordinator`，经 `panel.pendingConfirm` 转述）：
+    // 不塞进 `projectSession` 的返回值——那是 webview 与桥共用的投影，webview 不消费该字段，
+    // 放进去等于让一份「远程专用载荷」污染共用投影。
+    snapshot: (sessionId) => {
+      const projection = panel.projectSession(sessionId, panel.buildLiveTurnFromBuffer(sessionId));
+      return { ...projection, pendingConfirmCount: panel.pendingConfirm(sessionId).count };
+    },
     // 投递：与 webview 同一个入口；失败只记日志（投递可靠性不靠桥重试，靠手机重拉快照）
     deliverInput: (sessionId, input) => {
       void panel.handleInput(input, sessionId).catch((err: unknown) => {

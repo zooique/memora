@@ -14,6 +14,7 @@
     "draft": {
       "text": "还没发的一句",
       "revision": 2
-    }
+    },
+    "pendingConfirmCount": 0
   }
 }

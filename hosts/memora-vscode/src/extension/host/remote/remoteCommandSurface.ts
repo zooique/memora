@@ -160,7 +160,7 @@ export async function executeCommandFrame(
     return;
   }
   // 队列编辑（S3）：改「下一次收场要发什么」，不停轮、不回填、不进 handleInput
-  if (parsed.kind === 'remove_pending_item' || parsed.kind === 'clear_pending_queue') {
+  if (parsed.kind === 'remove_queued_input' || parsed.kind === 'clear_queued_inputs') {
     const decision = routeQueueEdit(parsed, sid, {
       hasSession: deps.hasSession,
       phaseOf: deps.phaseOf,

@@ -3,7 +3,7 @@
  *
  * 设计源：docs/方案-手机远程控制-20261110.md
  *   - §6.1 / §6.5：错误码固定集合（`err.code` 的 `cmd` 侧五码，本文件是它们的唯一常量来源）
- *   - §6.6：上行命令**不新造动词**，直接复用既有 `cmd.kind` 九条
+ *   - §6.6：上行命令**不新造动词**，直接复用既有 `cmd.kind` 十条
  *
  * 为什么要有本文件：桥（L3）需要在**不碰 webview 焦点**的前提下判断「这条命令在这个会话的
  * 这个相位能不能执行」。若判定散落在各命令分支里，同一相位会出现两套措辞、两套取舍
@@ -98,7 +98,8 @@ export type RemotePhase = 'idle' | 'running' | 'waiting-ask' | 'waiting-pause' |
  * 远程命令（本策略表的列坐标）
  *
  * 取自方案 §6.5 的 `cmd.kind`，**不新造动词**（新增命令必须先改该表，再改本表）。
- * 原九条 + 2026-12-16 补登 `draft_set`（草稿单写，方案 §6.6 同步加行）= 十条。
+ * 原九条 + 2026-12-16 补登 `draft_set`（草稿单写，方案 §6.6 同步加行）= 十条；
+ * 2026-12-18 两条队列命令改名为 `queued_input` 词根，条数不变。
  */
 export type RemoteCommand =
   | 'send'
@@ -108,8 +109,8 @@ export type RemoteCommand =
   | 'pause'
   | 'stop'
   | 'confirm_answer'
-  | 'remove_pending_item'
-  | 'clear_pending_queue'
+  | 'remove_queued_input'
+  | 'clear_queued_inputs'
   | 'draft_set';
 
 /** 单格判定结果：准入，或带固定错误码的拒绝 */
@@ -143,7 +144,7 @@ function reject(code: RemoteCommandCode): RemoteCommandDecision {
  *   已暂停（`waiting-pause`）重复请求 = 目标态已达成，幂等放行；`idle` 无轮可暂停 ⇒ `stale_phase`。
  * - `stop`：**恒放行**——安全出口，必须任何相位都能按下去；且停止本身就是幂等的。
  * - `confirm_answer`：仅 `confirm-pending`；其余相位没有待裁决项 ⇒ `stale_phase`。
- * - `remove_pending_item` / `clear_pending_queue`：编辑的是宿主下一轮排队队列
+ * - `remove_queued_input` / `clear_queued_inputs`：编辑的是宿主下一轮排队队列
  *   （`queuedInputs`，不是内核插话队列 `pendingQueue`），与相位无关（清空空队列是 no-op），**恒放行**。
  * - `draft_set`：写的是**未发送草稿**（输入框里还没发出去的字），与轮次相位无关——
  *   idle 时打字、running 时打字都是同一件事，故**恒放行**（与队列编辑同格）。
@@ -201,14 +202,14 @@ const TABLE: Readonly<Record<RemoteCommand, Readonly<Record<RemotePhase, RemoteC
       'waiting-pause': reject(REMOTE_COMMAND_CODES.STALE_PHASE),
       'confirm-pending': ALLOW,
     },
-    remove_pending_item: {
+    remove_queued_input: {
       idle: ALLOW,
       running: ALLOW,
       'waiting-ask': ALLOW,
       'waiting-pause': ALLOW,
       'confirm-pending': ALLOW,
     },
-    clear_pending_queue: {
+    clear_queued_inputs: {
       idle: ALLOW,
       running: ALLOW,
       'waiting-ask': ALLOW,
@@ -234,17 +235,17 @@ export const REMOTE_COMMANDS: readonly RemoteCommand[] = [
   'stop',
   'confirm_answer',
   /**
-   * ⚠️ **同名异物**（`REMOTE-DUP-CHANNEL-CMD-1`）：本命令编辑的是**宿主会话级排队队列**
-   * （等下一条消息发出去的那批，对应 webview 侧的 `queued_input` 家族）；而 webview 协议里
-   * 同名的 `remove_pending_item` 编辑的是**内核 interject 队列**（插进当前正在跑的这轮）。
-   * 两者通道不同、落地符号不同（这里走 `CommandSurfaceDeps.queueEdit` 端口，那边调
-   * `agent.removePendingInterject`），故不串线；但名字一样会误导人——由
-   * `queueCommandNamingGuard.test.ts` 钉住「同名但接的是不同下游」这条事实。
-   * 要改名得连手机 fixture 一起换代，故暂留，见台账同 ID 条目。
+   * 编辑的是**宿主会话级排队队列**（等下一条消息发出去的那批，对应 webview 侧的
+   * `queued_input` 家族），不是内核 interject 队列（插进当前正在跑的这轮）。
+   *
+   * 旧名 `remove_pending_item` / `clear_pending_queue` 与 webview 协议里编辑内核插话队列的
+   * 同名命令撞车（两个通道、两个下游：这里落 `CommandSurfaceDeps.queueEdit`，那边调
+   * `agent.removePendingInterject`）。2026-12-18 随 `pendingConfirmCount` 同批换代换成
+   * `queued_input` 词根，旧名不再接受——手机与宿主同版本内闭环，不停留兼容期。
    */
-  'remove_pending_item',
-  /** ⚠️ 同上方 `remove_pending_item` 的同名异物说明：本命令清的是宿主排队区，不是内核 interject 队列 */
-  'clear_pending_queue',
+  'remove_queued_input',
+  /** 清空宿主排队区（同上方 `remove_queued_input` 的通道说明） */
+  'clear_queued_inputs',
   'draft_set',
 ];
 
@@ -278,7 +279,7 @@ export function evaluateRemoteCommand(
  *   - `observe`：看会话列表 / 轮次 / 状态——**不含任何命令**（只读即无写入口径）；
  *   - `send`：发消息、插话、暂停/停止，以及同属「执行控制面」的 `resume`
  *     （只给 `pause` 不给 `resume` 会让设备卡在暂停态，故二者同档）与下一轮排队队列编辑
- *     （`remove_pending_item` / `clear_pending_queue` 改的是自己刚发的内容），
+ *     （`remove_queued_input` / `clear_queued_inputs` 改的是自己刚发的内容），
  *     以及 `draft_set`（写的是自己正在打的草稿，同属「自己刚写的内容」）；
  *     ——这三条都没有跨用户 / 跨会话副作用，`observe` 档看都不该看，`send` 档即可写。
  *   - `approve`：在 `send` 全集之上，额外允许 `answer`（答 ask）与 `confirm_answer`
@@ -295,8 +296,8 @@ const TIER_ADDITIONS: Readonly<Record<RemoteDeviceTier, readonly RemoteCommand[]
     'pause',
     'stop',
     'resume',
-    'remove_pending_item',
-    'clear_pending_queue',
+    'remove_queued_input',
+    'clear_queued_inputs',
     'draft_set',
   ],
   approve: ['answer', 'confirm_answer'],
@@ -332,7 +333,7 @@ export function evaluateTierGate(
 }
 
 /**
- * 「新建会话」的档位门（ctl 帧 `session_create`，不属 `cmd.kind` 九条）
+ * 「新建会话」的档位门（ctl 帧 `session_create`，不属 `cmd.kind` 十条）
  *
  * 判据 = **与 `send` 同档**：能发消息的档位才有理由开新会话，`observe` 只读档不给写入口。
  * 刻意复用 `evaluateTierGate(tier, 'send')` 而不是另写一份档位判定——否则「send 档有哪些能力」

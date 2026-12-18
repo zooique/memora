@@ -140,14 +140,14 @@ export function parseCommand(kind: RemoteCommand, payload: unknown): ParsedComma
         ? 'malformed'
         : { kind: 'draft_set', text: draft.text, baseRevision: draft.baseRevision };
     }
-    case 'remove_pending_item': {
+    case 'remove_queued_input': {
       const index = readQueueIndex(payload);
-      // 缺 index / 类型错 ⇒ 写坏（不是「撤全部」：那条路是 clear_pending_queue）
-      return index === undefined ? 'malformed' : { kind: 'remove_pending_item', index };
+      // 缺 index / 类型错 ⇒ 写坏（不是「撤全部」：那条路是 clear_queued_inputs）
+      return index === undefined ? 'malformed' : { kind: 'remove_queued_input', index };
     }
-    case 'clear_pending_queue':
+    case 'clear_queued_inputs':
       // 清空无业务载荷：p 一律忽略（不让手机用载荷表达「清哪几条」）
-      return { kind: 'clear_pending_queue' };
+      return { kind: 'clear_queued_inputs' };
     default:
       // 只剩 `pause`：真值表放行，但宿主尚无按 sid 的暂停落点，故未接入
       return undefined;

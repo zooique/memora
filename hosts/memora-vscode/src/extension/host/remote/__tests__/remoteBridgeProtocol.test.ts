@@ -1,7 +1,7 @@
 /**
  * 远程桥协议单测 —— 封套白名单 / 上行帧解析 / 下行序列化
  *
- * 判据来源：docs/方案-手机远程控制-20261110.md §6.1（字段）、§6.5（27 条封套）、§6.6（命令九条）
+ * 判据来源：docs/方案-手机远程控制-20261110.md §6.1（字段）、§6.5（27 条封套）、§6.6（命令十条）
  */
 import { describe, expect, it } from 'vitest';
 import { REMOTE_COMMANDS } from '../remoteCommandPolicy.js';
@@ -114,7 +114,7 @@ describe('remoteBridgeProtocol — 上行帧解析', () => {
     expect(parseBridgeFrame(JSON.stringify({ t: 'resume', upSeq: 1 })).ok).toBe(false);
   });
 
-  it('cmd：ch 必须为 cmd、rid / sid 必填、kind 必须落在真值表九条内', () => {
+  it('cmd：ch 必须为 cmd、rid / sid 必填、kind 必须落在真值表十条内', () => {
     const base = { t: 'cmd', ch: 'cmd', rid: 'u-1', sid: 's1' };
     for (const kind of REMOTE_COMMANDS) {
       expect(parseBridgeFrame(JSON.stringify({ ...base, kind })).ok).toBe(true);
@@ -623,6 +623,28 @@ describe('remoteBridgeProtocol — 下行序列化', () => {
     expect(() => buildDraftDeltaFrame('s-1', 1, { text: 'x', revision: 1.5 })).toThrow();
     expect(() => buildDraftDeltaFrame('', 1, { text: 'x', revision: 0 })).toThrow();
     expect(() => buildDraftDeltaFrame('s-1', 0, { text: 'x', revision: 0 })).toThrow();
+  });
+
+  it('待裁决审批数：缺省写 0（不能省略），有值原样透出', () => {
+    const base = {
+      state: { phase: 'idle' },
+      rounds: [{ id: 'r1' }],
+      pendingQueue: [],
+    } as unknown as SnapshotPayload;
+
+    // ① 缺省 ⇒ 写 0，**不是**省略键：手机要靠「读到 0」才敢清旧审批卡，
+    //    省略后它与「旧宿主没这个字段」不可区分，只能退回保守判据
+    const none = JSON.parse(serializeBridgeFrame(buildSnapshotFrame('s', base))) as {
+      p: Record<string, unknown>;
+    };
+    expect(none.p.pendingConfirmCount).toBe(0);
+
+    // ② 有待裁决 ⇒ 原样透出（真源在 ConfirmCoordinator，桥只转述）
+    const waiting = { ...base, pendingConfirmCount: 2 } as SnapshotPayload;
+    const shown = JSON.parse(serializeBridgeFrame(buildSnapshotFrame('s', waiting))) as {
+      p: Record<string, unknown>;
+    };
+    expect(shown.p.pendingConfirmCount).toBe(2);
   });
 
   it('快照随帧下发每轮派发记录（dispatchedTo）：过程事件明细被关闭时也保留', () => {
