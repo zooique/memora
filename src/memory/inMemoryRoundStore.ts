@@ -141,11 +141,11 @@ export class InMemoryRoundStore implements IRoundStore {
   /**
    * 列出指定日期最近未完成（pending/error）的崩溃残留轮（step 原子落盘）。
    *
-   * 崩溃发生在 appendAssistant 前时，该轮未收场、未登记会话、orphan 但可能有已落盘
-   * processEvents（step 检查点）。宿主重启后经此口「找到」中断轮，再调收场方法
-   * （MessageHistory.appendInterrupted）**升级为正常 stop turn**（非半成品草稿）。
-   * 只读、不改写、不登记会话；升级完成（已登记会话且收场）前为打捞窗口内中间态，
-   * 超龄仍未升级的中断轮由 GC 回收（默认 24h 存活保护覆盖打捞窗口，不误回收）。
+   * 崩溃发生在 appendAssistant 前时，该轮未收场但**已被会话 roundIds 引用**（ADR-044 建轮即
+   * 登记），可能已有落盘 processEvents（step 检查点）。宿主重启后经此口「找到」中断轮，再调
+   * 收场方法（MessageHistory.appendInterrupted）**升级为正常 stop turn**（非半成品草稿）。
+   * 只读、不改写、不动会话引用；收场前是打捞窗口内的中间态。⚠️ 它**不是孤儿**：仍被会话
+   * 引用 ⇒ `listOrphaned` / GC 不回收它，只有会话被删（引用归零）后才进入清扫面。
    *
    * @param date - YYYY-MM-DD **本地日期**（与会话 ID 日期同口径）：按本地日区间
    *   `[D 00:00, D+1 00:00)` 换算 UTC 后比较 createdAt——判据单点 = `isWithinLocalDay`，

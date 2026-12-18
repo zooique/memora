@@ -2342,7 +2342,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    *   once-guard（_salvageUpgraded）+ 内核 appendInterrupted 防重 → 升级轮不二次登记、不被
    *   _viewEpoch 折叠重建回放与崩溃恢复重复投递；升级后轮 complete，
    *   GC 按普通 turn 生命周期处理（随会话删除）。
-   * 失败降级：打捞/升级失败仅记日志，不阻断历史回放；未升级轮保持 pending，由 GC 兜底回收。
+   * 失败降级：打捞/升级失败仅记日志，不阻断历史回放；未升级轮保持 pending——它仍被会话 roundIds 引用，GC 只回收无引用孤儿，故要等该会话下次打开再收场。
    */
   private async upgradeInterruptedRounds(): Promise<void> {
     if (this._salvageUpgraded) return;
@@ -2360,7 +2360,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       });
       if (upgraded > 0) console.info(`Memora 已恢复 ${upgraded} 个中断轮为普通会话回合`);
     } catch (err) {
-      console.warn('Memora 中断轮升级恢复失败（不影响历史回放；未恢复轮由 GC 兜底）', err);
+      console.warn('Memora 中断轮升级恢复失败（不影响历史回放；未恢复轮待该会话下次打开再收场）', err);
     }
   }
 

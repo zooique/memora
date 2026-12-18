@@ -756,7 +756,9 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 仍能看到它；其过程可能已由 step 原子检查点落盘到 pending Round——重启后经此只读口
    * 「找到」，再由宿主收场方法（chatPanel.upgradeInterruptedRounds → 内核
    * MessageHistory.appendInterrupted）**升级为正常 stop turn**（非半成品草稿）。
-   * 只读、不登记会话、不改写；超龄未升级的中断轮仍由 sweepOrphans 回收（默认 24h 存活保护）。
+   * 只读、不登记会话、不改写；⚠️ 残留轮**不是孤儿**——它已随建轮登记进会话 `roundIds`
+   * （ADR-044），故 `sweepOrphans` / GC 不回收它，要等该会话下次打开才收场，会话被删后
+   * 才进入清扫面（默认 24h 存活保护）。
    *
    * @param date - YYYY-MM-DD **本地日期**（与会话 ID 日期同口径）：按本地日区间
    *   `[D 00:00, D+1 00:00)` 换算 UTC 后比较 createdAt——判据单点 = 内核 `isWithinLocalDay`

@@ -2379,27 +2379,6 @@ describe('consumeFlow 过程事件按 turn roundId 分组落盘（2026-09-02）'
 });
 
 describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，2026-09-09）', () => {
-  /** 种子「崩溃残局」轮：pending + 宿主已落盘的 processEvents */
-  function seedInterruptedRound(
-    roundStore: WorkspaceRoundStore,
-    id: string,
-    createdAt: string,
-    processEvents: ProcessEvent[],
-  ): void {
-    roundStore.save({
-      id,
-      userMessage: {
-        id: `msg-${id}-user`,
-        role: 'user',
-        content: '帮我梳理架构',
-        timestamp: createdAt,
-      },
-      status: 'pending',
-      createdAt,
-      processEvents,
-    } as Round);
-  }
-
   /** 构造打捞升级环境：真实 Workspace 存储 + 注入带 agentHistory 的 Agent 桩 */
   function setupSalvage(options?: { seedSession?: boolean }): {
     store: WorkspaceSessionStore;
@@ -2407,6 +2386,7 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
     provider: MemoraChatViewProvider;
     appendInterrupted: ReturnType<typeof vi.fn>;
     sessionId: string;
+    seedRound: (id: string, createdAt: string, processEvents: ProcessEvent[]) => void;
   } {
     const dir = makeTempDir('memora-salvage-');
     const roundStore = new WorkspaceRoundStore(dir);
@@ -2452,7 +2432,29 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
     } as unknown as Agent;
     (provider as unknown as { _agent: Agent })._agent = agent;
 
-    return { store, roundStore, provider, appendInterrupted, sessionId };
+    /**
+     * 种子「崩溃残局」轮：pending + 宿主已落盘的 processEvents，**并登记进会话 roundIds**。
+     * 建轮即登记是生产语义（ADR-044：`registerRoundInSession` 先于执行）——漏掉这一步的夹具
+     * 造的是「轮存在但没有任何会话引用」的非法状态，而打捞面按会话 `roundIds` 钉归属（见
+     * `interruptedSalvage.roundIds`），非法夹具会让打捞口看起来「不收轮」。
+     */
+    const seedRound = (id: string, createdAt: string, processEvents: ProcessEvent[]): void => {
+      roundStore.save({
+        id,
+        userMessage: {
+          id: `msg-${id}-user`,
+          role: 'user',
+          content: '帮我梳理架构',
+          timestamp: createdAt,
+        },
+        status: 'pending',
+        createdAt,
+        processEvents,
+      } as Round);
+      store.appendRoundId(sessionId, id);
+    };
+
+    return { store, roundStore, provider, appendInterrupted, sessionId, seedRound };
   }
 
   /** 反射调私有打捞方法 */
@@ -2463,14 +2465,14 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
   }
 
   it('打捞当前会话日期内中断轮 → 按 createdAt 升序升级：narrate 文本拼接传给内核收场', async () => {
-    const { roundStore, provider, appendInterrupted } = setupSalvage();
+    const { seedRound, provider, appendInterrupted } = setupSalvage();
     const tBase = `${todayDate()}T10:00:00.000Z`;
     // 两个中断轮（不同 createdAt，processEvents 含多段 narrate）
-    seedInterruptedRound(roundStore, 'round-a', `${todayDate()}T11:00:00.000Z`, [
+    seedRound('round-a', `${todayDate()}T11:00:00.000Z`, [
       { type: 'narrate', seq: 1, ts: tBase, payload: { content: '第一段' } },
       { type: 'narrate', seq: 2, ts: tBase, payload: { content: '第二段' } },
     ]);
-    seedInterruptedRound(roundStore, 'round-b', `${todayDate()}T12:00:00.000Z`, [
+    seedRound('round-b', `${todayDate()}T12:00:00.000Z`, [
       { type: 'narrate', seq: 1, ts: tBase, payload: { content: 'B段' } },
     ]);
 
@@ -2487,8 +2489,8 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
   });
 
   it('工具阶段崩溃（无 narrate）→ content 传空串，交由内核按 stop 语义收场（§一·五）', async () => {
-    const { roundStore, provider, appendInterrupted } = setupSalvage();
-    seedInterruptedRound(roundStore, 'round-tool', `${todayDate()}T11:00:00.000Z`, [
+    const { seedRound, provider, appendInterrupted } = setupSalvage();
+    seedRound('round-tool', `${todayDate()}T11:00:00.000Z`, [
       {
         type: 'tool_start',
         seq: 1,
@@ -2504,8 +2506,8 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
   });
 
   it('once-guard：第二次调用不再重复升级（T3 不双重复放底座）', async () => {
-    const { roundStore, provider, appendInterrupted } = setupSalvage();
-    seedInterruptedRound(roundStore, 'round-a', `${todayDate()}T11:00:00.000Z`, [
+    const { seedRound, provider, appendInterrupted } = setupSalvage();
+    seedRound('round-a', `${todayDate()}T11:00:00.000Z`, [
       { type: 'narrate', seq: 1, ts: `${todayDate()}T10:00:00.000Z`, payload: { content: 'A' } },
     ]);
 
@@ -2514,6 +2516,39 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
 
     expect(appendInterrupted).toHaveBeenCalledTimes(1);
     expect((provider as unknown as { _salvageUpgraded: boolean })._salvageUpgraded).toBe(true);
+  });
+
+  it('别会话的当天残留轮不被本会话收场（归属由 roundIds 钉住）', async () => {
+    const { store, roundStore, provider, appendInterrupted, sessionId } = setupSalvage();
+    // 同一个本地日、同样 pending，但只挂在另一个会话上
+    const other = `${todayDate()}-other`;
+    store.updateSessionMeta(other, { autoName: '别的会话', displayName: '别的会话' });
+    roundStore.save({
+      id: 'round-other',
+      userMessage: {
+        id: 'msg-round-other-user',
+        role: 'user',
+        content: '别的会话的消息',
+        timestamp: `${todayDate()}T11:30:00.000Z`,
+      },
+      status: 'pending',
+      createdAt: `${todayDate()}T11:30:00.000Z`,
+      processEvents: [
+        {
+          type: 'narrate',
+          seq: 1,
+          ts: `${todayDate()}T11:30:01.000Z`,
+          payload: { content: '别人的' },
+        },
+      ],
+    } as Round);
+    store.appendRoundId(other, 'round-other');
+
+    await upgrade(provider);
+
+    // 越界收场会把别会话的中断回执写进对方历史，正是旧实现（无 roundIds）的行为
+    expect(appendInterrupted).not.toHaveBeenCalled();
+    expect(store.getRoundIds(sessionId)).toHaveLength(0);
   });
 
   it('无中断轮 → 不调内核收场，但 guard 置位（之后不再空扫）', async () => {
