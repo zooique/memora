@@ -653,6 +653,8 @@ const BASELINE_TEXT: readonly string[] = [
   'stepContainerFor',
   'stepGroup',
   'stepIndex',
+  // 2026-12-18 补基线（step_limit 专用文案批）：手机侧函数名，台账 DELIVERY-COMPLETE-1 引用
+  'stepLimitNotice',
   'stepLogLenBefore',
   // P1 双轨设施：step 阵营合法词（按 loop 迭代归属，非任务表语义），2026-10-06 补基线
   'stepOutcomes',
