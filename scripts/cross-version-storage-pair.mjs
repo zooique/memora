@@ -10,8 +10,11 @@
  *
  *   新写→新读 / 新写→旧读 / 旧写→旧读 / 旧写→新读
  *
- * 覆盖面：记忆库 `memories.json` 与轮文件 `rounds/*.json` + `rounds/index.json`。
- * **不覆盖** session 落盘面（消息追加 / meta 防抖 / 跨进程锁），那需要单独一轮。
+ * 覆盖面：记忆库 `memories.json` 与轮文件 `rounds/*.json` + `rounds/index.json`
+ * + 会话落盘面（`sessions/*.json` 属性的 meta / displayName / lastActiveAt 与
+ * `*.rounds` journal；`STORAGE-FORWARD-WRITE-1` 2026-12-18 纳入）。
+ * **不覆盖**消息体（RoundStore 之外的运行时拼装）、meta 跨进程防抖时序、跨进程写锁
+ * （后两者需要双进程并发，单进程对拍无从观测）。
  *
  * 用法：
  *   node scripts/cross-version-storage-pair.mjs [--tag vscode@0.15.1] [--keep]
@@ -49,6 +52,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { WorkspaceStorage } from '../workspaceStorage.js';
 import { WorkspaceRoundStore } from '../workspaceRoundStore.js';
+import { WorkspaceSessionStore } from '../sessionStore.js';
 
 const ROLE = process.env.PAIR_ROLE ?? 'write';
 const DIR = process.env.PAIR_DIR as string;
@@ -85,7 +89,7 @@ function makeRound() {
 }
 
 describe(\`存储跨版本对拍（\${ROLE}）\`, () => {
-  it('写侧落盘 / 读侧取值', () => {
+  it('写侧落盘 / 读侧取值', async () => {
     mkdirSync(WS, { recursive: true });
     const storage = new WorkspaceStorage(WS);
     const rounds = new WorkspaceRoundStore(WS);
@@ -93,11 +97,28 @@ describe(\`存储跨版本对拍（\${ROLE}）\`, () => {
     storage.load();
     rounds.load();
 
+    // 会话落盘面固定 id（每个对拍目录独立 WS，互不串扰）
+    const sid = '2026-12-17-pair-s';
     if (ROLE === 'write') {
       storage.upsert(makeMemory() as never);
       rounds.save(makeRound() as never);
       expect(storage.getById('rule:pair')?.content).toContain('跨版本读写必须保住正文');
       expect(rounds.getById('round-pair-1')?.status).toBe('complete');
+
+      // ── 会话落盘面写（STORAGE-FORWARD-WRITE-1 纳入对拍）──
+      const sessionStore = new WorkspaceSessionStore(WS);
+      sessionStore.load();
+      sessionStore.createSession({
+        sessionId: sid,
+        updatedAt: '2026-12-17T03:00:00.000Z',
+        messageCount: 0,
+      });
+      sessionStore.appendRoundId(sid, 'pair-r-1');
+      sessionStore.appendRoundId(sid, 'pair-r-2');
+      sessionStore.setSessionTitle(sid, '对拍会话');
+      sessionStore.setLastActiveSession(sid);
+      // 防抖 meta 写排空后再交棒读侧，否则读侧可能看到半截属性
+      await sessionStore.waitForPendingMetaWrites();
     } else {
       const mem = storage.getById('rule:pair');
       expect(mem?.content).toContain('跨版本读写必须保住正文');
@@ -106,6 +127,18 @@ describe(\`存储跨版本对拍（\${ROLE}）\`, () => {
       expect(round?.status).toBe('complete');
       expect(round?.userMessage?.content).toBe('跨版本对拍的问题');
       expect(round?.evidence?.[0]?.type).toBe('output_truncated');
+
+      // ── 会话落盘面读（新进程加载，in-memory 为空 ⇒ 全部走盘上真源）──
+      const sessionStore = new WorkspaceSessionStore(WS);
+      sessionStore.load();
+      const meta = sessionStore.getSessionMeta(sid);
+      expect(meta?.displayName).toBe('对拍会话');
+      // 消息计数 = roundIds.length * 2（两代 deriveMessageCount 同口径）
+      expect(meta?.messageCount).toBe(4);
+      expect(sessionStore.getRoundIds(sid)).toEqual(['pair-r-1', 'pair-r-2']);
+      // 停留时刻（lastActiveAt）与会话枚举同为盘上属性面
+      expect(sessionStore.getInitialSessionId()).toBe(sid);
+      expect(sessionStore.listSessions()).toContain(sid);
     }
   });
 });
@@ -186,7 +219,9 @@ try {
     }
   }
 
-  console.log(`\n覆盖面：memories.json / rounds（不含 sessions）；tag=${TAG}`);
+  console.log(
+    `\n覆盖面：memories.json / rounds / sessions（属性 + journal，不含跨进程锁）；tag=${TAG}`,
+  );
   if (failed > 0) {
     console.error(`四向中 ${failed} 向失败`);
     process.exitCode = 1;
