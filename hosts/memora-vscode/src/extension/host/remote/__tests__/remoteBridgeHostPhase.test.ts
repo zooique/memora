@@ -168,6 +168,55 @@ describe('remoteBridgeHost · snapshot 带待裁决数（快照精确清卡的�
   });
 });
 
+describe('remoteBridgeHost · listSessions 行带待裁决数（列表清卡证据的真源）', () => {
+  /** 只补本用例消费面的 store 读口；assistantSid 缺省 ⇒ 派发清单分支不进，无需 listSessions */
+  function makeListPorts(pendingOf: (sid: string) => number) {
+    return createRemoteBridgePorts({
+      panel: {
+        ...makePanel(IDLE, 0),
+        pendingConfirm: (sid: string) => ({ count: pendingOf(sid) }),
+      },
+      store: {
+        listSessionMetas: () => [
+          { sessionId: 'busy', updatedAt: '2026-12-18T01:00:00.000Z', messageCount: 1 },
+          { sessionId: 'free', updatedAt: '2026-12-18T00:00:00.000Z', messageCount: 1 },
+        ],
+        getRoundIds: () => [],
+        listArchivedIds: () => [],
+        getSessionMeta: () => undefined,
+      } as never,
+      log: () => undefined,
+      createSession: async () => false,
+      listRolePacks: () => ({ packs: [] }),
+      workspacePath: '/tmp/memora-test',
+      imageCache: { preload: () => undefined } as never,
+    });
+  }
+
+  it('列表行恒写 pendingConfirmCount，**含 0**（与快照同口径，判据独立手写期望）', () => {
+    const ports = makeListPorts((sid) => (sid === 'busy' ? 2 : 0));
+    const rows = ports.listSessions().sessions as ReadonlyArray<{
+      sessionId: string;
+      pendingConfirmCount?: number;
+    }>;
+    expect(rows.find((r) => r.sessionId === 'busy')?.pendingConfirmCount).toBe(2);
+    // 0 不许省略：手机靠「读到 0」清 PC 端已裁决的旧审批卡，省略=与旧宿主不可区分
+    expect(rows.find((r) => r.sessionId === 'free')?.pendingConfirmCount).toBe(0);
+  });
+
+  it('按 sid 逐行取数，不共用一个计数', () => {
+    const ports = makeListPorts((sid) => (sid === 'busy' ? 1 : 0));
+    const rows = ports.listSessions().sessions as ReadonlyArray<{
+      sessionId: string;
+      pendingConfirmCount?: number;
+    }>;
+    expect(rows.map((r) => [r.sessionId, r.pendingConfirmCount])).toEqual([
+      ['busy', 1],
+      ['free', 0],
+    ]);
+  });
+});
+
 describe('remoteBridgeHost · stopSession 接线（fail-closed）', () => {
   it('宿主未注入 stopSession → not-here（绝不把「不知道」当「已停」）', async () => {
     const ports = makePorts(IDLE, 0);

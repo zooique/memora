@@ -448,11 +448,14 @@ export function createRemoteBridgePorts(deps: RemoteBridgeHostDeps): RemoteBridg
         makeLastRoundStatusReader(deps.roundStore),
         assistantSid,
       );
-      // 待审批数：主页角标的唯一来源（真源在确认协调器，此处只做逐条转述）
-      const sessions = message.sessions.map((session) => {
-        const pending = panel.pendingConfirm(session.sessionId).count;
-        return pending > 0 ? { ...session, pendingConfirmCount: pending } : session;
-      });
+      // 待审批数：主页角标的唯一来源（真源在确认协调器，此处只做逐条转述）。
+      // 恒写（含 0）：0 是「PC 端已裁决、待裁决清空」的显式证据，手机靠「读到 0」清旧
+      // 审批卡；0 一旦省略就与「旧宿主没这个字段」不可区分，清卡分支永不触发
+      // （与快照 pendingConfirmCount 同一理由，两层发射口径必须一致）。
+      const sessions = message.sessions.map((session) => ({
+        ...session,
+        pendingConfirmCount: panel.pendingConfirm(session.sessionId).count,
+      }));
       // 宝派发的会话清单：复用 `collectDispatchedSessions`（与 PC `session_activity` 同一判据
       // `Round.dispatchedBy.from === 助手会话`）。桥层不持本进程创建者账本 ⇒ `childrenOf` 传空，
       // 只做「轮次反查」——落盘 `dispatchedBy` 即归属真源，重启后也准（账本只影响首轮未落盘的实时性）。

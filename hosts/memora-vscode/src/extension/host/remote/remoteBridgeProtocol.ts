@@ -96,10 +96,12 @@ export interface BridgeSessionSummary {
   origin?: 'user' | 'hosted';
   lastOutcome?: 'completed' | 'interrupted' | 'unsettled';
   /**
-   * 该会话当前待裁决的审批数（可选；0 时省略）
+   * 该会话当前待裁决的审批数（可选 = **旧宿主可以没这个字段**；新宿主**恒写，含 0**）
    *
    * 为什么放进列表：手机主页要在**不订阅每个会话**的前提下显示「待审批」角标。
    * 真源 = 宿主的 `ConfirmCoordinator.pendingSnapshot().count`，列表只转述，不缓存。
+   * 0 也要显式写：它是「待裁决已清空」的清卡证据，省略就与旧宿主不可区分——与
+   * `SnapshotPayload.pendingConfirmCount` 同口径（恒写含 0）。
    */
   pendingConfirmCount?: number;
   /**
@@ -802,8 +804,9 @@ export interface SnapshotPayload {
    * 手机无法区分「没有待裁决」与「旧宿主没这个字段」，只能退回保守判据，本字段等于白加。
    *
    * 真源 = 宿主 `ConfirmCoordinator.pendingSnapshot().count`（经 `panel.pendingConfirm(sid).count`
-   * 转述），桥不缓存、不自算——与 `BridgeSessionSummary.pendingConfirmCount` 同源不同层：
-   * 那个是列表角标，这个是当前订阅会话的精确态。
+   * 转述），桥不缓存、不自算——与 `BridgeSessionSummary.pendingConfirmCount` 同源**同口径**
+   * （两层都恒写含 0，省略=旧宿主）、不同层：那个是列表行的角标 + 清卡证据，这个是当前订阅
+   * 会话的精确态。
    */
   pendingConfirmCount?: number;
 }
