@@ -403,12 +403,14 @@ describe('接线守卫：extension.ts 两处注入不得丢失（该文件零测
   const extensionSrc = readFileSync(join(HOST_ROOT, 'src', 'extension', 'extension.ts'), 'utf8');
 
   it('装配前按会话读回名字并注入 activeRolePack（缺了 = 只写不读，重启即回兜底包）', () => {
-    expect(extensionSrc).toContain(
-      'options.activeRolePack = readSessionRolePackName(deps.sessionStore, sessionId)',
+    // 行首锚定（含行注释变异）：子串匹配曾被 `// options.activeRolePack = ...` 绕过——
+    // 注释掉整行守卫仍绿，属假阴性（2026-12-18 补变异时实测暴露）
+    expect(extensionSrc).toMatch(
+      /^\s*options\.activeRolePack = readSessionRolePackName\(deps\.sessionStore, sessionId\);/m,
     );
   });
 
   it('设置面板拿到会话存储（缺了 = 切换只改内存，重启丢失）', () => {
-    expect(extensionSrc).toContain('settingsProvider.setSessionStore(sessionStore)');
+    expect(extensionSrc).toMatch(/^\s*settingsProvider\.setSessionStore\(sessionStore\);/m);
   });
 });
