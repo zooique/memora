@@ -20,6 +20,36 @@ import { randomUUID } from 'node:crypto';
 import { open, rename, unlink } from 'node:fs/promises';
 
 /**
+ * rename 的可重试错误码
+ *
+ * Windows 上目标文件被索引器 / 杀软 / 编辑器短暂持有句柄时，rename 会瞬时抛这三个码；
+ * 隔几十毫秒重试即可成功。判据只认「瞬时占用」，不含 EXDEV（跨设备是布局错误，重试无意义）
+ * 与 ENOENT（目标目录被删，同样不该靠重试掩盖）。
+ */
+const RENAME_TRANSIENT_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+/** 重试退避（毫秒）：累计约 0.5s，覆盖不住就认失败，交给调用方报错 */
+const RENAME_RETRY_DELAYS_MS = [20, 50, 130, 300];
+
+function isTransientRenameError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === 'string' && RENAME_TRANSIENT_CODES.has(code);
+}
+
+/** 把临时文件改名到目标路径；瞬时占用按退避重试，其余错误原样抛出 */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (err) {
+      if (!isTransientRenameError(err) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+/**
  * 原子写入文本文件（UTF-8）
  *
  * @param filePath - 目标文件绝对路径（其所在目录须已存在）
@@ -35,7 +65,7 @@ export async function atomicWriteFile(filePath: string, content: string): Promis
     await handle.sync();
     await handle.close();
     handle = undefined;
-    await rename(tmpPath, filePath);
+    await renameWithRetry(tmpPath, filePath);
   } catch (err) {
     await handle?.close().catch(() => undefined);
     await unlink(tmpPath).catch(() => undefined);
