@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 跨重启恢复 e2e（真杀进程，非优雅退出）
  *
  * 为什么必须单独存在：既有用例（`chatPanelHistory.test`）用 mock store 验了「打捞→升级」
@@ -203,7 +203,7 @@ describe('跨重启恢复：真杀进程 → 重启打捞 → 升级为正常 st
   it('重启后按会话日期打捞到该轮，且叙述派生走 shared 单点', () => {
     const roundStore = new WorkspaceRoundStore(ws);
     roundStore.load();
-    // 喂轮自己 createdAt 的**本地日期**（formatDateKey）——与生产宿主传的 sessionDate
+    // 喂轮自己 createdAt 的**本地日期**（formatDateKey）——与生产宿主传的 dateKey
     //（会话 ID 本地日期前缀）同口径（E2E-TZ-SALVAGE-1 修复后两侧同判据，不再绕缺口）。
     // 前置轮读不到时用子进程结局报错，而不是让 `null.createdAt` 把真因藏成 TypeError
     const crashed = roundStore.getById(crashedRoundId);
@@ -256,7 +256,7 @@ describe('跨重启恢复：真杀进程 → 重启打捞 → 升级为正常 st
     const upgraded = await salvageInterruptedRounds({
       store: roundStore,
       history: history!,
-      sessionDate: date,
+      dateKey: date,
     });
     expect(upgraded).toBeGreaterThanOrEqual(1);
 
@@ -410,7 +410,7 @@ describe('提问窗口崩溃 ⇒ 问题文本可恢复（E2E-ASK-LOSS-1）', () 
     const upgraded = await salvageInterruptedRounds({
       store: roundStore,
       history: agent.agentHistory!,
-      sessionDate: date,
+      dateKey: date,
     });
     expect(upgraded).toBeGreaterThanOrEqual(1);
     const round = roundStore.getById(roundId)!;
@@ -478,7 +478,7 @@ describe('本地日期口径：凌晨窗口的中断轮按本地日期也能捞�
     rmSync(ws, { recursive: true, force: true });
   });
 
-  it('按本地日期（宿主传入的 sessionDate）打捞 ⇒ 凌晨窗口命中；相邻本地日不中', () => {
+  it('按本地日期（宿主传入的 dateKey）打捞 ⇒ 凌晨窗口命中；相邻本地日不中', () => {
     const roundStore = new WorkspaceRoundStore(ws);
     roundStore.load();
 

@@ -2337,7 +2337,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 语义定案（见 step-atomic-persistence.md）：中断轮 = 正常 turn（等同用户点「停止」）——
    * 可删、入会话 roundIds、作后续上下文，**不是**半成品草稿/孤儿。
    * 分工：打捞→派生→收场在 `extension/host/interruptedSalvage`（跨重启 e2e 消费同一份），
-   * 本方法只管视图生命周期（once-guard / 会话日期取值 / 失败降级）——不在视图层重述业务口径。
+   * 本方法只管视图生命周期（once-guard / 日期取值 / 归属过滤 / 失败降级）。
    * 幂等/时序：
    *   once-guard（_salvageUpgraded）+ 内核 appendInterrupted 防重 → 升级轮不二次登记、不被
    *   _viewEpoch 折叠重建回放与崩溃恢复重复投递；升级后轮 complete，
@@ -2352,14 +2352,11 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     if (!this._currentSessionId || !store || !agent?.agentHistory) return;
     this._salvageUpgraded = true;
     try {
-      // date 过滤沿用当前会话日期（崩溃窗口宿主只持当前会话日期）
-      const sessionDate = this._currentSessionId.slice(0, 10);
-      // 打捞→派生→收场的业务实现外置（interruptedSalvage）：跨重启 e2e 与本处消费同一份，
-      // 避免 e2e 验的是复制品而非生产路径。视图层只管 once-guard 与失败降级。
+      // 归属由 roundIds 钉住（不动他会话的轮）；打捞日缺省今天，跨天会话的当天残留才捞得到
       const upgraded = await salvageInterruptedRounds({
         store,
         history: agent.agentHistory,
-        sessionDate,
+        roundIds: this.sessionStore.getRoundIds(this._currentSessionId),
       });
       if (upgraded > 0) console.info(`Memora 已恢复 ${upgraded} 个中断轮为普通会话回合`);
     } catch (err) {

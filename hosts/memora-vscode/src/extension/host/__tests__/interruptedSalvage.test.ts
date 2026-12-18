@@ -73,7 +73,7 @@ function harness(rounds: Round[], freshRead?: (id: string) => Round | null) {
     deps: {
       store,
       history,
-      sessionDate: '2026-11-23',
+      dateKey: '2026-11-23',
     } as Parameters<typeof salvageInterruptedRounds>[0],
     saved,
     order,
@@ -140,6 +140,22 @@ describe('salvageInterruptedRounds', () => {
     await expect(salvageInterruptedRounds(h.deps)).resolves.toBe(1);
 
     expect(h.saved).toHaveLength(0);
+    expect(h.order).toEqual([]);
+  });
+
+  it('roundIds 过滤：只收本会话的轮，同日其他会话的残留轮不动', async () => {
+    const h = harness([pendingRound('mine', [thought(1)]), pendingRound('other', [thought(1)])]);
+
+    await expect(salvageInterruptedRounds({ ...h.deps, roundIds: ['mine'] })).resolves.toBe(1);
+
+    expect(h.order).toEqual(['save', 'settle:mine']);
+  });
+
+  it('roundIds 为空集合：一日内无可回收轮，不误收他会话', async () => {
+    const h = harness([pendingRound('other', [thought(1)])]);
+
+    await expect(salvageInterruptedRounds({ ...h.deps, roundIds: [] })).resolves.toBe(0);
+
     expect(h.order).toEqual([]);
   });
 });

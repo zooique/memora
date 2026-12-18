@@ -12,6 +12,7 @@
  */
 
 import type { Agent, IRoundStore, ProcessEvent, Round } from '@zooique/memora';
+import { formatDateKey } from '@zooique/memora';
 import { deriveNarrateText } from '../../shared/narrateText.js';
 import type { FreshRoundReadable } from './workspaceRoundStore.js';
 
@@ -29,8 +30,21 @@ type AgentHistory = NonNullable<Agent['agentHistory']>;
 export interface InterruptedSalvageDeps {
   store: Pick<IRoundStore, 'listInterruptedRecent' | 'getById' | 'save'>;
   history: Pick<AgentHistory, 'appendInterrupted'>;
-  /** YYYY-MM-DD **本地日期**（会话 ID 日期前缀即本地日期）；打捞按本地日区间过滤，口径见 IRoundStore */
-  sessionDate: string;
+  /**
+   * 打捞日（YYYY-MM-DD **本地日期**，缺省 = 今天）
+   *
+   * 语义 = 「哪些轮可能是本次崩溃的残骸」：只有当天创建且没跑完的轮才算。用会话 id 的日期
+   * 前缀当这里的取值会漏——会话能跨天继续用，当天新产生的残留轮前缀还是旧日期。
+   */
+  dateKey?: string;
+  /**
+   * 只收这些轮（会话 `roundIds` 引用集合）
+   *
+   * 用途：把打捞面钉在「当前会话自己的轮」上。日期只表达「哪些轮可能是本次崩溃的残骸」，
+   * 不表达归属——会话可以跨天继续用，按会话 id 的日期前缀收窄会漏掉当天新产生的残留轮。
+   * 不传 = 不做归属过滤（既有行为）。
+   */
+  roundIds?: readonly string[];
 }
 
 /**
@@ -78,8 +92,9 @@ function markSalvaged(round: Round): Round {
  * @returns 本次处理的候选轮数（含幂等跳过、以及盘上已消失而跳过者）
  */
 export async function salvageInterruptedRounds(deps: InterruptedSalvageDeps): Promise<number> {
-  const { store, history, sessionDate } = deps;
-  const interrupted = store.listInterruptedRecent?.(sessionDate) ?? [];
+  const { store, history, roundIds } = deps;
+  const listed = store.listInterruptedRecent?.(deps.dateKey ?? formatDateKey(new Date())) ?? [];
+  const interrupted = roundIds ? listed.filter((r) => roundIds.includes(r.id)) : listed;
   if (interrupted.length === 0) return 0;
   // 按 createdAt 升序登记（保序入 roundIds，恢复后对话时序正确）
   const ordered = [...interrupted].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
