@@ -104,8 +104,8 @@ switch (result?.reason) {
 
 **改法**：
 
-- 判「这轮是否成功」= `isRoundSuccessful(status)` **且**无 `step_limit_reached` / `output_truncated` 证据；
-- 判「用户拿到的是不是完整答案」直接调 `judgeRoundDelivery`（或 `isRoundDeliveryComplete`），不要自己扫证据：交付失败与用户中断的 `status` 完全相同，只有 `delivery_failed` 证据能分开，自写扫描必然漏这条；
+- 判「用户拿到的是不是完整答案」直接调 `judgeRoundDelivery(round)`（或布尔捷径 `isRoundDeliveryComplete`），**不要自己扫证据**：交付失败与用户中断的 `status` 完全相同，只有 `delivery_failed` 证据能分开，自写扫描必然漏这条；同轮既有撞顶又有截断时内核定案**撞顶优先**，自写扫描的优先级也会分叉；
+- `isRoundSuccessful(status)` 只回答「`status === 'complete'`」（流程面），**不是**交付完整性判据，别用它拼「且无某证据」这种自写组合；
 - 只判流程是否跑完（指标口径）可以继续单用 `status`，但**别把它写成「成功」**；
 - `isRoundSuccessful` 的语义已收窄为「`status` 面判据」，其注释不再承诺「交付完整」——以注释为准，不要再按旧注释宣传。
 
@@ -124,7 +124,7 @@ switch (result?.reason) {
 
 1. `tsc --noEmit`：`registerWork` 的 `=== null` 判定会红（§2），穷举 `ToolErrorCode` 的 `switch` 会红（§5）。
 2. `grep -rn "timeoutMs"`：确认没有一处是给 `run_project_script` 的（§3）。
-3. `grep -rn "metrics.success\|=== 'complete'"`：每个「成功」判定加证据复核（§4）。
+3. `grep -rn "metrics.success\|=== 'complete'"`：每个「成功」判定改调 `judgeRoundDelivery` / `isRoundDeliveryComplete` 判交付完整性，不自写证据扫描（§4）。
 4. 提示词 / 宿主脚本里的工具调用示例：单位与参数名逐个对齐（§3 第 2 条，`tsc` 抓不到）。
 5. 升级后跑一次真实长脚本（> 60s），确认没被缺省超时提前杀掉。
 
