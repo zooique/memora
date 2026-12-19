@@ -681,7 +681,7 @@ const BASELINE_TEXT: readonly string[] = [
   'stepUnreportedOutcomes',
   'step_boundary',
   'step_id',
-  // 历史文档（巡检进度-托管巡检-20261112.md）仍引用旧文案「the assistant has stepped back」，
+  // 历史巡检记录仍引用旧文案「the assistant has stepped back」，
   // `stepped` 是动词过去式、非 step 语义；text 层按「历史不改写」纪律保留该基线项。
   // 对应 code 层项已随收回文案作废而移除——两层基线各自独立，勿同步增删。
   'stepped',
