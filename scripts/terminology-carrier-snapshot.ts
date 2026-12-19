@@ -42,6 +42,8 @@
  *   - 本脚本自身（`scripts/terminology-carrier-snapshot.ts`）：`BASELINE` 字面量会给自己续命，
  *     导致「旧词消失」检测结构性失效（只报新增不报消失）。
  *   - 依赖 / 版本库 / 构建产物 / 覆盖率 / 工具内部状态：node_modules · .git · dist · coverage · .workbuddy · .memora
+ *   - 本地会话附件 `.trae/attachments/`（gitignore 的运行时派生 mcp-schemas）：非仓库载体，
+ *     本地残留与否不得改变基线（见 `SKIP_REL_DIRS` 注释）
  *   - 🔴 **bare「步」词根不收**（2026-09-25 拍板接受的取舍，勿当漏洞重复报告）：「某步 / 该步 /
  *     逐步 / 多步」这类裸「步」**不在词根表内**——纳入会把「同步 / 进步 / 地步」等通用词全部卷进来，
  *     噪声即刻淹没门禁。代价：此类误用只能靠人眼（每轮审查顺手勘），门禁天然不管。
@@ -82,6 +84,14 @@ const SELF_REL = relative(ROOT, fileURLToPath(import.meta.url))
 
 /** 不进入扫描的目录名（依赖 / 版本库 / 构建产物 / 覆盖率 / 工具内部状态 / 宿主持久化） */
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', '.workbuddy', '.memora']);
+
+/**
+ * 按相对路径排除的目录（正斜杠）：`.trae/attachments/` 是 `.gitignore` 挡掉的
+ * Trae 会话附件（mcp-schemas 等运行时派生文件，不入库）——属工具产物而非仓库载体。
+ * 本地是否残留附件不得改变基线，否则本地全绿、CI 洁净检出必报「消失」
+ * （2026-12-19 实证：4 个外部工具词形被本地附件带进 BASELINE_TEXT，致 CI 治理门红）。
+ */
+const SKIP_REL_DIRS = new Set(['.trae/attachments']);
 
 // ─── 扫描分层（code = 现行契约强判据 / text = 文档台账弱判据） ──────────────
 
@@ -247,6 +257,8 @@ function walk(dir: string): void {
       if (SKIP_DIRS.has(ent.name)) continue;
       // 录制 fixture = 当时的真实输出，属证据而非纪律对象（改了即伪造证据）→ 整目录排除
       if (ent.name === 'fixtures' && dir.endsWith('__tests__')) continue;
+      // 本地附件的运行时派生文件（见 SKIP_REL_DIRS 注释）→ 整目录排除
+      if (SKIP_REL_DIRS.has(relative(ROOT, abs).split('\\').join('/'))) continue;
       walk(abs);
       continue;
     }
@@ -295,6 +307,9 @@ function listChangedFiles(): string[] {
 function isExcludedRel(rel: string): boolean {
   if (rel === SELF_REL) return true;
   if (rel.split('/').some((seg) => SKIP_DIRS.has(seg))) return true;
+  for (const dir of SKIP_REL_DIRS) {
+    if (rel === dir || rel.startsWith(`${dir}/`)) return true;
+  }
   // 与 walk 同判据：__tests__ 目录下的 fixtures 整树是录制证据，不是纪律对象
   if (rel.includes('__tests__/fixtures/')) return true;
   return false;
@@ -687,16 +702,14 @@ const BASELINE_TEXT: readonly string[] = [
   '第N步',
   '迭代',
   // 2026-12-16 补基线（同一次 G5 批的文档引用）：台账与规则文档在引用该批符号时的 `STEP_LIMIT_SUFFIX`
-  // / `step_limit_reached` 属「引用现行符号」；`_Step` / `multi-step` / `step_index` /
-  // `resolve_recorded_step` / `verify_recorded_step` 出现在构建产物与外部工具链命名中，均非任务表语义。
+  // / `step_limit_reached` 属「引用现行符号」；`_Step` 出现在构建产物与外部工具链命名中，非任务表语义。
+  // 2026-12-19 清理：上一轮基线还混入了 `multi-step` / `step_index` / `resolve_recorded_step` /
+  // `verify_recorded_step`——它们只来自本地 `.trae/attachments/` 的 mcp-schemas（gitignore 的运行时派生
+  // 文件），已改由 SKIP_REL_DIRS 整目录排除并移出基线；本地全绿 CI 洁净检出报「消失 4」的假绿根因。
   'STEP_LIMIT_SUFFIX',
   '_Step',
-  'multi-step',
-  'resolve_recorded_step',
-  'step_index',
   'step_limit',
   'step_limit_reached',
-  'verify_recorded_step',
 ];
 
 // ─── 输出 ──────────────────────────────────────
