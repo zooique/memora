@@ -572,11 +572,14 @@ export const chatStyles = `
     color: var(--text-primary, #cccccc);
     border-color: var(--border-input, rgba(128, 128, 128, 0.5));
   }
-  /* 提问内联选择题：
-   * 提问块下方直接出「选项按钮 + 补充输入」，对齐 Claude/TraeWork 消息流内联交互。
-   * 浅底容器 + 品牌色选项按钮，不抢正文；补充输入与主输入区同语言（输入框 + 发送按钮）。 */
-  .ask-inline {
-    margin: var(--sp-2, 6px) 0;
+  /* 问答复用条（ASK-DOCK-1）：固定贴输入区上方、与审批卡同层——**不进 #messages**。
+   * 为什么搬出消息流：那里是 overflow:auto 滚动容器，题多时提交按钮会滚出视野，
+   * 用户找不到出口；固定槽不随消息滚动，也不会与兜底条形成第二个实例。
+   * 四个部件：head（标题 + 跳过本轮，停止能力的常驻出口）、tabs（多题才出，单题退化不画）、
+   * panels（一题一面，非当前题 display:none）、foot（本题作答方式提示 + 一次性提交）。
+   * 文本入口只有底部 composer（本卡不建输入框）：卡只声明「本题能否自由输入」。 */
+  .ask-dock {
+    margin: 0 0 var(--sp-2, 6px);
     padding: var(--sp-3, 8px);
     background: var(--surface-hover, rgba(128, 128, 128, 0.2));
     border: var(--line-solid);
@@ -584,10 +587,47 @@ export const chatStyles = `
     display: flex; flex-direction: column; gap: var(--sp-2, 6px);
     min-width: 0;
   }
-  .ask-inline__item { display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
-  .ask-inline__q { font-size: var(--font-md, 12px); color: var(--text-primary, #cccccc); }
-  .ask-inline__opts { display: flex; flex-wrap: wrap; gap: var(--sp-2, 6px); }
-  .ask-inline__opt {
+  .ask-dock[hidden] { display: none; }
+  .ask-dock__head { display: flex; align-items: center; gap: var(--sp-2, 6px); }
+  .ask-dock__title {
+    flex: 1 1 auto; min-width: 0;
+    font-size: var(--font-md, 12px);
+    color: var(--text-primary, #cccccc);
+  }
+  /* 「跳过本轮」低对比但常驻：■ 槽已让给「提交」，停止不能只藏在别处 */
+  .ask-dock__skip {
+    flex: 0 0 auto;
+    font-size: var(--font-sm, 11px);
+    color: var(--text-secondary, #9aa0a6);
+    background: transparent; border: none;
+    padding: 0 var(--sp-1, 4px);
+    cursor: pointer;
+  }
+  .ask-dock__skip:hover { color: var(--text-primary, #cccccc); text-decoration: underline; }
+  .ask-dock__skip:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  .ask-dock__tabs { display: flex; gap: var(--sp-1, 4px); }
+  .ask-dock__tab {
+    min-width: 22px; height: 20px; padding: 0 var(--sp-2, 6px);
+    font-size: var(--font-sm, 11px);
+    color: var(--text-secondary, #9aa0a6);
+    background: transparent;
+    border: var(--line-solid);
+    border-radius: var(--radius-full, 999px);
+    cursor: pointer;
+  }
+  /* 已答 = 品牌色描边（可切回去改选）；当前题 = 实心（位置即焦点） */
+  .ask-dock__tab.is-answered { color: var(--accent, #0e639c); border-color: var(--accent, #0e639c); }
+  .ask-dock__tab.is-active {
+    color: var(--accent-foreground, #ffffff);
+    background: var(--accent, #0e639c);
+    border-color: var(--accent, #0e639c);
+  }
+  .ask-dock__tab:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  .ask-dock__item { display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
+  .ask-dock__item[hidden] { display: none; }
+  .ask-dock__q { font-size: var(--font-md, 12px); color: var(--text-primary, #cccccc); }
+  .ask-dock__opts { display: flex; flex-wrap: wrap; gap: var(--sp-2, 6px); }
+  .ask-dock__opt {
     font-size: var(--font-sm, 11px);
     color: var(--accent, #0e639c);
     background: transparent;
@@ -596,30 +636,22 @@ export const chatStyles = `
     padding: var(--sp-0, 2px) var(--sp-3, 8px);
     cursor: pointer;
   }
-  .ask-inline__opt:hover { background: var(--accent-soft, rgba(128, 128, 128, 0.2)); }
-  .ask-inline__opt:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
-  .ask-inline__input {
-    flex: 1 1 auto; min-width: 0;
-    font-size: var(--font-sm, 11px);
-    background: var(--surface-input, #3c3c3c);
-    color: var(--text-primary, #cccccc);
-    border: var(--line-solid);
-    border-radius: var(--radius-sm, 2px);
-    padding: var(--sp-1, 4px) var(--sp-2, 6px);
-  }
-  .ask-inline__input::placeholder { color: var(--text-secondary, #9aa0a6); }
-  .ask-inline__input:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 0; }
-  /* 多 ask 聚合：ask 交互统一「逐题点选/输入 →
-   * 全部答完才提交」；is-selected = 该题已作答（实心品牌色，可再点改选）；submit 为底部一次性
-   * 提交按钮（single 时「提交回答」/ multi 时「提交全部回答」），全部题目有答案才 enabled。
-   * 纯开关无动画。单问=一个问题的多问、同样走 submit，勿再加 input-row / send 分支。 */
-  .ask-inline__opt.is-selected {
+  .ask-dock__opt:hover { background: var(--accent-soft, rgba(128, 128, 128, 0.2)); }
+  .ask-dock__opt:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  /* 已选项实心：点选只记本题答案（可再点改选），不立即提交——一次性提交在 foot */
+  .ask-dock__opt.is-selected {
     color: var(--accent-foreground, #ffffff);
     background: var(--accent, #0e639c);
     border-color: var(--accent, #0e639c);
   }
-  .ask-inline__submit {
-    align-self: flex-end;
+  .ask-dock__foot { display: flex; align-items: center; gap: var(--sp-2, 6px); }
+  .ask-dock__hint {
+    flex: 1 1 auto; min-width: 0;
+    font-size: var(--font-sm, 11px);
+    color: var(--text-secondary, #9aa0a6);
+  }
+  .ask-dock__submit {
+    flex: 0 0 auto;
     font-size: var(--font-sm, 11px);
     color: var(--accent-foreground, #ffffff);
     background: var(--accent, #0e639c);
@@ -628,11 +660,17 @@ export const chatStyles = `
     padding: var(--sp-1, 4px) var(--sp-4, 10px);
     cursor: pointer;
   }
-  .ask-inline__submit:disabled {
-    opacity: var(--op-2);
-    cursor: not-allowed;
-  }
-  .ask-inline__submit:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  .ask-dock__submit:disabled { opacity: var(--op-2); cursor: not-allowed; }
+  .ask-dock__submit:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  /* 作答期输入区收敛（body.is-asking 由 composerStateView 单点开关）：
+   * 加号 / 润色 / 图片 / 附件行与「答题」无关，answer 通道也只收 answers（附件会被静默丢弃）
+   * ⇒ 此刻收起，避免用户以为它们会随答案一起提交。 */
+  body.is-asking .composer-plus,
+  body.is-asking #polishBtn,
+  body.is-asking #imageAttachBtn,
+  body.is-asking #skillChips,
+  body.is-asking #refChips { display: none; }
+  body.is-asking #input { cursor: default; }
   /* 确认审批卡：命令/脚本执行确认或 guest 写入时浮现于消息区底部（写文件默认不再确认）。
    * 浅底卡片 + 头部（工具/路径）+ 描述 + 可折叠 diff + 确认/拒绝按钮；
    * 确认用语义令牌 --status-pass、拒绝用 --status-fail —— 与工具执行状态色同源，不造新色。 */
@@ -1065,7 +1103,8 @@ export const chatStyles = `
   }
   /* 容器级 footer 的「内容未定稿」隐藏：is-pending 由 buildRoundGroupFooter（pending 选项）
    * 加类、settleRoundFooter 移除。提问（turn_update 的 waiting/ask）等待回答期间容器 footer
-   * 不显示——底部只留 ask-inline 交互块；回答 resume 完成（done）后与不提问场景底部栏统一。 */
+   * 不显示——提问交互已在输入区上方（#askDock），链尾不留待办面；回答 resume 完成（done）后
+   * 与不提问场景底部栏统一。 */
   .round-group__footer.is-pending { display: none; }
   /* 派发凭证（DISPATCH-RECEIPT-1 · ASSISTANT-UI-DECLUTTER-1）：底栏内的次要文字 span，
    * 位于操作按钮与时间戳之间。与其他提示性文字同归底栏、保持 UI 简洁；随底栏显形
@@ -2183,7 +2222,7 @@ export const chatStyles = `
   body[data-form='assistant'] .composer-row--status { display: none !important; }
   /* 托管会话 = 微信气泡流（2026-11-16 用户拍板）：消息区只留两类气泡与顶部状态。
    * 运行过程不在链路上露面——工具折叠行、相位行、叙述行、正文尾状态字一并收起；
-   * 交互卡（提问 .ask-inline / 写确认 / 授权）是独立 DOM，不受本段影响。
+   * 交互卡（复答条 / 写确认 / 授权）是独立 DOM，不受本段影响。
    * 轮次导航（2026-11-20 用户拍板）并入本组：助手窗只有一个一直累加的对话，轮次
    * 导航随轮增长会越积越密，与「只留两类气泡」的微信流口径冲突 ⇒ 整条收起。
    * 逻辑照常跑（DOM 不删、sync 不撤），只是不显形——与圆环同款首帧纪律，
@@ -3750,16 +3789,9 @@ export const chatStyles = `
   }
   .activity-metrics-empty__open:hover { color: var(--text-link-hover); }
 
-  /* 主动提问条 */
-  #clarifyBar {
-    display: none; flex-direction: column; gap: var(--sp-2, 6px); padding: var(--sp-3, 8px);
-    border-top: 1px solid var(--feedback-warn-accent);
-    background: var(--feedback-warn-bg);
-    flex-shrink: 0;
-  }
-  #clarifyBar.visible { display: flex; }
-  /* 兜底卡复用 .ask-inline 的题目、选项与输入样式；外壳只负责底部定位。 */
-  #clarifyBar .ask-inline { width: 100%; margin: 0; }
+  /* 主动提问条（已退役）：题目容器 #clarifyBar 随「复答条固定贴输入区上方」整组删除
+   * （ASK-DOCK-1）——问答复用条与消息流解耦后，不再存在「无锚点降级到输入区上方」的第二实例。
+   * 本段保留为空注释，避免后续误在旧锚点上重新长出兜底条。 */
 
   /* ============ Utilities：减少动效（可访问性） ============ */
   /* 全局通配选择器级 reduce 兜底已提升至 tokens（令牌层）——对话面板与设置面板由此统一

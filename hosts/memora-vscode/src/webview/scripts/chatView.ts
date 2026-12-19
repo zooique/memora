@@ -80,12 +80,11 @@ import { createRoundNav, focusRoundById, focusRoundByText } from '../helpers/rou
 // 重放时间线交织（正文段 × 交互行按时间升序）：纯函数外置，本文件只消费
 import { buildReplayTimeline } from '../helpers/replayTimeline.js';
 // 骨架（会话控件）语义派生纯函数层：矩阵与状态容器在 turnUiState.ts，
-// 本文件只做「取数 → 派生 → 施加」；容器写入只走 skeletonFromTurnState（真源 = turn_update.state）
+// 输入区呈现（取数 → 派生 → 施加）在 composerStateView.ts；
+// 容器写入只走 skeletonFromTurnState（真源 = turn_update.state）
 import {
-  deriveButtonSemantics,
   deriveSessionUiState,
   skeletonFromTurnState,
-  type ButtonSemantics,
   type SkeletonState,
 } from '../helpers/turnUiState.js';
 import { initDropdowns } from '../components/dropdown.js';
@@ -163,8 +162,10 @@ import { createStatusDock } from '../helpers/statusDock.js';
 import { createStatusBarsView } from './statusBarsView.js';
 // 回答等待指示器（相位 + 已等待秒数）：元素/计时/缺省相位收口于 pendingWaitView（C-2 域外置）
 import { createPendingWaitView } from './pendingWaitView.js';
-// 内联提问卡：DOM 构造 / 逐题累计 / 提交按钮收口于 askInlineView（C-3 域外置）
-import { createAskInlineView } from './askInlineView.js';
+// 问答复用条：题面/选项/逐题答案与提交按钮收口于 askDockView（ASK-DOCK-1 域外置）
+import { createAskDockView, type AskFocusState } from './askDockView.js';
+// 输入区呈现层（按钮语义施加 / 作答态 / 占位文字）：HOST-SPLIT-1 外置，兼守 max-lines
+import { createComposerStateView } from '../helpers/composerStateView.js';
 // 确认审批卡：内容填充 / 末段倒计时 / 按钮裁决收口于 writeConfirmCardView（C-3 域外置）
 import { createWriteConfirmCardView } from './writeConfirmCardView.js';
 
@@ -346,9 +347,12 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   const toastSlot = document.getElementById('activityToastSlot') as HTMLElement | null;
   const inputBar = document.getElementById('inputBar') as HTMLElement;
   const inputWrap = document.getElementById('inputWrap') as HTMLElement | null;
-  const clarifyBar = document.getElementById('clarifyBar') as HTMLElement;
-  // INPUT-LIMIT-1：主输入框使用长档；ask 回答的短档由 askInlineView 创建每题输入框时设置。
-  // 程序化赋值（润色回填等）不受 maxLength 约束，属可接受残留（输入源本身已截，输出同量级）。
+  // 问答复用条的固定槽（ASK-DOCK-1）：静态骨架里的 #askDock，恒贴输入区上方；
+  // 显隐只由 askDock 单点裁决（旧 #clarifyBar 兜底条与此同族，已随本批次退役）
+  const askDockEl = document.getElementById('askDock') as HTMLElement | null;
+  // INPUT-LIMIT-1：主输入框使用长档；ask 作答期由 applyAskComposerState 换成短档
+  // （ask 回答 = 短档，值真源 shared/constants.ts）。程序化赋值（润色回填等）不受
+  // maxLength 约束，属可接受残留（输入源本身已截，输出同量级）。
   input.maxLength = MAX_INPUT_CHARS;
   // 确认审批卡（命令/脚本执行确认，写文件已退役为直接落盘）：元素查询、渲染、倒计时与
   // 按钮裁决收口于 writeConfirmCardView（C-3 域外置）；本文件只接线 Dock 与协议消息。
@@ -509,8 +513,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     input.value = input.value ? `${input.value}\n${text}` : text;
     input.style.height = 'auto';
     autoResize();
-    syncSendEnabled();
-    syncButtonSemantics();
+    syncComposer();
     reportComposerState();
     input.focus();
   }
@@ -1498,17 +1501,15 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   });
 
   /**
-   * 骨架状态单写点：更新容器 → 重算按钮语义 → 施加导航可用态。
-   * `send.disabled`（syncSendEnabled）与结构锁（updateSessionControlsLock）仍由调用方按各自
-   * 原有节奏调用；导航可用态是本函数负责的施加项（真源 = turn 状态，非 status 锁）。
+   * 骨架状态单写点：更新容器 → 重算输入区呈现（语义 + 可用态一次施加）→ 施加导航可用态。
+   * 结构锁（updateSessionControlsLock）仍由调用方按各自节奏调用；
+   * 导航可用态是本函数负责的施加项（真源 = turn 状态，非 status 锁）。
    */
   function applySkeletonState(next: SkeletonState): void {
     skeletonState = next;
-    syncButtonSemantics();
-    // 2b-2b 换真源：容器写入点从 setStatus（内部曾调 syncSendEnabled）迁到 turn_update 分支，
-    // disabled 属按钮语义一部分，须在单写点同步——否则 running/paused/settled 切换后
+    // disabled 属按钮语义的一部分，须在单写点同步——否则 running/paused/settled 切换后
     // disabled 停留旧值（如 running 空输入仍禁用 → 停止按钮点不出）。
-    syncSendEnabled();
+    composer.syncState(next);
     // 导航类控件（历史 / 新建）不参与会话状态门控：宿主侧流中已允许切换与新建（E4 批 2），
     // 可用态在此与发送按钮同点施加（旧实现对 status 的 running 置 disabled，前提已失效）。
     // 重建后 replayed turn_update 也经本函数 → 折叠/展开恢复时不会残留禁用态。
@@ -1518,49 +1519,20 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   }
 
   /**
-   * 按钮语义矩阵：会话状态 × 输入框内容 → 语义数据（矩阵本体 = `helpers/turnUiState.ts` 纯函数）。
-   *
-   * 本函数只做三步：取自变量快照 → 派生语义 → 施加到 DOM。
-   * 矩阵抽出的理由 = 可单测 + 为「真源换成 TurnState」备好唯一派生入口（此刻仍读本地态）。
-   * pauseBtn 图标永远是 pause（‖），不做本地 toggle——request/cancel 的行为 toggle 完全由 host 层
-   * handlePause 通过 agent.isPausePending() 判断，UI 不感知 pending 状态。
-   * 调用点 = applySkeletonState（骨架状态变了）+ input 事件（输入内容变了）+ sendMessage（发送/停止后复位）。
-   * 不改变 disabled 态（那是 syncSendEnabled / applySkeletonState 的职责），不负责 round-block 呼吸点
-   * 与结构写窗口锁（setStatus 的职责）。
+   * 输入区呈现层（HOST-SPLIT-1 第七刀）：按钮语义施加 / 作答态 / 占位文字收口于
+   * helpers/composerStateView.ts——矩阵本体仍在 helpers/turnUiState.ts（纯函数）。
+   * 本文件只保留骨架容器与本层两处调用节奏：骨架状态变化、输入内容变化。
    */
-  function syncButtonSemantics(): void {
-    applyButtonSemantics(currentButtonSemantics());
-  }
-
-  /** 当前自变量快照 → 按钮语义（**单一取数点**：两个 sync 函数共用，防两处各取一次而漂移） */
-  function currentButtonSemantics(): ButtonSemantics {
-    return deriveButtonSemantics({
-      state: skeletonState,
-      hasInput: input.value.trim().length > 0,
-      // 形态进矩阵：助手座位无运行时（发送了就脱手），发送键恒发送语义
-      form: document.body.dataset.form === 'assistant' ? 'assistant' : 'self',
-    });
-  }
-
-  /** 语义数据 → DOM（**唯一施加点**） */
-  function applyButtonSemantics(spec: ButtonSemantics): void {
-    if (pauseBtn) {
-      // 无职责（spec.pause === null：done 态，或 waiting(ask) 空输入无纯续跑）：只隐藏，
-      // 不改 icon/title/aria —— 否则会把隐藏按钮的属性改成与可见态不一致的值（无意义的状态污染）
-      pauseBtn.hidden = spec.pause === null;
-      if (spec.pause) {
-        const icon = pauseBtn.querySelector<HTMLElement>('.btn-icon');
-        if (icon) applyIcon(icon, spec.pause.icon);
-        pauseBtn.setAttribute('title', spec.pause.title);
-        pauseBtn.setAttribute('aria-label', spec.pause.ariaLabel);
-      }
-    }
-    send.classList.toggle('loading', spec.send.loading);
-    // 按钮形态只由 `loading` 类驱动（点击路由同判据）：loading=true →「停止生成」，否则「发送 / 发送补充」。
-    // 暂停态续跑由 pauseBtn（play 图标）承载，发送键恒为「停止生成」（deriveButtonSemantics paused 分支锁定 loading=true）。
-    send.setAttribute('title', spec.send.title);
-    send.setAttribute('aria-label', spec.send.ariaLabel);
-  }
+  const composer = createComposerStateView({
+    input,
+    send,
+    pauseBtn,
+    polishBtn,
+    getForm: () => (document.body.dataset.form === 'assistant' ? 'assistant' : 'self'),
+    applyIcon,
+    selfPlaceholder,
+  });
+  /** 按钮语义重算（骨架状态变了 / 输入内容变了 / 作答态变了）：单一入口 */
 
   // ── 活动抽屉域（活动条/时间线/指标/未读位）：渲染与未读判定收口于 activityDrawerView
   // （HOST-SPLIT-1 chatView 第 4 刀，模块头见该文件）。Dock 动作面走上方 dock 实例
@@ -1601,7 +1573,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   /**
    * 切换 LLM 运行状态：thinking → 发送按钮切换为「停止」方块（loading 类驱动图标切换），
    * 输入框保持可用（支持插话）；done 恢复发送按钮；paused 切换为「继续」按钮。
-   * 按钮语义 = 会话状态 × 输入框内容 矩阵驱动（syncButtonSemantics 承载）。
+   * 按钮语义 = 会话状态 × 输入内容 × 作答态 矩阵驱动（composerStateView 施加）。
    */
   function setStatus(state: 'thinking' | 'done' | 'paused'): void {
     // pauseBtn 图标永远是 pause（‖），UI 不维护 toggle 状态——直接进入状态分发
@@ -1630,20 +1602,14 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   }
 
   /**
-   * 同步发送 / 润色按钮**可用态**：判据 = 语义派生的 `send.disabled` + `polish.disabled`
-   * （唯一真源 = `helpers/turnUiState.ts`，两态共用同一 `hasInput` 自变量与同一快照）。
+   * 输入区呈现重算（**唯一入口**）：语义 + 可用态一次施加（族本体在 composerStateView）。
    *
-   * 发送的 `disabled` 只出现在 **done + 空输入**（空输入无法发送）；运行中（thinking/paused）
-   * 无论有无输入都可用——有输入 = interject 排队 / 带补充续跑，空输入 = 停止 / 继续。
-   * 润色的 `disabled` = **恒等于空输入**（只看 hasInput，与 turn 状态无关）：运行中补充输入
-   * 同样可润色，润色只改写待发送文本、不改变提交语义。与发送键同随输入事件翻转，
-   * 不另立阈值、不读 `composer_state`（POLISH-EMPTY-1）。派生层单测穷举锁定。
-   * 调用点 = 一切输入内容/按钮状态变化处：input 事件、程序化预填/清空、setStatus。
+   * 调用点 = 一切输入内容 / 按钮状态变化处：input 事件、程序化预填/清空、骨架状态变化、
+   * 作答态进出。曾经的 `syncSendEnabled`（只管 disabled）随本层合并而退役——
+   * 语义与可用态出自同一份快照，分两次取数只会让两者在窗口期错位。
    */
-  function syncSendEnabled(): void {
-    const spec = currentButtonSemantics();
-    send.disabled = spec.send.disabled;
-    if (polishBtn) polishBtn.disabled = spec.polish.disabled;
+  function syncComposer(): void {
+    composer.syncInput();
   }
 
   /** 上次上报给宿主的「输入框有未发送文本」（只在翻转时上行，不做按键级高频） */
@@ -1972,39 +1938,23 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   }
 
   /**
-   * 交互元素插入锚（连环 ask：单轮多 ask = 正常需求）
+   * 续接骨架插入锚（连环 ask：单轮多 ask = 正常需求）
    *
-   * 运行时同轮可多次 ask_user（连环确认）。resume 续接骨架（prepareFlowShell 建的
-   * 空正文段）在用户下次回答提交时被 user(kind) 分支移除（flowShellEl.remove）→
-   * activeAssistantEl 悬空回退「最后 .msg.assistant」——若改用 :last-of-type 选择器会失配：
-   *   - assistant 段在同轮 .round-group 内时，:last-of-type 受容器 footer（同为 div）
-   *     干扰匹配失败 → host=null → 回答行 appendChild 消息流尾 = 第二轮 QA 散落容器外
-   *     （脱离同轮容器、视觉断裂，折叠收敛只靠「树序巧合」救回）；
-   *   - 无容器/无 footer 的轮 → 命中首 assistant 段 → 第二轮 QA 被顶到第一轮之前
-   *     （[A][问2][答2][问1][答1]，与重放 ts 序倒挂）。
-   * 锚定规则：锚 = assistant 段之后**连续同轮交互元素**的末位（提问框 .ask-inline）——运行时轮内
-   * 交互元素链式紧随 assistant 段（round-group 内、footer 前），遇非交互元素即停。新正文段
-   * 渲染后 activeAssistantEl 已指向新段（其自身即新锚），无需维护额外状态。
-   * 形态甲：QA 条目收敛进过程容器（process-flow/round-block），消息流兄弟链
-   * 只余提问框；跨轮安全：纯 DOM 兄弟链判定（运行时 roundId 到 done 才回填，不依赖数据）。
+   * 运行时同轮可多次 ask_user（连环确认）。resume 续接骨架（prepareFlowShell 建的空正文段）
+   * 在用户下次回答提交时被 user(kind) 分支移除 → activeAssistantEl 悬空，需回退到
+   * 「最后 .msg.assistant」再插。
+   *
+   * ASK-DOCK-1 后，轮内不再有挂在消息流的交互元素（提问卡固定在输入区上方），
+   * 旧「沿兄弟链跳过 .ask-inline 找末位」的遍历随之退役——链上已没有可跳的交互元素。
+   * 保留函数形态而非内联：连环 ask 的锚语义（新段渲染后 activeAssistantEl 自身即新锚）
+   * 仍是这处唯一职责，后续若再出现轮内交互元素，只需改这一处。
    */
   function resolveInteractionAnchor(): HTMLElement | null {
     const all = messages.querySelectorAll<HTMLElement>('.msg.assistant');
-    const base =
+    return (
       (activeAssistantEl && activeAssistantEl.isConnected ? activeAssistantEl : null) ??
-      (all.length > 0 ? all[all.length - 1] : null);
-    if (!base?.parentNode) return base;
-    let anchor: HTMLElement = base;
-    let cur = base.nextElementSibling;
-    while (cur instanceof HTMLElement) {
-      if (cur.classList.contains('ask-inline')) {
-        anchor = cur;
-        cur = cur.nextElementSibling;
-        continue;
-      }
-      break;
-    }
-    return anchor;
+      (all.length > 0 ? all[all.length - 1] : null)
+    );
   }
 
   /** 运行时输入条目缓存（形态甲）：finalize 合并流重建 QA 的数据源（落盘分源、渲染合并投影） */
@@ -2076,15 +2026,14 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     // 「闭环内用户交互」（数据同构 interactiveInputs.kind），共用过程条目行形态，
     // 仅 tag 文案区分语义：补充 →「你补充」；回答 →「你答」；超时/中断未答 →「未回答」。
     //
-    // 提问等待结束 ⇒ 先销毁提问交互 UI（ask-inline / 兜底 clarifyBar），避免「提问框 +
-    // 交互行」同屏残留。判据 = **该交互行是否终结了一次提问**：question-answer（已答）/
-    // timeout（超时未答）/ unanswered（中断未答）都终结；supplement 是暂停态补充，不终结。
+    // 提问等待结束 ⇒ 先收起复答条（#askDock），避免「复答条 + 交互行」同屏残留。
+    // 判据 = **该交互行是否终结了一次提问**：question-answer（已答）/ timeout（超时未答）/
+    // unanswered（中断未答）都终结；supplement 是暂停态补充，不终结。
     // ⚠ 此前只判 `timeout`：`unanswered` 原只由崩溃恢复重放产生（那时屏上无卡），
     // ADR-044 后停止路径也在运行时产生它 ⇒ 强制中断后「提问框 + 三条未回答」同屏（真机实证）。
     if (kind !== 'supplement') {
-      document.querySelector('.ask-inline')?.remove();
-      clarifyBar.classList.remove('visible');
-      inputBar.hidden = false;
+      // 收起是幂等的：非作答期调用为 no-op（不触发 onFocusChange，不会误改占位文字）
+      askDock.clear();
     }
     // 缓存（finalize 合并流重建 QA 的数据源；重放路径同源累积，最终态一致）
     runtimeInteractiveInputs.push({ text, ts, kind, roundId, question, options, id: inputId });
@@ -2269,34 +2218,36 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   }
 
   /**
-   * 内联提问卡（C-3 域外置）：DOM 构造 / 逐题累计 / 提交按钮收口于 askInlineView，
-   * 本文件只注入锚点解析、等待态光标、提交动作与滚动（判据与回声仍在本文件）。
+   * 问答复用条（ASK-DOCK-1）：题面 / 选项 / 逐题答案 / 提交按钮收口于 askDockView，
+   * 本文件只注入固定槽、等待态光标、提交与跳过动作、作答态回流（composer 呈现层消费）。
+   *
+   * 与旧「内联提问卡」的结构差异：卡不再挂进 `#messages`（滚动容器），而是固定贴输入区上方
+   * ——题多时提交按钮不会滚出视野，也不再需要第二个实例与底部兜底条。
    */
-  const askInlineView = createAskInlineView({
+  const askDock = createAskDockView({
     document,
-    resolveAnchor: resolveInteractionAnchor,
+    root: askDockEl as HTMLElement,
     markWaitingInput: () => setActiveSheetStatus('waiting-input'),
     onSubmit: commitAskAnswers,
-    scrollToBottom: () => scrollToBottom(messages),
+    // 停止出口：旧实现靠发送键的 ■ 承担，本形态 ■ 槽已让给「提交」，故在复答条头部常驻
+    onSkip: () => vscode.postMessage({ type: 'stop' }),
+    onFocusChange: (state) => applyAskComposerState(state),
   });
 
-  /** 无消息锚点时的底部兜底：复用同一提问卡，避免维护第二套多题状态与提交语义。 */
-  const fallbackAskInlineView = createAskInlineView({
-    document,
-    container: clarifyBar,
-    markWaitingInput: () => setActiveSheetStatus('waiting-input'),
-    onSubmit: (answers) => {
-      clarifyBar.classList.remove('visible');
-      inputBar.hidden = false;
-      commitAskAnswers(answers);
-    },
-    scrollToBottom: () => scrollToBottom(messages),
-  });
+  /**
+   * 作答态 → 输入区（composer 呈现层单点）
+   *
+   * 「输入框 = 当前题的作答代理」的**全部**表现都在这里：只读/字数上限/占位文字/按钮语义
+   * 由 composerStateView 施加，本函数不碰 DOM——否则同一份作答态会分裂成两处写。
+   */
+  function applyAskComposerState(state: AskFocusState | null): void {
+    composer.setAskFocus(state);
+  }
 
   /**
    * 提交多问答聚合回答（ask 提交唯一入口——单/多问统一走数组）
    *
-   * 主卡与底部兜底共用本入口和同一置位语义（armAskResumeAnchor，SSOT）：
+   * 只有复答条一个调用方，置位语义单一（armAskResumeAnchor，SSOT）：
    * answers 与提问按序一对一，内核 answerQuestion(answers[]) 逐条回填 tool result。
    *
    * @param answers 用户回答数组（按提问顺序）
@@ -2745,11 +2696,12 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       polishBtn.removeAttribute('aria-busy');
     }
     // 清空消息区须同时清 .msg、.msg-wrapper（用户消息外层壳）、.round-block、.date-divider、
-    // .followup、.interrupt-divider（行内打断切分条，与 .msg 平级）、.ask-inline、.round-group、
+    // .followup、.interrupt-divider（行内打断切分条，与 .msg 平级）、.round-group、
     // .process-flow（中断轮重放孤儿平铺容器）——漏清 .msg-wrapper 会在切换/新建会话后残留空壳块。
+    // 复答条不在此列（#askDock 已固定到输入区，不随消息流清空，随会话复位单独 clear）。
     messages
       .querySelectorAll(
-        '.msg, .msg-wrapper, .round-block, .date-divider, .followup, .interrupt-divider, .ask-inline, .round-group, .process-flow',
+        '.msg, .msg-wrapper, .round-block, .date-divider, .followup, .interrupt-divider, .round-group, .process-flow',
       )
       .forEach((el) => el.remove());
     // 盖章会话卡随消息流清空（DISPATCH-CARD-INLINE-1）：卡插在 #messages 内，
@@ -2761,10 +2713,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     //（同 planBar.removeAll 的跨会话残留清理范式）；重绘 chip 行同步显隐
     quoteDraft.clear();
     renderAttachmentRow();
-    // 底部提问兜底不在 #messages 内，消息清空不会带走它；必须随会话复位收起，
-    // 否则旧轮问题会跨会话提交。新会话若仍有 pending ask，重放后会重新渲染。
-    clarifyBar.classList.remove('visible');
-    inputBar.hidden = false;
+    // 复答条不在 #messages 内（固定贴输入区上方），消息清空不会带走它；必须随会话复位收起，
+    // 否则旧轮问题会跨会话提交。新会话若仍有 pending ask，重放后会经 renderAskPhase 重渲染。
+    askDock.clear();
     // 流式锚点失效：清空/重放后由下次 append 重建（排雷 P0-1）
     activeAssistantEl = null;
     pausedAssistantEl = null;
@@ -3022,10 +2973,10 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       }
       // 会话重放快照（replay:true）→ 整批渲染 rounds。
       // ⚠ 顺序契约（必须排在提问渲染之前）：renderReplayFromRounds 首行 resetChatView 会清掉
-      // .ask-inline；而宿主 postTurnUpdate(undefined, true) 一条消息同时携带 replay:true 与
+      // 复答条并复位 composer；而宿主 postTurnUpdate(undefined, true) 一条消息同时携带 replay:true 与
       // state（waiting/ask + questions）——视图重建后的 ready 握手重放、流尾补重放，都在提问
-      // 挂起时到达。先渲染提问卡会被紧随的重放抹掉 → 用户看不见提问，只面对无反应的「继续」
-      // 按钮（resume 被静默丢弃），提问超时后自动续跑、记录留下「未回答」——故重放先、提问卡后。
+      // 挂起时到达。先渲染复答条会被紧随的重放抹掉 → 用户看不见提问，只面对无反应的「继续」
+      // 按钮（resume 被静默丢弃），提问超时后自动续跑、记录留下「未回答」——故重放先、复答条后。
       if (msg.replay === true) renderReplayFromRounds(msg.rounds);
       // 实时路径：主动汇报当场也要带身份（判据与重放同一谓词，见 helper）
       else {
@@ -3049,6 +3000,11 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         (msg.state.questions?.length ?? 0) > 0
       ) {
         renderAskPhase(msg.state.questions!);
+      } else if (askDock.isActive()) {
+        // 相位已离开 ask（续跑 / running / done / settled）：复答条必须同帧收起，
+        // 不留幽灵槽——否则 composer 仍被锁成「作答代理」（看得见、发不出去）。
+        // 正常路径另有一道：终结提问的交互行（已答/超时/未答）到达时也会清（appendInteractive）。
+        askDock.clear();
       }
       // 默认档排队区投影（与 pendingQueue 两套语义，F6）：缺省 = 不刷新，空数组 = 撤出。
       // ⚠ 顺序契约（与提问卡同因）：必须排在重放之后——renderReplayFromRounds 首行
@@ -3451,8 +3407,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       input.style.height = 'auto';
       input.focus();
       autoResize();
-      syncSendEnabled(); // 程序化预填不触发 input 事件，须手动同步可用性
-      syncButtonSemantics(); // 程序化预填同理不触发 input 事件，须同步按钮语义（标题随相位+输入重算），避免窗口期文案过期
+      syncComposer(); // 程序化预填不触发 input 事件，须手动同步可用性与按钮语义
       reportComposerState(); // 预填同样要让宿主知道「输入框里已有字」
     } else if (msg.type === 'composer_draft_restore') {
       // 留存的未发送文本（跨视图重建 / 切会话 / 重启）：只填框、不聚焦、不上报
@@ -3466,8 +3421,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
         draftOwner = msg.sessionId;
         input.value = msg.text;
         autoResize();
-        syncSendEnabled();
-        syncButtonSemantics();
+        syncComposer();
       }
       composerHasText = false;
     } else if (msg.type === 'focus_input') {
@@ -3530,8 +3484,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       if (msg.ok && msg.text) {
         input.value = msg.text;
         autoResize();
-        syncSendEnabled(); // 程序化回填不触发 input 事件，须手动同步可用性
-        syncButtonSemantics(); // 程序化回填同理不触发 input 事件，须同步按钮语义（标题随相位+输入重算）
+        syncComposer(); // 程序化回填不触发 input 事件，须手动同步可用性与按钮语义
         reportComposerState(); // 润色回填同样要让宿主知道「输入框里已有字」
       }
       // 恢复润色按钮状态（图标按钮，无需恢复文本）
@@ -3800,9 +3753,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   function applyForm(form: UiForm): void {
     const assistant = form === 'assistant';
     document.body.dataset.form = form;
-    input.placeholder = assistant
-      ? l10n.t('Tell the assistant what you want done')
-      : selfPlaceholder;
+    // 占位文字唯一产地 = 输入区呈现层（作答态 > 助手形态 > 自助原文），此处只触发刷新
+    composer.syncPlaceholder();
     assistantModeIcon.hidden = !assistant;
     // 助手形态里的会话由助手安排：用户侧「＋」不出现（宿主侧另有同一判据的拒收，见
     // chatPanel 的 `new_session` 分支）。切回自助形态即恢复。
@@ -3813,7 +3765,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     emptyStateView.update();
     // 按钮语义随形态重算：切到助手去掉停止态（微信心智，发送了就脱手）；
     // 切回自助恢复运行时控制（停止/暂停矩阵）
-    syncButtonSemantics();
+    syncComposer();
     // 顶部状态签随形态收放：切回自助不显示托管状态，切回助手按当前骨架重算
     hostedStatusView.refresh();
   }
@@ -3831,17 +3783,37 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     input.style.overflowY = input.scrollHeight > inputMaxHeight ? 'auto' : 'hidden';
   }
   function sendMessage(): void {
-    // ask 等待期：composer 不承担答题——若不拦截会直接开新轮，内核在新轮第一次迭代把在途
-    // 提问整批作废（每题回填 [ASK_ABORTED] 占位）。
-    // 故提交一律拒收并指引内联卡（文本保留在框内，不清空 = 不背刺）。
-    // 判据只读骨架相位、不含题数：webview 是第一道呈现拦截，宿主 sendInput 同判据兜底
-    //（旧 bundle / 竞态漏网）。停止能力不受影响——■ 仍走 stop 分支（内核收场本轮）。
+    // ask 作答期：底部输入框 = 当前题的作答代理（ASK-DOCK-1）。文本不再开新轮
+    //（那样内核会在新轮第一次迭代把在途提问整批作废，每题回填 [ASK_ABORTED]），
+    // 而是交给复答条记到本题：有字 → 记录并跳下一未答；已全答且输入为空 → 一次性提交。
+    // 判据用复答条自身是否激活（它才是「有哪些题」的真源），骨架相位只作宿主侧兜底。
+    if (askDock.isActive()) {
+      const raw = input.value.trim();
+      if (raw && !askDock.acceptsCustom()) {
+        // 本题只能点选：不动用户已打的字（保留 = 不背刺），只提示出口在哪
+        activityDrawerView.showActivity(
+          'info',
+          l10n.t('This question is answered by picking an option above'),
+        );
+        return;
+      }
+      if (raw) {
+        input.value = '';
+        input.style.height = 'auto';
+        input.style.overflowY = 'hidden';
+        autoResize();
+        reportComposerState(); // 框已清空，宿主侧的「有未发送文本」判据要同步
+      }
+      // 消费：有字 = 记录本题（并跳下一未答）；空字 + 全答完 = 一次性提交；其余为 no-op
+      askDock.acceptComposerText(raw);
+      syncComposer();
+      return;
+    }
+    // 骨架已声明 waiting(ask) 但复答条未激活（旧 bundle / 竞态漏网）：仍拒收，不在中途开新轮。
     if (skeletonState.phase === 'waiting' && skeletonState.reason === 'ask') {
       activityDrawerView.showActivity(
         'info',
-        l10n.t(
-          'Waiting for answers — answer each question in the card above; click ■ to stop this turn if you skip',
-        ),
+        l10n.t('Waiting for answers — answer each question in the card above'),
       );
       return;
     }
@@ -3892,8 +3864,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     input.style.height = 'auto';
     input.style.overflowY = 'hidden';
     // 清输入框后按钮语义也要重算（hasInput 变了）
-    syncButtonSemantics();
-    syncSendEnabled();
+    syncComposer();
     reportComposerState();
     // 提交点立即删草稿键（不等 250ms 防抖）：文本已经交出去了，若这 250ms 内进程退出，
     // 重启会把「已发出的内容」又填回输入框。宿主侧不再做这件事——它在 sendInput 的
@@ -4001,8 +3972,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   input.addEventListener('input', (e) => {
     autoResize();
     // 输入内容变化时，按钮语义（classList 图标）和 disabled 态都要重算
-    syncButtonSemantics();
-    syncSendEnabled();
+    syncComposer();
     reportComposerState();
     // HOST-CTX-13：@ 提及的**兜底触发路径**（中文输入法 / 粘贴）。
     // 根因：上方 keydown 路径的判据是 `e.key === '@'`——那是**按键事实**，依赖键盘布局与 IME 行为。
@@ -4046,8 +4016,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     const caret = at;
     input.setSelectionRange(caret, caret);
     autoResize();
-    syncSendEnabled();
-    syncButtonSemantics();
+    syncComposer();
     reportComposerState(); // 删 @ 也是文本变化（可能删空），宿主判据要跟着翻转
   }
 
@@ -4114,8 +4083,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     input.style.height = 'auto';
     input.focus();
     autoResize();
-    syncSendEnabled(); // 程序化回填不触发 input 事件，须手动同步可用性
-    syncButtonSemantics(); // 程序化回填同理不触发 input 事件，须同步按钮语义（标题随相位+输入重算）
+    syncComposer(); // 程序化回填不触发 input 事件，须手动同步可用性与按钮语义
     reportComposerState(); // 引用 chip 回填同样要让宿主知道「输入框里已有字」
   }
   document.addEventListener('click', onDocumentClick);
@@ -4330,37 +4298,20 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     });
   }
 
-  // 提问卡渲染（真源 = turn_update.state 的 waiting/ask）
-  // 职责与原 need_clarify 分支等价：优先内联块（askInlineView 挂问答交互行下），
-  // 无锚点时降级底部 clarifyBar 异常兜底。questions 来自 turn_update.state.questions
-  //（宿主 postTurnUpdate 投影派生，非独立消息载荷）。
+  // 复答条渲染（真源 = turn_update.state 的 waiting/ask）
+  // 形态：固定槽 #askDock 贴在输入区上方，消息流不留交互卡；questions 来自
+  // turn_update.state.questions（宿主 postTurnUpdate 投影派生，非独立消息载荷）。
   function renderAskPhase(questions: PendingQuestionDto[]): void {
     // 挂起批次收口：提问定型 = 本批工具不再执行，未升级预告行退场（幽灵块防残留）
     toolRow.dropStalePendingToolRows();
-    // 提问形态内联化：选择题 + 补充输入渲染到消息流提问块下方
-    //（对齐 TraeWork/主流对话流交互），不再用底部 clarifyBar 替换输入栏。
-    // 底部 clarifyBar 保留为异常兜底（无 assistant 块锚点时退化使用）
-    const askBlock = askInlineView.render(questions);
+    askDock.render(questions);
     // ask 挂起 = 本轮确定会续跑：把当前活动 assistant 块登记为续写锚。
     // 为什么必须在这里重设：`pausedAssistantEl` 会被视图重建（`resetChatView`）与中断收场清空，
     // 而续跑的 meta 只认这个锚——锚一缺就落「无锚兜底」建续接骨架，同一轮长出第二个角色名头块
-    // （真机症状：ask 作答后出现两行「角色名 · 模型名」）。ask 卡渲染是本轮「等作答→必续跑」
-    // 的唯一信号点，在此登记可一并覆盖重建 / 清锚全路径；无内联卡（降级 clarifyBar）不设，
-    // 避免把别的轮的块误登记成本轮续写锚（故用 else-if：只有内联卡成立才锁锚）。
-    if (!askBlock) {
-      const fallbackBlock = fallbackAskInlineView.render(questions);
-      if (fallbackBlock) {
-        clarifyBar.classList.add('visible');
-        inputBar.hidden = true;
-      }
-    } else {
-      // 从兜底切换到内联卡时，旧兜底已被幂等清理；同步收起外壳并恢复输入区。
-      if (clarifyBar.classList.contains('visible')) {
-        clarifyBar.classList.remove('visible');
-        inputBar.hidden = false;
-      }
-      if (activeAssistantEl?.isConnected) pausedAssistantEl = activeAssistantEl;
-    }
+    // （真机症状：ask 作答后出现两行「角色名 · 模型名」）。
+    // 复答条渲染是本轮「等作答→必续跑」的唯一信号点；判据仍是「当前块在线」，
+    // 不因复答条总能渲染就把悬空块也登记成锚（会指到已脱离文档的旧块上）。
+    if (activeAssistantEl?.isConnected) pausedAssistantEl = activeAssistantEl;
   }
 
   // 首屏刷新
@@ -4368,7 +4319,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   updateRoleBadge(); // 输入区角色徽章（首屏可能有历史推送的角色名）
   emptyStateView.updateRole(currentRoleName, currentRolePacks); // P3：空状态文案随当前角色生长（首屏可能已有角色推送）
   renderModelPicker();
-  syncSendEnabled(); // 初始输入为空 → 发送按钮禁用（输入后经 input 事件恢复）
+  syncComposer(); // 初始输入为空 → 发送按钮禁用（输入后经 input 事件恢复）
 
   // 通知 extension：脚本已就绪、监听器已注册，可安全回放会话
   // （消除折叠/展开重建 HTML 时，消息在监听器注册前到达而被丢弃的竞态）

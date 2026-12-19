@@ -179,9 +179,14 @@ export function createActivityDrawerView(deps: ActivityDrawerViewDeps): Activity
     };
     activityHistory.push(record);
     if (activityHistory.length > MAX_ACTIVITY_HISTORY) activityHistory.shift();
+    // P0 保护：当前显示 error 时，后续 info 不打断（仅进历史，主条保持错误可见）
+    const suppressed = level === 'info' && activityBar.dataset.level === 'error';
     // 新活动 ⇒ 标未读（抽屉收起态才标；拉开着说明用户正在看，不标）。
-    // 未读只亮 #dockChip 徽章、不弹时间线（宪法④）；事实位在此，呈现在 dock.resolve()。
-    if (!deps.isDockExpanded()) {
+    // **只有用户可能真错过时才标**（ASK-DOCK-1 批比对，防「chip 常亮」）：
+    // - error 级：可能刚弹就切走了，留个未读点；
+    // - 被 P0 挡掉的 info：主条根本没显示这条，不标就彻底丢了。
+    // 普通 info 会占主位显示 2.5s（用户当场看见），再标未读只是把入口点亮成常态噪点。
+    if (!deps.isDockExpanded() && (level === 'error' || suppressed)) {
       activityUnread = true;
     }
     renderActivityDetail();
@@ -192,7 +197,7 @@ export function createActivityDrawerView(deps: ActivityDrawerViewDeps): Activity
     deps.notifyDockChanged();
 
     // P0 保护：当前显示 error 时，后续 info 不打断（仅进历史，主条保持错误可见）
-    if (level === 'info' && activityBar.dataset.level === 'error') return;
+    if (suppressed) return;
 
     activityBar.dataset.level = level;
     // 🔴 禁整体赋值 className（`className = 'activity-bar ' + level` 会抹掉 dock.resolve()

@@ -183,7 +183,8 @@ export function createStatusDock(deps: StatusDockDeps): StatusDock {
    * ②其余活跃条单实例搬入 #dockControls（节点移动保留事件监听）；③非活跃条 hidden 退到
    * #dockChip 之上。时间线 #activityDetail 是 #dockPanel 的静态子节点，**永不参与搬运**。
    *
-   * 抽屉入口状态同在此单点裁决：rest>0 显「+N」，否则时间段有内容时显「活动」；
+   * 抽屉入口状态同在此单点裁决：rest>0 显「+N」，否则（仅未读时）显「活动」；
+   * 无未读且无收纳 ⇒ 入口整体隐藏（有事才现，ADR-037 修订）；
    * 未读只挂 chip 徽章，抽屉从不自动弹（宪法④，ADR-037）。
    */
   function resolve(): void {
@@ -229,17 +230,23 @@ export function createStatusDock(deps: StatusDockDeps): StatusDock {
       controls.appendChild(e.el);
     }
     controls.hidden = rest.length === 0;
-    // 抽屉入口：有被收纳的活跃条（+N）**或**时间段有内容（历史/指标）才可达。
-    // 时间线一旦有内容不清空（历史有界保留、metrics 渲染后常驻）⇒ 入口首次出现后常驻，
-    // 单条 error 8s 撤后历史仍可从这里拉开——C1 闭合的最后残余缺口（台账 P15 病③）。
+    // 抽屉入口：**有事才现**（ADR-037 修订·宪法⑤）。
+    // 旧判据 `rest>0 || timelineReady` 让入口首次出现后常驻——`timelineReady` = 历史非空，
+    // 而历史一旦写过就不再清空 ⇒ chip 事实上永远在，成了输入区左上角一枚孤零零的噪点，
+    // 而它承载的信息用户平时并不关心（四家主流 agent 都没有这个常驻面，属设计者自造形态）。
+    // 现判据只留「此刻真有东西要看」两种情形：有被收纳的活跃条（+N）、有未读（error 级 / 被挡掉的提示）。
+    // 平时不可达即不占位：旧历史仍在活动抽屉里（点开即见），宿主 Output 通道另有全量留档。
     // timelineReady/hasUnread 判据真源随活动抽屉域收口于 activityDrawerView.getDockState（第 4 刀）。
-    const { timelineReady, hasUnread } = deps.getDockState();
+    const { hasUnread } = deps.getDockState();
     // A 类阻断面板激活时入口一并让位（UI-CONFIRM-FIT-1 收尾，2026-10-22）：
     // 卡已按「输入框同盒替身」占据 inputBar 原位，chip 若留在卡上方，同盒错觉立即破功；
     // 且阻断态用户只能做「确认/拒绝」这一个决定，抽屉入口此刻没有承接面。
     // 代价与边界：隐藏的是**入口**不是数据——未读位由 activityDrawerView 持有，
     // 收卡后 resolve 重跑、chip 连同未读徽章原样恢复（不是清未读）。
-    const chipVisible = !confirmActive && (rest.length > 0 || timelineReady);
+    // `expanded` 必须在判据里：拉开抽屉只清未读、不新增 rest，若入口判据只看
+    // 「有事」，点开的瞬间入口自己消失、抽屉又被 `!chipVisible ⇒ expanded=false` 合上
+    // ——点击表现为「毫无反应」。故「正在看」本身即一种「有事」。
+    const chipVisible = !confirmActive && (rest.length > 0 || hasUnread || expanded);
     // 空态（入口不可达）时展开态无意义，强制收起——A 类阻断（confirm）同属入口不可达，
     // 由 chipVisible 判据统一覆盖；其余时刻**不替用户合抽屉**
     //（正在看历史时条全撤 = P10C open 轴血训的同一条纪律，折叠轴只剩这一个）。

@@ -68,7 +68,9 @@ const HTML = `
     <div class="round-nav__track"></div>
     <div class="round-nav__panel"><div class="round-nav__list"></div></div>
   </div>
-  <div id="clarifyBar"></div>
+  <!-- 镜像生产 DOM：问答复用条固定槽（ASK-DOCK-1）——贴输入区上方、#messages 之外；
+       题目与操作由 askDockView 动态构造。旧 #clarifyBar 兜底条随本批次退役。 -->
+  <section id="askDock" class="ask-dock" hidden aria-live="polite"></section>
   <!-- 镜像生产 DOM：审批卡归位在输入区紧上方、与 #messages 同级（2026-10-05 修复「卡挂
        滚动容器内不可见」）。本夹具是生产 buildHtml 的手工镜像，结构守卫另由源码级用例锁定。 -->
   <div id="writeConfirmCard" class="write-confirm-card" hidden>

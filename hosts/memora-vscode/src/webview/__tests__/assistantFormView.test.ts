@@ -244,9 +244,9 @@ describe('助手形态样式作用域守卫（漏前缀 = 漏到自助形态）'
         r.includes('.msg-ai-label') && r.includes('.round-block') && r.includes('.process-flow'),
     );
     expect(processRule).toBeDefined();
-    // 交互卡不是「运行过程」：提问卡不得被助手作用域隐藏（确认/授权在 dock 层另管）
+    // 交互卡不是「运行过程」：复答条不得被助手作用域隐藏（确认/授权在 dock 层另管）
     expect(css).not.toMatch(
-      /body\[data-form='assistant'\][^{}]*\.ask-inline[^{}]*\{[^}]*display:\s*none/,
+      /body\[data-form='assistant'\][^{}]*\.ask-dock[^{}]*\{[^}]*display:\s*none/,
     );
     // 气泡面：AI 回复在助手作用域内改左侧气泡并给背景
     expect(css).toMatch(

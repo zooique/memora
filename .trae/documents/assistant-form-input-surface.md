@@ -34,6 +34,13 @@
 自助形态没有任何一条选择器被改写：所有助手规则一律 `body[data-form='assistant']` 前缀，
 `#inputBox` 在自助下 `display:contents`，`applyForm` 只按常量补齐脚本侧表现。
 
+### 2.1 作答期（ASK-DOCK-1，2026-12-20）
+
+ask 期输入区不再是"原样 + 消息流里的提问卡"，而是"上方复答条 + 输入框就地改派"（`ADR-047`）：
+`#askDock` 是 `#inputBar` 前的静态兄弟节点（不出消息流），底部输入框变作答代理，`body.is-asking`
+收起加号/润色/图片/附件行。表现层收在 `webview/helpers/composerStateView.ts`（占位文字优先级 =
+作答态 > 助手形态 > 自助原文），故本文 §2 表格里「占位文字」一行在作答期让位于作答提示。
+
 ## 3. 工作台入口与抽屉
 
 - 顶部「工作台」按钮 `#assistantWorkbenchBtn`：`shouldOpenWorkbench` 判开合，上行

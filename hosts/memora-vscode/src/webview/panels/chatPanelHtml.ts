@@ -169,8 +169,6 @@ export function buildHtml(
        不把时间段做成本条子节点的原因不变：showActivity 每次整体重置
        activityBar.textContent，嵌套即被销毁。 -->
   <div id="activityBar" class="activity-bar" hidden></div>
-  <!-- 无消息锚点时的提问兜底容器；题目与操作由 askInlineView 动态构造。 -->
-  <div id="clarifyBar"></div>
   <!-- 审批卡（A 类决策面板）：classifyCommand 裁决需确认 / 脚本确认 / guest 写入时触发
        （owner 写文件已退役为直接落盘）。host 推送 write_confirm_request，webview 渲染此卡；
        用户确认/拒绝回传 write_confirm_answer。默认隐藏，由脚本按需显示（fail-closed：超时即拒）。
@@ -206,9 +204,10 @@ export function buildHtml(
       </div>
     </div>
   </div>
-  <!-- 状态抽屉（C1 · ADR-037 形态宪法的结构落点）：
-       唯一常驻状态面 = 入口 #dockChip——被收纳的活跃条 >0 时显「+N」，
-       仅有时间段内容时显「活动」；未读挂 is-unread 徽章。从不自动弹（宪法④）。
+  <!-- 状态抽屉（C1 · ADR-037 形态宪法，宪法⑤ 于 ASK-DOCK-1 批修订）：
+       入口 #dockChip = **有事才现**——有被收纳的活跃条时显「+N」，仅有未读时显「活动」，
+       两样都没有就整体隐藏（平时不占位、不产生噪点；旧历史点开抽屉即见，全量留档另有 Output 通道）。
+       未读挂 is-unread 徽章。从不自动弹（宪法④）。
        下拉体 #dockPanel 分两段：#dockControls 控件段（被收纳的活跃条由
        dock.resolve() 单实例搬运）+ #activityDetail 时间段（活动历史/诊断指标，
        静态固定，不再随瞬态条进出——P4 follower 机制在 C1 整组拆除）。
@@ -228,6 +227,11 @@ export function buildHtml(
       <div id="activityMetrics" class="activity-metrics" hidden></div>
     </div>
   </div>
+  <!-- 问答复用条（ASK-DOCK-1）：ask 恒贴在输入区正上方，与审批卡同层（#messages 之外）。
+       位置红线同审批卡：交互 UI 不入滚动容器，否则题多时提交按钮滚出视野、用户看不见出口。
+       单问 = 只有一个问题的多问（不出选项卡）；多问出 1..n 可切换页签，可来回改选，
+       最后一次性提交。题面/选项/提交按钮由 askDockView 动态构造，显隐由它单点裁决。 -->
+  <section id="askDock" class="ask-dock" hidden aria-live="polite"></section>
   <div id="inputBar">
     <!-- 一键到底（对齐 TRAE App / TraeWork「上滚后回到底部」）：真机反馈 2026-10-01——
          原挂在 #messages 内：#messages 是 overflow-y:auto 滚动容器，absolute 子元素随内容

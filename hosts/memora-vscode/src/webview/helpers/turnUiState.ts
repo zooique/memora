@@ -108,6 +108,12 @@ export interface ButtonSemanticsInput {
    *  发送键恒为发送语义（空输入禁用、有输入排队），暂停键恒无职责；连发走 interjection
    *  排队（链路两形态共用）。自助保持原矩阵（运行时控制是自助会话的既有能力）。 */
   form?: UiForm;
+  /**
+   * ask 作答期快照（ASK-DOCK-1）：给定时 `waiting(ask)` 的发送键改派「记录本题 / 提交全部」，
+   * **不再宣告硬停止**——停止出口移到复答条头部的「跳过本轮」，同一槽位不能再身兼二义。
+   * 不给（缺省）= 旧行为，供未接复答条的环境（旧 bundle / 测试夹具）原样运行。
+   */
+  ask?: { allowsCustom: boolean; allAnswered: boolean };
 }
 
 /**
@@ -145,8 +151,8 @@ export interface ButtonSemantics {
  * 故提交当前由 webview `sendMessage` 与宿主 `sendInput` 双层拒收，答题唯一入口 = 内联提问卡。
  *
  * `disabled` 判据（发送键）：**只有 `done` + 空输入**才禁用——运行中（thinking/paused）无论有无输入
- * 都可用（有输入 = interject 排队 / 带补充续跑；ask 期有输入虽 enabled，但提交被上述
- * 双侧守卫拒收并指引内联卡，不会落地为答题）。
+ * 都可用（有输入 = interject 排队 / 带补充续跑；ask 期按 `input.ask` 改派为「记录本题」
+ * 或「提交全部」，本题仅可点选且未答满时禁用）。
  *
  * `polish.disabled` 判据：**恒等于 `!hasInput`**，不随 turn 状态分叉（运行中补充输入同样可润色）。
  */
@@ -223,6 +229,25 @@ export function deriveButtonSemantics(input: ButtonSemanticsInput): ButtonSemant
     // ask 期「有输入」同样不宣告：那会显示「发送补充并继续」，而实际提交走 answerQuestion
     // （只配第 1 题、其余 [ASK_ABORTED]）——标签与行为分裂，见函数头「续跑键宣告纪律」
     const askWaiting = state.phase === 'waiting' && state.reason === 'ask';
+    // ASK-DOCK-1：作答期发送键回收为「记录 / 提交」——文本入口只有一个（底部输入框），
+    // 点下去必须落在「记下这题的答案」上，而不是把在途提问整批作废（旧行为的直接后果）。
+    // 停止能力不丢：复答条头部有「跳过本轮」（走 `{type:'stop'}`），职责分家、各占一个出口。
+    if (askWaiting && input.ask) {
+      const { allowsCustom, allAnswered } = input.ask;
+      const canRecord = allowsCustom && hasInput;
+      const canSubmit = allAnswered && !hasInput;
+      return {
+        pause: null,
+        send: {
+          loading: false,
+          title: canRecord ? l10n.t('Record this answer') : l10n.t('Submit all answers'),
+          ariaLabel: canRecord ? l10n.t('Record this answer') : l10n.t('Submit answers'),
+          // 本题仅可点选 且 尚未全部答完 ⇒ 输入框无从记录、也无提交面：禁用（不改文案）
+          disabled: !canRecord && !canSubmit,
+        },
+        polish: { disabled: polishDisabled },
+      };
+    }
     const showPause = !askWaiting && (hasInput || plainResume);
     return {
       // 已挂起：pause 按钮承担「继续」（有输入 = 带补充续跑；空输入 = 纯续跑，仅 pause 相位）

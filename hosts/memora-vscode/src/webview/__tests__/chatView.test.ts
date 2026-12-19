@@ -565,7 +565,7 @@ describe('chatView clear_ok 消息区清理', () => {
       event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
     });
     dispatch({ type: 'chunk', content: '提问前正文', roundId: 'r1' });
-    // ② LLM 调用 ask_user 暂停 → 提问块（ask-inline）挂出（消息流渲染，此处省略交互 DOM）
+    // ② LLM 调用 ask_user 暂停 → 复答条挂出（输入区上方渲染，此处省略交互 DOM）
     dispatch({ type: 'paused' });
     // ③ 用户回答：宿主 post user(kind=question-answer)（运行时无 question 回顾行，仅回答行）
     dispatch({
@@ -1365,8 +1365,10 @@ describe('chatView 打断能力（mvp-scope stop / 插话）', () => {
       reason: 'ask',
       questions: [{ slot: 'q1', question: '需要补充什么？' }],
     });
-    const askInput = document.querySelector('.ask-inline__input') as HTMLInputElement;
+    // 作答期文本入口 = 底部 composer（卡内不再有每题输入框）
+    const askInput = document.getElementById('input') as HTMLTextAreaElement;
     askInput.value = '补一段';
+    askInput.dispatchEvent(new Event('input', { bubbles: true }));
     askInput.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Enter',
@@ -1379,6 +1381,7 @@ describe('chatView 打断能力（mvp-scope stop / 插话）', () => {
       kind: 'answer',
       answers: ['补一段'],
     });
+    expect(askInput.value).toBe('补一段');
   });
 
   it('interrupted 渲染「已停止生成」提示条', () => {
@@ -1578,7 +1581,7 @@ describe('chatView Phase 4 按钮矩阵（会话态 × 输入内容）', () => {
     expect(pauseBtn.hidden).toBe(true);
   });
 
-  it('ask 等待期 Enter 拒收：不 post input（防单条文本被当作第 1 题答案），文本保留', () => {
+  it('ask 作答期 Enter 不当作新轮发送：只记本题，第二次回车才提交', () => {
     const { postMessage } = mountChatView();
     const input = document.getElementById('input') as HTMLTextAreaElement;
     dispatchTurn({
@@ -1586,30 +1589,41 @@ describe('chatView Phase 4 按钮矩阵（会话态 × 输入内容）', () => {
       reason: 'ask',
       questions: [{ slot: 'q1', askCallId: 'call_q1', question: '主角职业？' }],
     });
-    input.value = '不回答，先补充背景';
+    input.value = '机械师';
     input.dispatchEvent(new Event('input'));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     // 旧实现：post {kind:'send'} ⇒ 宿主 answerInput([text]) ⇒ 内核只配第 1 题、
-    // 其余题 [ASK_ABORTED]（多题批次静默丢答）。新实现整条拒收并指引内联卡。
-    // 变异锚：删掉 sendMessage 的 ask 守卫 ⇒ 本例如上断言红（出现 kind:'send' 消息）。
+    // 其余题 [ASK_ABORTED]（多题批次静默丢答），且新轮第一次迭代把在途提问整批作废。
+    // 新实现：文本落在本题答案上，**不产生任何 kind:'send'**。
+    // 变异锚：删掉 sendMessage 的 askDock 分支 ⇒ 本例红（出现 kind:'send' 消息）。
     expect(
-      postMessage.mock.calls.filter(([m]) => (m as { type?: string }).type === 'input'),
+      postMessage.mock.calls.filter(
+        ([m]) => (m as { type?: string; kind?: string }).type === 'input',
+      ),
     ).toHaveLength(0);
-    // 拒收不得吞内容：清框发生在 postMessage 之后，本条同时锁定「守卫在清框之前」
-    expect(input.value).toBe('不回答，先补充背景');
+    // 文本已作为本题答案消费（框清空）；单题答完，空回车 = 提交
+    expect(input.value).toBe('');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['机械师'],
+    });
   });
 
-  it('unanswered 行上屏即销毁提问卡（强制中断后不得留可提交的答题面）', () => {
+  it('unanswered 行上屏即收起复答条（强制中断后不得留可提交的答题面）', () => {
     mountChatView();
-    // 提问卡的真机挂载由 renderAskPhase 负责（渲染另有测试覆盖）；本判据只验「销毁」，
-    // 故直接把卡片构造在屏上以隔离渲染前提（销毁走 document.querySelector，与挂载位置无关）。
-    const card = document.createElement('div');
-    card.className = 'ask-inline';
-    document.body.appendChild(card);
-    expect(document.querySelector('.ask-inline')).not.toBeNull();
+    // 作答期真机形态：复答条由 renderAskPhase 渲染（另有测试覆盖）；本判据只验「收起」。
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'q1', askCallId: 'call_q1', question: '主角职业？' }],
+    });
+    const dockEl = document.getElementById('askDock') as HTMLElement;
+    expect(dockEl.hidden).toBe(false);
     // 真机实证：停止后宿主逐条 post kind:'unanswered'，而销毁判据旧实现只认 'timeout'
-    // ⇒ 三条「未回答」与仍可提交的答题卡同屏（提问已中断，却还能点「提交回答」）。
-    // 变异锚：判据回退成 `kind === 'timeout'` ⇒ 本例红在 toBeNull。
+    // ⇒ 三条「未回答」与仍可提交的答题面同屏（提问已中断，却还能点「提交回答」）。
+    // 变异锚：判据回退成 `kind === 'timeout'` ⇒ 本例红在 hidden。
     dispatch({
       type: 'user',
       text: '[ASK_ABORTED] 该提问未被回答（会话在此处中断）',
@@ -1619,7 +1633,8 @@ describe('chatView Phase 4 按钮矩阵（会话态 × 输入内容）', () => {
       inputId: 'call_q1',
       question: '主角职业？',
     });
-    expect(document.querySelector('.ask-inline')).toBeNull();
+    expect(dockEl.hidden).toBe(true);
+    expect(document.body.classList.contains('is-asking')).toBe(false);
   });
 
   // ─── done × 输入内容 ───
@@ -2108,7 +2123,8 @@ describe('chatView 事件流对齐（P1 事件流 / P2 活动指标）', () => {
 // 折叠轴 + 抽屉展开轴」两套折叠语义并存，靠 reconcileActivityDetailVisibility 缝合。
 // C1 终态（ADR-037 四宪法）：时间线**静态固定**在 #dockPanel 第二段，永不参与搬运；
 // details 退化为普通 div，折叠轴只剩 #dockChip 点击翻转的 _dockExpanded 一个；
-// 未读只亮入口徽章，抽屉从不自动弹；入口在「rest>0 ‖ 历史非空 ‖ metrics 已渲染」时常驻。
+// 未读只亮入口徽章，抽屉从不自动弹；入口判据（2026-12-20 修订）＝
+// 「被收纳条>0 ‖ 未读 ‖ 正展开」——历史/指标「有内容」不再等于「该占位」。
 describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C1 · UI-CONFIRM-P10）', () => {
   const detail = (): HTMLElement => document.getElementById('activityDetail') as HTMLElement;
   const actBar = (): HTMLElement => document.getElementById('activityBar') as HTMLElement;
@@ -2119,9 +2135,14 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
     document.querySelector('.status-dock__chip') as HTMLButtonElement;
   const controls = (): HTMLElement => document.getElementById('dockControls') as HTMLElement;
 
-  /** 触发一条info 活动（进历史 + 收起态标未读），不与其他 B 类条争主位 */
+  /** 触发一条info 活动（进历史，不标未读——本仓 2026-12-20 起 info 不算「有事」） */
   function pushActivity(text: string): void {
     dispatch({ type: 'notice', level: 'info', message: text });
+  }
+
+  /** 触发一条error 活动：唯一「必须让用户知道」的等级，入口据此亮起（有事才现） */
+  function pushError(text = '会话异常：超时'): void {
+    dispatch({ type: 'notice', level: 'error', message: text });
   }
 
   /**
@@ -2133,12 +2154,12 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
     chip().click();
   }
 
-  it('🔴 未读治本：新活动只亮入口徽章、抽屉不自动弹；拉开已读，收起后入口常驻但不提示', () => {
+  it('🔴 未读治本：error 只亮入口徽章、抽屉不自动弹；拉开已读，收起后入口随即隐去（有事才现）', () => {
     mountChatView();
     // 初始：入口/抽屉体皆不可达
     expect(chip().hidden).toBe(true);
     expect(panel().hidden).toBe(true);
-    pushActivity('正在思考');
+    pushError('会话异常：超时');
     // 未读 ⇒ 入口可达 + 亮徽章 + 文案「活动」（单条活跃无收纳，rest=0）；抽屉体仍隐藏
     expect(chip().hidden).toBe(false);
     expect(chip().textContent).toBe('Activity');
@@ -2148,37 +2169,53 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
     // 用户拉开 ⇒ 抽屉体显形、徽章消（拉开＝已读）；内容没丢（历史在时间段里）
     toggleDrawer();
     expect(panel().hidden).toBe(false);
+    // 🔴 入口不能在这一刻消失：拉开只清未读不新增收纳条，判据若漏「正展开」则
+    // chip 被 !chipVisible 藏起、抽屉同帧被合上 ⇒ 点击表现为毫无反应（首版实测）
+    expect(chip().hidden).toBe(false);
     expect(chip().getAttribute('aria-expanded')).toBe('true');
     expect(chip().classList.contains('is-unread')).toBe(false);
-    expect(detail().querySelector('#activityList')?.textContent).toContain('正在思考');
-    // 🔴 治「基本常驻」的关键：收起后抽屉体隐藏；但与旧 details 时代不同——
-    // 历史非空 ⇒ 入口**常驻可达**（只是不亮徽章），随时能再拉开
+    expect(detail().querySelector('#activityList')?.textContent).toContain('会话异常：超时');
+    // 🔴 2026-12-20 起与旧语义分道：无事（rest=0、未读已清、已收起）⇒ 入口不再占位。
+    // 历史仍在，只是不拿一个常驻按钮去提醒用户「这里有点东西」。
     toggleDrawer();
     expect(panel().hidden).toBe(true);
+    expect(chip().hidden).toBe(true);
+    // 再出一条 error ⇒ 入口立刻回来（可按需查看，不是一次性的）
+    pushError('护栏规则未生效');
     expect(chip().hidden).toBe(false);
-    expect(chip().classList.contains('is-unread')).toBe(false);
-    expect(chip().textContent).toBe('Activity');
+    expect(chip().classList.contains('is-unread')).toBe(true);
+  });
+
+  it('info 级活动不点亮入口（信息噪点治理）：只进历史，入口保持隐藏；打开抽屉仍能查到', () => {
+    mountChatView();
+    pushActivity('正在思考');
+    expect(chip().hidden).toBe(true); // 主条自己就是全部信息，不需要第二个入口
+    // 真有 error 时入口才现身，且历史里 info 一条不丢
+    pushError();
+    toggleDrawer();
+    expect(detail().querySelector('#activityList')?.textContent).toContain('正在思考');
   });
 
   it('新活动重新标未读（未读不是一次性开关），但始终不自动弹', () => {
     mountChatView();
-    pushActivity('第一条');
+    pushError('第一条');
     toggleDrawer(); // 拉开（已读）
     expect(panel().hidden).toBe(false);
     toggleDrawer(); // 收起
     expect(panel().hidden).toBe(true);
-    // 真实交互链：读过 → 收起 → 新活动到达 ⇒ 徽章重新亮，抽屉体仍隐藏
-    pushActivity('第二条');
+    expect(chip().hidden).toBe(true); // 无事 ⇒ 入口隐去
+    // 真实交互链：读过 → 收起 → 新 error 到达 ⇒ 徽章重新亮，抽屉体仍隐藏
+    pushError('第二条');
     expect(chip().classList.contains('is-unread')).toBe(true);
     expect(panel().hidden).toBe(true);
   });
 
   it('展开态收到新活动不重复标未读（用户正在看，别在他眼皮底下亮徽章）', () => {
     mountChatView();
-    pushActivity('第一条');
+    pushError('第一条');
     toggleDrawer(); // 拉开＝已读
     // 仍展开 ⇒ 新活动不再标未读，抽屉体保持展开
-    pushActivity('第二条');
+    pushError('第二条');
     expect(chip().classList.contains('is-unread')).toBe(false);
     expect(panel().hidden).toBe(false);
   });
@@ -2232,9 +2269,8 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
     // 🔴 时间线仍在抽屉体——它不再有「随条回主位区」这回事
     expect(detail().parentElement).toBe(panel());
     expect(panel().hidden).toBe(true); // 不自动弹
-    // 历史入口仍可达
-    expect(chip().hidden).toBe(false);
-    expect(chip().textContent).toBe('Activity');
+    // 升主位的是一条 info：主条已承载信息、无收纳、无未读 ⇒ 入口不占位（有事才现）
+    expect(chip().hidden).toBe(true);
   });
 
   it('静态链：浮层主位定位于 toast 槽，其下恒为静态抽屉体/入口（UI-TOAST-1 · C1 链 = 非活跃条 → chip → panel → inputBar）', () => {
@@ -2421,22 +2457,23 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
       mountChatView();
       pushMetrics(5);
       readAndCollapse();
-      // 收起态来一条活动 ⇒ 活动未读位标未读（徽章统一在入口）
-      dispatch({ type: 'notice', level: 'info', message: '正在思考' });
+      // 收起态来一条 error ⇒ 活动未读位标未读（徽章统一在入口）
+      dispatch({ type: 'notice', level: 'error', message: '会话异常：超时' });
       expect(chip().classList.contains('is-unread')).toBe(true);
       expect(panel().hidden).toBe(true);
     });
 
     it('指标块渲染与抽屉显隐解耦（渲染职责不被未读判据劫持）', () => {
       // 回归锁：判据一度拿 activityMetrics.hidden 当事实源 ⇒ 渲染结果反向污染显隐决策。
-      // 本条锁住「指标块画出来了（hidden=false）但读过收起后抽屉体可独立隐藏」这个组合。
+      // 本条锁住「指标块画出来了（hidden=false）但读过收起后抽屉体隐藏、入口也随未读退场」。
       mountChatView();
       pushMetrics(5);
       expect(metrics().hidden).toBe(false); // 指标块已渲染
       readAndCollapse();
       expect(metrics().hidden).toBe(false); // 指标块仍在（内容不丢）
       expect(panel().hidden).toBe(true); // 但抽屉体收起
-      expect(chip().hidden).toBe(false); // 入口仍在（metrics 常驻时间段）
+      // 无事才现：未读已清、无收纳条 ⇒ 入口不占位（旧语义「metrics 常驻入口」已退役）
+      expect(chip().hidden).toBe(true);
     });
 
     it('🔴 审计守卫：path-allow 正常累计（total 涨/denied 不涨）不重亮；新增拒绝才唤起（变异：信号用 total 必红）', () => {
@@ -2472,7 +2509,7 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
   });
 
   describe('P4 补审 B：条自动撤时时间线存活 + 唯一折叠轴不被裁决翻转（C1 终态）', () => {
-    // info 条 2500ms 自动撤是本组的触发源，统一切假钟，afterEach 还原防污染他组
+    // error 条 8000ms 自动撤是本组的触发源，统一切假钟，afterEach 还原防污染他组
     beforeEach(() => {
       vi.useFakeTimers();
     });
@@ -2490,14 +2527,14 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
       expect(chip().getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('🔴 条 2500ms 自动撤：入口与时间线不陪葬，未读徽章仍在；拉开可见历史、收起后入口常驻（变异：入口判据退回 rest>0 必红）', () => {
+    it('🔴 条 2500ms 自动撤：入口与时间线不陪葬，未读徽章仍在；拉开可见历史、收起后入口隐去（变异：入口判据退回 rest>0 必红）', () => {
       mountChatView();
-      pushActivity('正在思考');
+      pushError('正在思考');
       expect(actBar().hidden).toBe(false);
-      // info 条 2500ms 到期撤出收纳器
-      vi.advanceTimersByTime(2500);
+      // error 条 8000ms 到期撤出收纳器
+      vi.advanceTimersByTime(8000);
       expect(actBar().hidden).toBe(true);
-      // 🔴 C1 闭合的核心缺口：条没了，入口仍可达（历史非空）、文案退为「活动」、未读仍亮
+      // 🔴 C1 闭合的核心缺口：条没了，入口仍可达（未读未消费）、文案退为「活动」
       expect(chip().hidden).toBe(false);
       expect(chip().textContent).toBe('Activity');
       expect(chip().classList.contains('is-unread')).toBe(true);
@@ -2506,18 +2543,18 @@ describe('P4 状态抽屉：时间线静态固定 + 未读只亮入口徽章（C
       toggleDrawer();
       expect(panel().hidden).toBe(false);
       expect(detail().querySelector('#activityList')?.textContent).toContain('正在思考');
-      // 收起 ⇒ 徽章已消、入口常驻
+      // 收起 ⇒ 徽章已消、无事 ⇒ 入口退场（历史仍留档，下次有事再拉）
       toggleDrawer();
       expect(panel().hidden).toBe(true);
-      expect(chip().hidden).toBe(false);
+      expect(chip().hidden).toBe(true);
       expect(chip().classList.contains('is-unread')).toBe(false);
     });
 
     it('🔴 抽屉拉开时条自动撤：抽屉不被强制合上（变异：空 rest 时无条件收抽屉必红）', () => {
       mountChatView();
-      pushActivity('正在思考');
+      pushError('正在思考');
       toggleDrawer(); // 用户正在看
-      vi.advanceTimersByTime(2500); // 条撤
+      vi.advanceTimersByTime(8000); // 条撤
       expect(actBar().hidden).toBe(true);
       // 正在看的东西不许消失：唯一折叠轴不被 dock.resolve() 替用户翻回
       expect(panel().hidden).toBe(false);
@@ -2652,9 +2689,9 @@ describe('UI-TOAST-1 瞬态提示浮层化（活动条出流 · 不挤占消息�
     vi.useFakeTimers();
     try {
       mountChatView();
-      dispatch({ type: 'notice', level: 'info', message: '提示' });
+      dispatch({ type: 'notice', level: 'error', message: '提示' });
       expect(slot().contains(actBar())).toBe(true);
-      vi.advanceTimersByTime(2500); // info 档自动撤
+      vi.advanceTimersByTime(8000); // error 档自动撤
       expect(actBar().hidden).toBe(true);
       expect(slot().contains(actBar())).toBe(false);
       expect(actBar().classList.contains('is-toast')).toBe(false);
@@ -2663,7 +2700,7 @@ describe('UI-TOAST-1 瞬态提示浮层化（活动条出流 · 不挤占消息�
       const siblings = Array.from(inputBar().parentElement?.children ?? []);
       expect(siblings.indexOf(actBar())).toBeLessThan(siblings.indexOf(chip()));
       expect(inputBar().previousElementSibling).toBe(panel());
-      // 历史与入口不陪葬（C1 不变式）
+      // 历史与入口不陪葬（C1 不变式）：条撤了，未读还亮着，入口就在
       expect(chip().hidden).toBe(false);
       expect(chip().textContent).toBe('Activity');
     } finally {
@@ -6905,7 +6942,7 @@ describe('chatView 占用构成条：圆环 hover 卡片内分段比例条（HOS
   });
 });
 
-describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () => {
+describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-20）', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
   });
@@ -6913,9 +6950,24 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
     vi.restoreAllMocks();
   });
 
-  it('turn_update(waiting/ask) 携带 options → 消息流内联选择题渲染可点选项按钮（提问下方，非底部弹层）', () => {
+  /** 固定槽（#askDock）——复答条的唯一容器，恒在 #messages 之外 */
+  function dock(): HTMLElement {
+    return document.getElementById('askDock') as HTMLElement;
+  }
+  /** 底部输入框（作答期 = 当前题的作答代理） */
+  function composer(): HTMLTextAreaElement {
+    return document.getElementById('input') as HTMLTextAreaElement;
+  }
+  /** 在输入框键入并回车（零延迟同步链路：Enter → sendMessage → 复答条消费） */
+  function typeAndEnter(text: string): void {
+    const input = composer();
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
+
+  it('单问：渲染在输入区固定槽（不在 #messages 内），点选后可一次性提交', () => {
     const { postMessage } = mountChatView();
-    // 先建提问骨架作为内联锚点（提问块；纯视觉锚点，不含完整内核流）
     dispatch({
       type: 'process_event',
       event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
@@ -6931,96 +6983,38 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
         },
       ],
     });
-    // 内联选择题在消息流内（提问块下方），而非底部 clarifyBar 替换输入栏
-    const box = document.querySelector('.ask-inline') as HTMLElement;
+    const box = dock();
     expect(box).not.toBeNull();
-    expect(box.querySelector('.ask-inline__q')?.textContent).toBe('请描述当前任务目标');
-    const btns = box.querySelectorAll('.ask-inline__opt');
+    expect(box.hidden).toBe(false);
+    // 🔴 位置不变量：交互面不得挂在滚动容器里（#messages 是 overflow:auto，题多时提交按钮会滚出视野）
+    expect(document.getElementById('messages')!.contains(box)).toBe(false);
+    expect(box.querySelector('.ask-dock__q')?.textContent).toBe('请描述当前任务目标');
+    const btns = box.querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
     expect(btns).toHaveLength(2);
-    expect(btns[0].textContent).toBe('延续当前会话目标');
-    expect(btns[1].textContent).toBe('开启新任务');
-    // 缺省 allowCustom=false：保留输入节点但隐藏，仅可点选；提交按钮仍在。
-    const input = box.querySelector('.ask-inline__input') as HTMLInputElement;
-    expect(input).not.toBeNull();
-    expect(input.hidden).toBe(true);
-    expect(box.querySelector('.ask-inline__submit')).not.toBeNull();
-    // 底部 clarifyBar 不激活（主路径已内联）
-    expect(
-      (document.getElementById('clarifyBar') as HTMLElement).classList.contains('visible'),
-    ).toBe(false);
-    expect(postMessage).not.toHaveBeenCalledWith({ type: 'input', kind: 'answer' });
-  });
-
-  it('replay 与 waiting(ask) 同一条消息 → 提问 UI 不得被重放重建抹掉（渲染须后于重放）', () => {
-    mountChatView();
-    // 提问骨架作为内联锚点（提问挂起时消息流里已有 assistant 段，正常形态）
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
-    // 宿主在有未答提问时重放：视图重建后的 ready 握手重放（切走再切回）、流尾「流期间视图
-    // 重建过」补重放，都走 `postTurnUpdate(undefined, true)`——**同一条消息**既带 replay:true
-    // 又带 state(waiting/ask + questions)。
-    dispatch({
-      type: 'turn_update',
-      rounds: [],
-      replay: true,
-      state: {
-        phase: 'waiting',
-        reason: 'ask',
-        questions: [{ slot: 'task', question: '确认执行？', options: ['是', '否'] }],
-      },
-    });
-    // 不变量：提问未答 ⇒ 必然存在**可见**的提问 UI（内联卡 或 底部兜底条），不得两者皆无
-    // ——顺序契约（重放先、提问渲染后）的事故背景见 chatView.ts turn_update 分支注释。
-    const inline = document.querySelector('.ask-inline');
-    const bar = document.getElementById('clarifyBar') as HTMLElement;
-    expect(inline !== null || bar.classList.contains('visible')).toBe(true);
-    // 提问原文必须在场（两种形态任一承载）
-    const shown = inline?.querySelector('.ask-inline__q')?.textContent ?? bar.textContent ?? '';
-    expect(shown).toContain('确认执行？');
-  });
-
-  it('点击内联选项 → 标记该题已答 is-selected，再点「提交回答」提交 input(kind=answer) 单元素', () => {
-    const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [
-        {
-          slot: 'task',
-          question: '请描述当前任务目标',
-          options: ['延续当前会话目标', '开启新任务'],
-        },
-      ],
-    });
-    const btns = document.querySelectorAll<HTMLButtonElement>('.ask-inline__opt');
-    const submit = document.querySelector('.ask-inline__submit') as HTMLButtonElement;
-    // 统一形态：单问 = 一个问题的多问——点选项先标记（高亮），全部答完才可点「提交回答」
+    // 单问不出页签（多问的 n=1 退化）
+    expect(box.querySelectorAll('.ask-dock__tab')).toHaveLength(0);
+    // 缺省 allowCustom=false：输入框本槽只读（本题只能点选）
+    expect(composer().readOnly).toBe(true);
+    const submit = box.querySelector('.ask-dock__submit') as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    (btns[1] as HTMLButtonElement).click();
-    // 点选项不立即提交（无二次回车/即答自提交；按钮此时已答→可提交）
+    btns[1].click();
+    // 点选不立即提交（可再点改选），标记 is-selected
     expect(postMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'input', kind: 'answer' }),
     );
-    expect((btns[1] as HTMLElement).classList.contains('is-selected')).toBe(true);
+    expect(btns[1].classList.contains('is-selected')).toBe(true);
     expect(submit.disabled).toBe(false);
     submit.click();
-    // 一次性提交单元素数组（与提问按序一对一）
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
       answers: ['开启新任务'],
     });
-    // 内联块已移除（答案就位）
-    expect(document.querySelector('.ask-inline')).toBeNull();
+    // 提交后固定槽收起（答案就位，不留可重复提交的面）
+    expect(box.hidden).toBe(true);
   });
 
-  it('多 ask 聚合（P2）：逐题点选高亮 is-selected，部分作答可提交（未答位空串）', () => {
+  it('多问：1..n 页签可切换，逐题独立作答、可来回改选，按提问顺序一次提交', () => {
     const { postMessage } = mountChatView();
     dispatch({
       type: 'process_event',
@@ -7034,293 +7028,83 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
         { slot: 'q2', question: '篇幅长度？', options: ['短篇', '长篇'] },
       ],
     });
-    const box = document.querySelector('.ask-inline') as HTMLElement;
-    expect(box).not.toBeNull();
-    // 多问：每题渲染一个 item（两题各自选项组 + 每题输入框），统一形态（单/多问同构）
-    expect(box.querySelectorAll('.ask-inline__item')).toHaveLength(2);
-    // 提交按钮初始 disabled（0 答不可提交）
-    const submit = box.querySelector('.ask-inline__submit') as HTMLButtonElement;
-    expect(submit).not.toBeNull();
+    const box = dock();
+    const tabs = box.querySelectorAll<HTMLButtonElement>('.ask-dock__tab');
+    expect(tabs).toHaveLength(2);
+    const items = box.querySelectorAll<HTMLElement>('.ask-dock__item');
+    expect(items).toHaveLength(2);
+    // 一题一面：只有当前题可见（DOM 全渲染，切页签只是 hidden 切换 ⇒ 答案不丢）
+    expect([...items].map((it) => it.hidden)).toEqual([false, true]);
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    // 全部选项常驻 DOM（各题一组，共 4 个）
+    expect(box.querySelectorAll('.ask-dock__opt')).toHaveLength(4);
+    const submit = box.querySelector('.ask-dock__submit') as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    // 只答第 1 题：**不自动提交**（点选项 ≠ 提交，坑：点一个即提交会跳过其余问题）；
-    // 但已可提交（ASK-PARTIAL-ANSWER-1 判据②：部分作答合法），按钮明示还差几题
-    const btns = box.querySelectorAll<HTMLButtonElement>('.ask-inline__opt');
-    expect(btns).toHaveLength(4);
-    (btns[0] as HTMLButtonElement).click(); // 第一题「中文」
-    // 点选不触发提交（postMessage 在此仅 mount ready 调用）
+    // 答第 1 题 → 页签亮「已答」，按钮明示还差几题
+    (box.querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
+    expect(tabs[0].classList.contains('is-answered')).toBe(true);
+    expect(submit.disabled).toBe(false);
+    expect(submit.textContent).toContain('1 unanswered');
+    // 切到第 2 题：面板可见性随页签走
+    tabs[1].click();
+    expect(tabs[1].classList.contains('is-active')).toBe(true);
+    expect([...items].map((it) => it.hidden)).toEqual([true, false]);
+    (box.querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[3] as HTMLButtonElement).click();
+    // 切回第 1 题改选：既有的 is-selected 保留（可改答案）
+    tabs[0].click();
+    const q1Opts = items[0].querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
+    expect(q1Opts[0].classList.contains('is-selected')).toBe(true);
+    q1Opts[1].click();
+    expect(q1Opts[1].classList.contains('is-selected')).toBe(true);
+    expect(q1Opts[0].classList.contains('is-selected')).toBe(false);
+    submit.click();
+    // 位次不变量：按提问顺序原样回传（改选后的值 = 第 1 题「英文」）
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['英文', '长篇'],
+    });
+  });
+
+  it('composer = 当前题作答代理：回车记录本题并跳下一未答，全答完的回车 = 一次性提交', () => {
+    const { postMessage } = mountChatView();
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [
+        { slot: 'q1', question: '语言？' },
+        { slot: 'q2', question: '篇幅？' },
+      ],
+    });
+    // 无选项 ⇒ 恒可自由输入：输入框可写，短档限长
+    expect(composer().readOnly).toBe(false);
+    expect(composer().maxLength).toBe(MAX_ASK_ANSWER_CHARS);
+    typeAndEnter('中文');
+    // 记录本题：不发 answer（其余题还没答），输入框清空，焦点跳到下一未答
     expect(postMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'input', kind: 'answer' }),
     );
-    expect(submit.disabled).toBe(false);
-    expect(submit.textContent).toContain('1 unanswered');
-    // 已答题按钮高亮 is-selected（可再点改选）
-    expect((btns[0] as HTMLElement).classList.contains('is-selected')).toBe(true);
-    expect((btns[1] as HTMLElement).classList.contains('is-selected')).toBe(false);
-    // 答完第 2 题 → 提交按钮 enabled → 一次性提交 answers 数组（与提问按序一对一）
-    (btns[3] as HTMLButtonElement).click(); // 第二题「长篇」
-    expect(submit.disabled).toBe(false);
-    submit.click();
+    expect(composer().value).toBe('');
+    const tabs = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__tab');
+    expect(tabs[1].classList.contains('is-active')).toBe(true);
+    expect(tabs[0].classList.contains('is-answered')).toBe(true);
+    // 答第 2 题 → 全部答完；此时空输入的回车 = 提交（不再是「记录」）
+    typeAndEnter('长篇');
+    typeAndEnter('');
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
       answers: ['中文', '长篇'],
     });
-    // 提交后内联块移除（聚合卡片任务完成）
-    expect(document.querySelector('.ask-inline')).toBeNull();
+    expect(dock().hidden).toBe(true);
   });
 
-  it('ask 点选项自动 continue → resume 原位续写单块（问题回归：防建块 B 致双复制条/错位）', () => {
+  it('allowCustom=false 的题：输入框只读，输入框提交被拒且文本保留（不背刺）', () => {
     const { postMessage } = mountChatView();
-    // ① 建块 A：meta + 正文（同 roundId r1）
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
-    dispatch({ type: 'chunk', content: '提问前的正文', roundId: 'r1' });
-    // ② ask 弹窗（内联选择题）
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [{ slot: 'task', question: '选哪个？', options: ['方案 A', '方案 B'] }],
-    });
-    // ③ 点选项标记 + 提交（应把块 A 记为 pausedAssistantEl 续写锚；统一形态下须再点「提交回答」）
-    const btns = document.querySelectorAll<HTMLButtonElement>('.ask-inline__opt');
-    (btns[0] as HTMLButtonElement).click();
-    const submit = document.querySelector('.ask-inline__submit') as HTMLButtonElement;
-    submit.click();
-    expect(postMessage).toHaveBeenCalledWith({
-      type: 'input',
-      kind: 'answer',
-      answers: ['方案 A'],
-    });
-    // ④ resume 重发 meta（宿主收到 input(kind=answer) 后自动继续 runFlow）
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 2, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
-    // ⑤ 续写正文（同 roundId）→ done 收敛
-    dispatch({ type: 'chunk', content: '已按方案 A 继续', roundId: 'r1' });
-    dispatch({ type: 'done', roundId: 'r1' });
-    // 回归断言：不得出现第二个 assistant 块（若 prepareFlowShell 建块 B → 双复制条/角色名分裂（坑））
-    const assistants = document.querySelectorAll('.msg.assistant');
-    expect(assistants).toHaveLength(1);
-    expect(collectAllBodyText(assistants[0])).toBe('提问前的正文已按方案 A 继续');
-  });
-
-  it('ASK-PARTIAL-ANSWER-1：多题只答第 2 题可提交——按位回传、未答位空串（不再拦提交）', () => {
-    const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: 't1', payload: { role: 'AI', llm: 'm' } },
-    });
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [
-        { slot: 'q1', askCallId: 'call-lang', question: '语言？' },
-        { slot: 'q2', askCallId: 'call-len', question: '篇幅？' },
-      ],
-    });
-    const submit = document.querySelector('.ask-inline__submit') as HTMLButtonElement;
-    // 0 答仍不可提交（空提交无意义）
-    expect(submit.disabled).toBe(true);
-    // 只填第 2 题，第 1 题留空
-    const inputs = document.querySelectorAll<HTMLInputElement>('.ask-inline__input');
-    inputs[1].value = '长篇';
-    inputs[1].dispatchEvent(new Event('input'));
-    // 判据②：部分作答合法——至少答一题即可提交，按钮文案明示未答数（不静默丢题）
-    expect(submit.disabled).toBe(false);
-    expect(submit.textContent).toContain('1 unanswered');
-    submit.click();
-    // 判据①：按位回传（长度 2、第 1 位空串）。压缩位次会让「长篇」成为唯一元素 ⇒ 贴到第 1 题
-    expect(postMessage).toHaveBeenCalledWith({
-      type: 'input',
-      kind: 'answer',
-      answers: ['', '长篇'],
-    });
-  });
-
-  it('骨架期 ask：LLM 未输出正文即提问——点选项后回发 user(kind) 不删骨架，resume 原位续写单块（2026-09-21 回归）', () => {
-    const { postMessage } = mountChatView();
-    // ① meta 建骨架（此后无任何正文 chunk —— 骨架未转正，LLM 首动作即 ask_user 的真实链路）
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: 't1', payload: { role: 'AI', llm: 'm' } },
-    });
-    // ② ask 弹窗（内联选择题）
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [{ slot: 'task', question: '选哪个？', options: ['方案 A', '方案 B'] }],
-    });
-    // ③ 点选项标记（pausedAssistantEl = 骨架），统一形态再点「提交回答」→ commitAskAnswers
-    const btns = document.querySelectorAll<HTMLButtonElement>('.ask-inline__opt');
-    (btns[0] as HTMLButtonElement).click();
-    const submit = document.querySelector('.ask-inline__submit') as HTMLButtonElement;
-    expect(submit.disabled).toBe(false);
-    submit.click();
-    expect(postMessage).toHaveBeenCalledWith({
-      type: 'input',
-      kind: 'answer',
-      answers: ['方案 A'],
-    });
-    // ④ 宿主 handleResume 回发 user(kind='question-answer') —— 真实链路关键：骨架在此不得被删
-    dispatch({ type: 'user', text: '方案 A', ts: 't2', kind: 'question-answer' });
-    // ⑤ resume 重发 meta → pausedResume 原位续写判定（骨架必须仍在 DOM，isConnected 恒真）
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 3, ts: 't2', payload: { role: 'AI', llm: 'm' } },
-    });
-    // ⑥ 续写正文（同轮）→ done 收敛
-    dispatch({ type: 'chunk', content: '已按方案 A 继续', roundId: 'r1' });
-    dispatch({ type: 'done', roundId: 'r1' });
-    // 回归断言：单块续写（骨架复用开启正文流，不新建块 B）——骨架须在 user(kind) 回发时不被删，
-    // 否则 pausedResume 判定失效（isConnected=false）→ 误走 resumePending → prepareFlowShell 挂
-    // resolveInteractionAnchor 兜底位（消息流最后 assistant 块 = 上一轮）→ 回答错位；flowEl 随
-    // 骨架消散 → 「你答」条目孤儿底部（坑）。
-    const assistants = document.querySelectorAll<HTMLElement>('.msg.assistant');
-    expect(assistants).toHaveLength(1);
-    expect(collectAllBodyText(assistants[0])).toBe('已按方案 A 继续');
-    // done 后：运行时平铺容器已收敛（过程收进折叠块，设计行为），QA 折入折叠块、无孤儿残留
-    expect(document.querySelector('.process-flow')).toBeNull();
-    const rb = document.querySelector('.round-block') as HTMLElement;
-    expect(rb).not.toBeNull();
-    expect(assistants[0].contains(rb)).toBe(true);
-    expect(rb.querySelector('.round-block__details .round-block__input')?.textContent).toContain(
-      '方案 A',
-    );
-  });
-
-  it('骨架期 ask 修复核心：普通（非 ask）交互回发 user(kind) 时骨架仍保留——过程流与骨架同源不孤儿', () => {
-    mountChatView();
-    // 骨架期（无正文 chunk）+ 交互回答提交（点选项后宿主回发 user(kind)）——骨架不得被删
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: 't1', payload: { role: 'AI', llm: 'm' } },
-    });
-    dispatch({ type: 'user', text: '方案 A', ts: 't2', kind: 'question-answer' });
-    // 骨架仍在 DOM（含过程流），「你答」条目进骨架过程流、不孤儿挂消息流尾
-    const assistants = document.querySelectorAll<HTMLElement>('.msg.assistant');
-    expect(assistants).toHaveLength(1);
-    const flow = document.querySelector('.process-flow') as HTMLElement;
-    expect(flow).not.toBeNull();
-    expect(assistants[0].contains(flow)).toBe(true);
-    const qaRow = document.querySelector('.round-block__input') as HTMLElement;
-    expect(qaRow).not.toBeNull();
-    expect(flow.contains(qaRow)).toBe(true);
-  });
-
-  it('无 options 的 waiting(ask) 不渲染选项按钮（仅补充输入通道）', () => {
-    mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [{ slot: 'task', question: '请描述当前任务目标' }],
-    });
-    const box = document.querySelector('.ask-inline') as HTMLElement;
-    expect(box).not.toBeNull();
-    expect(box.querySelectorAll('.ask-inline__opt')).toHaveLength(0);
-    // 无选项时引导补充输入（纯文本输入退化仍可用）
-    expect(box.querySelector('.ask-inline__input')).not.toBeNull();
-  });
-
-  it('内联补充输入：键入后回车 → 提交 input(kind=answer) 并移除内联块', () => {
-    const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [
-        {
-          slot: 'task',
-          question: '请描述当前任务目标',
-          options: ['方案A', '方案B'],
-          allowCustom: true,
-        },
-      ],
-    });
-    const input = document.querySelector('.ask-inline__input') as HTMLInputElement;
-    input.value = '我补充一点要求';
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    // 回车等价点「提交回答」（统一形态下 Enter 触发 submitBtn.click；已答才 enabled）
-    expect(postMessage).toHaveBeenCalledWith({
-      type: 'input',
-      kind: 'answer',
-      answers: ['我补充一点要求'],
-    });
-    expect(document.querySelector('.ask-inline')).toBeNull();
-  });
-
-  it('无 assistant 锚点时 waiting(ask) 降级底部 clarifyBar（异常兜底）', () => {
-    mountChatView();
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [{ slot: 'task', question: '请描述当前任务目标', options: ['A', 'B'] }],
-    });
-    // 无可用提问块 → 提问卡复用到底部容器，选项仍可点选。
-    expect(document.querySelector('.ask-inline')).not.toBeNull();
-    const bar = document.getElementById('clarifyBar') as HTMLElement;
-    expect(bar.classList.contains('visible')).toBe(true);
-    expect(bar.querySelectorAll('.ask-inline__opt')).toHaveLength(2);
-  });
-
-  it('clear_ok 收起底部提问兜底并恢复输入栏，避免旧轮问题跨会话提交', () => {
-    mountChatView();
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [{ slot: 'task', question: '旧会话问题', options: ['A', 'B'] }],
-    });
-    const bar = document.getElementById('clarifyBar') as HTMLElement;
-    const inputBar = document.getElementById('inputBar') as HTMLElement;
-    expect(bar.classList.contains('visible')).toBe(true);
-    expect(inputBar.hidden).toBe(true);
-
-    dispatch({ type: 'clear_ok' });
-
-    expect(bar.classList.contains('visible')).toBe(false);
-    expect(inputBar.hidden).toBe(false);
-  });
-
-  it('底部兜底的多题选项与自由输入按各自题目渲染，并按序一次提交', () => {
-    const { postMessage } = mountChatView();
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [
-        { slot: 'q1', askCallId: 'c1', question: '方案？', options: ['A', 'B'] },
-        { slot: 'q2', askCallId: 'c2', question: '补充要求？' },
-      ],
-    });
-
-    const bar = document.getElementById('clarifyBar') as HTMLElement;
-    const inputs = Array.from(bar.querySelectorAll<HTMLInputElement>('.ask-inline__input'));
-    expect(inputs.map((input) => input.hidden)).toEqual([true, false]);
-    bar.querySelectorAll<HTMLButtonElement>('.ask-inline__opt')[0].click();
-    inputs[1].value = '第二题答案';
-    inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
-    const submit = bar.querySelector<HTMLButtonElement>('.ask-inline__submit')!;
-    expect(submit.disabled).toBe(false);
-    submit.click();
-
-    expect(postMessage).toHaveBeenCalledWith({
-      type: 'input',
-      kind: 'answer',
-      answers: ['A', '第二题答案'],
-    });
-    expect(bar.classList.contains('visible')).toBe(false);
-  });
-
-  it('allowCustom=false 且带 options → 强制单选：隐藏自由输入框（仅点选）', () => {
-    mountChatView();
     dispatch({
       type: 'process_event',
       event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
@@ -7337,17 +7121,26 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
         },
       ],
     });
-    const box = document.querySelector('.ask-inline') as HTMLElement;
-    expect(box).not.toBeNull();
-    // 选项仍在
-    expect(box.querySelectorAll('.ask-inline__opt')).toHaveLength(2);
-    // 自由输入框被隐藏（强制只点选）
-    const input = box.querySelector('.ask-inline__input') as HTMLInputElement;
-    expect(input).not.toBeNull();
-    expect(input.hidden).toBe(true);
+    expect(dock().querySelectorAll('.ask-dock__opt')).toHaveLength(2);
+    expect(composer().readOnly).toBe(true);
+    // 即便绕过只读（程序化写入 + 点发送），也不得把这段文本当成答案提交
+    composer().value = '我自己写的方案';
+    (document.getElementById('send') as HTMLButtonElement).click();
+    expect(postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'input', kind: 'answer' }),
+    );
+    expect(composer().value).toBe('我自己写的方案');
+    // 本题只能点选：提交在点选后才可用
+    (dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
+    (dock().querySelector('.ask-dock__submit') as HTMLButtonElement).click();
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['方案A'],
+    });
   });
 
-  it('allowCustom=true 且带 options → 显示该题自由输入框', () => {
+  it('无 options 的题不出选项组，只剩输入框通道（composer 可写）', () => {
     mountChatView();
     dispatch({
       type: 'process_event',
@@ -7356,22 +7149,48 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
-      questions: [
-        {
-          slot: 'task',
-          question: '采用哪种方案？',
-          options: ['方案A', '方案B'],
-          allowCustom: true,
-        },
-      ],
+      questions: [{ slot: 'task', question: '请描述当前任务目标' }],
     });
-    const input = document.querySelector('.ask-inline__input') as HTMLInputElement;
-    expect(input).not.toBeNull();
-    expect(input.hidden).toBe(false);
+    const box = dock();
+    expect(box.hidden).toBe(false);
+    expect(box.querySelectorAll('.ask-dock__opt')).toHaveLength(0);
+    expect(composer().readOnly).toBe(false);
+    expect(box.querySelector('.ask-dock__hint')?.textContent).toContain('box below');
   });
 
-  it('多题批次的单选限制不扩散到无选项或显式允许自定义的题目', () => {
-    mountChatView();
+  it('部分作答合法：只答第 2 题即可提交，未答位按序回传空串（ASK-PARTIAL-ANSWER-1）', () => {
+    const { postMessage } = mountChatView();
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: 't1', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [
+        { slot: 'q1', askCallId: 'call-lang', question: '语言？' },
+        { slot: 'q2', askCallId: 'call-len', question: '篇幅？' },
+      ],
+    });
+    const tabs = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__tab');
+    expect((dock().querySelector('.ask-dock__submit') as HTMLButtonElement).disabled).toBe(true);
+    // 切到第 2 题作答，第 1 题留空
+    tabs[1].click();
+    typeAndEnter('长篇');
+    const submit = dock().querySelector('.ask-dock__submit') as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+    expect(submit.textContent).toContain('1 unanswered');
+    submit.click();
+    // 判据①：按位回传（长度 2、第 1 位空串）——压掉空位会让「长篇」被贴到第 1 题
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['', '长篇'],
+    });
+  });
+
+  it('跳过本轮 = 停止本 turn（停止出口在复答条头部，不占发送键）', () => {
+    const { postMessage } = mountChatView();
     dispatch({
       type: 'process_event',
       event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
@@ -7379,15 +7198,186 @@ describe('chatView 澄清候选选项（ask_user options，2026-09-02）', () =>
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
-      questions: [
-        { slot: 'q1', question: '仅可选择', options: ['A', 'B'], allowCustom: false },
-        { slot: 'q2', question: '自由补充' },
-        { slot: 'q3', question: '也可自定义', options: ['C', 'D'], allowCustom: true },
-      ],
+      questions: [{ slot: 'task', question: '选哪个？', options: ['A', 'B'] }],
     });
+    (dock().querySelector('.ask-dock__skip') as HTMLButtonElement).click();
+    expect(postMessage).toHaveBeenCalledWith({ type: 'stop' });
+  });
 
-    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.ask-inline__input'));
-    expect(inputs.map((input) => input.hidden)).toEqual([true, false, false]);
+  it('发送键在作答期改派「记录/提交」：不再是停止方块，模态与语义不再分裂', () => {
+    const { postMessage } = mountChatView();
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '请描述当前任务目标' }],
+    });
+    const send = document.getElementById('send') as HTMLButtonElement;
+    // 旧行为：ask 期 send 恒 loading（停止生成）⇒ 唯一可点的出口意味着「销毁本轮」
+    expect(send.classList.contains('loading')).toBe(false);
+    expect(send.disabled).toBe(true); // 空输入 + 未答满：无记录也无提交面
+    expect(send.title).not.toContain('Stop'); // 关键：不再宣告「停止本轮」
+    composer().value = '逐行日志';
+    composer().dispatchEvent(new Event('input', { bubbles: true }));
+    expect(send.disabled).toBe(false);
+    expect(send.title).toContain('Record');
+    // 点它 = 记录本题（不发停止、不发 answer）
+    send.click();
+    expect(postMessage).not.toHaveBeenCalledWith({ type: 'stop' });
+    expect(postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'input', kind: 'answer' }),
+    );
+  });
+
+  it('clear_ok 收起复答条并把输入区复位（只读/占位/长档限长），旧轮问题不跨会话提交', () => {
+    mountChatView();
+    const input = composer();
+    const selfPlaceholder = input.placeholder;
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '旧会话问题', options: ['A', 'B'] }],
+    });
+    expect(dock().hidden).toBe(false);
+    expect(input.readOnly).toBe(true);
+    expect(input.maxLength).toBe(0); // 仅点选的题：连打字入口都不给
+    expect(document.body.classList.contains('is-asking')).toBe(true);
+
+    dispatch({ type: 'clear_ok' });
+
+    expect(dock().hidden).toBe(true);
+    expect(document.body.classList.contains('is-asking')).toBe(false);
+    expect(input.readOnly).toBe(false);
+    expect(input.maxLength).toBe(MAX_INPUT_CHARS);
+    expect(input.placeholder).toBe(selfPlaceholder);
+  });
+
+  it('相位离开 ask（turn_update 转 running）→ 复答条同帧收起，不留幽灵槽', () => {
+    mountChatView();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '选哪个？', options: ['A', 'B'] }],
+    });
+    expect(dock().hidden).toBe(false);
+    dispatchTurn({ phase: 'running' });
+    expect(dock().hidden).toBe(true);
+    expect(composer().readOnly).toBe(false);
+  });
+
+  it('replay 与 waiting(ask) 同一条消息 → 复答条不得被重放重建抹掉（渲染须后于重放）', () => {
+    mountChatView();
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatch({
+      type: 'turn_update',
+      rounds: [],
+      replay: true,
+      state: {
+        phase: 'waiting',
+        reason: 'ask',
+        questions: [{ slot: 'task', question: '确认执行？', options: ['是', '否'] }],
+      },
+    });
+    // 顺序契约（重放先、复答条后）：重放首行 resetChatView 会 clear 复答条，
+    // 故提问渲染必须排在它之后——否则用户面对「无反应的继续按钮」，超时后记录留下未回答。
+    expect(dock().hidden).toBe(false);
+    expect(dock().querySelector('.ask-dock__q')?.textContent).toBe('确认执行？');
+  });
+
+  it('ask 点选项提交 → resume 原位续写单块（防建块 B 致双复制条/错位）', () => {
+    const { postMessage } = mountChatView();
+    // ① 建块 A：meta + 正文（同 roundId r1）
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatch({ type: 'chunk', content: '提问前的正文', roundId: 'r1' });
+    // ② ask 弹条
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '选哪个？', options: ['方案 A', '方案 B'] }],
+    });
+    // ③ 点选项 + 提交（块 A 记为 pausedAssistantEl 续写锚）
+    (dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
+    (dock().querySelector('.ask-dock__submit') as HTMLButtonElement).click();
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['方案 A'],
+    });
+    // ④ resume 重发 meta
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 2, ts: '', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatch({ type: 'chunk', content: '已按方案 A 继续', roundId: 'r1' });
+    dispatch({ type: 'done', roundId: 'r1' });
+    // 回归断言：不得出现第二个 assistant 块（建块 B → 双复制条/角色名分裂）
+    const assistants = document.querySelectorAll('.msg.assistant');
+    expect(assistants).toHaveLength(1);
+    expect(collectAllBodyText(assistants[0])).toBe('提问前的正文已按方案 A 继续');
+  });
+
+  it('骨架期 ask：LLM 未输出正文即提问——提交后回发 user(kind) 不删骨架，resume 原位续写单块', () => {
+    const { postMessage } = mountChatView();
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: 't1', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '选哪个？', options: ['方案 A', '方案 B'] }],
+    });
+    (dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
+    (dock().querySelector('.ask-dock__submit') as HTMLButtonElement).click();
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['方案 A'],
+    });
+    // 宿主 handleResume 回发 user(kind='question-answer') —— 骨架在此不得被删
+    dispatch({ type: 'user', text: '方案 A', ts: 't2', kind: 'question-answer' });
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 3, ts: 't2', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatch({ type: 'chunk', content: '已按方案 A 继续', roundId: 'r1' });
+    dispatch({ type: 'done', roundId: 'r1' });
+    const assistants = document.querySelectorAll<HTMLElement>('.msg.assistant');
+    expect(assistants).toHaveLength(1);
+    expect(collectAllBodyText(assistants[0])).toBe('已按方案 A 继续');
+    expect(document.querySelector('.process-flow')).toBeNull();
+    const rb = document.querySelector('.round-block') as HTMLElement;
+    expect(rb).not.toBeNull();
+    expect(assistants[0].contains(rb)).toBe(true);
+    expect(rb.querySelector('.round-block__details .round-block__input')?.textContent).toContain(
+      '方案 A',
+    );
+  });
+
+  it('骨架期 ask 修复核心：普通（非 ask）交互回发 user(kind) 时骨架仍保留——过程流与骨架同源不孤儿', () => {
+    mountChatView();
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: 't1', payload: { role: 'AI', llm: 'm' } },
+    });
+    dispatch({ type: 'user', text: '方案 A', ts: 't2', kind: 'question-answer' });
+    const assistants = document.querySelectorAll<HTMLElement>('.msg.assistant');
+    expect(assistants).toHaveLength(1);
+    const flow = document.querySelector('.process-flow') as HTMLElement;
+    expect(flow).not.toBeNull();
+    expect(assistants[0].contains(flow)).toBe(true);
+    const qaRow = document.querySelector('.round-block__input') as HTMLElement;
+    expect(qaRow).not.toBeNull();
+    expect(flow.contains(qaRow)).toBe(true);
   });
 });
 
@@ -9219,8 +9209,8 @@ describe('TS-12b aborted 语义渲染（2026-09-02 结束语义收敛）', () =>
         { slot: 'task', question: '你想读哪个文件？', options: ['probe.txt', 'config.json'] },
       ],
     });
-    const askInline = document.querySelector('.ask-inline') as HTMLElement;
-    expect(askInline).not.toBeNull();
+    const askDockNow = document.getElementById('askDock') as HTMLElement;
+    expect(askDockNow.hidden).toBe(false);
     // 宿主超时自动续跑：先投递「未回答」交互行（timeout 消息到达即销毁提问框）
     dispatch({
       type: 'user',
@@ -9231,7 +9221,7 @@ describe('TS-12b aborted 语义渲染（2026-09-02 结束语义收敛）', () =>
       question: '你想读哪个文件？',
       options: ['probe.txt', 'config.json'],
     });
-    expect(document.querySelector('.ask-inline')).toBeNull(); // 提问框已销毁
+    expect(askDockNow.hidden).toBe(true); // 复答条已收起
     const rows = Array.from(document.querySelectorAll<HTMLElement>('.round-block__input'));
     // 形态甲：单条目 = 问回顾行 + 未回答行（合并形态，非两元素）
     expect(rows.length).toBe(1);
@@ -13473,8 +13463,10 @@ describe('INPUT-LIMIT-1 输入长度上限（输入框阶段原生截断，2026-
     );
   });
 
-  it('ask-inline 每题输入框挂短档上限（创建时设 maxLength）', () => {
+  it('ask 作答期输入框换短档上限（长档 → 短档，退出复位）', () => {
     mountChatView();
+    const input = document.getElementById('input') as HTMLTextAreaElement;
+    expect(input.maxLength).toBe(MAX_INPUT_CHARS);
     dispatch({
       type: 'process_event',
       event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
@@ -13484,9 +13476,10 @@ describe('INPUT-LIMIT-1 输入长度上限（输入框阶段原生截断，2026-
       reason: 'ask',
       questions: [{ slot: 'task', question: '请描述当前任务目标' }],
     });
-    const askInput = document.querySelector<HTMLInputElement>('.ask-inline__input');
-    expect(askInput).not.toBeNull();
-    expect(askInput!.maxLength).toBe(MAX_ASK_ANSWER_CHARS);
+    // 无选项 ⇒ 可自由输入 ⇒ 短档（INPUT-LIMIT-1：ask 回答 = 一句话的语义）
+    expect(input.maxLength).toBe(MAX_ASK_ANSWER_CHARS);
+    dispatchTurn({ phase: 'running' });
+    expect(input.maxLength).toBe(MAX_INPUT_CHARS);
   });
 
   it('运行中插话满员：Enter 拒发——不 post、文本保留在输入框（审查补漏：宿主拒收不丢用户内容）', () => {

@@ -532,6 +532,8 @@ const WEBVIEW_PANELS = {
   //
   // B9-C-3（交互确认 / 附件注入域，`chatView.ts` 第三刀 = B9-C 收尾）已收口并登记：
   //   · askInlineView —— 内联提问卡整域外置（逐题累计 / 强制单选 / 位次不变量 / 提交按钮）；
+  //     **2026-12-20 已退役**：ASK-DOCK-1 把提问卡搬出消息流、落到输入区上方的复答条，
+  //     本域由 askDockView（复答条）+ composerStateView（输入区呈现层）接手。
   //   · writeConfirmCardView —— 确认审批卡整域外置（内容填充 / 末段倒计时 / 等待态 / 裁决）；
   //   · chatView —— 剩余散落文案（状态提示 / 附件注入 chip / clarify 兜底）全走 l10n.t，
   //     ⑰ 口径 CJK 字面量 = 0（仅剩 2 条 console.* 日志，白名单）。
@@ -655,7 +657,8 @@ const WEBVIEW_PANELS = {
       'webview/scripts/roleBadgeView.ts',
       'webview/helpers/traitLabels.ts',
       'webview/helpers/fmtTime.ts',
-      'webview/scripts/askInlineView.ts',
+      'webview/scripts/askDockView.ts',
+      'webview/helpers/composerStateView.ts',
       'webview/scripts/writeConfirmCardView.ts',
       // CHATPANEL-MARGIN-1 第一刀（2026-11-11）：附件行渲染域整体外置（活动文件 chip /
       // 注入 chip / 引用回复胶囊 + 引用 chip 编排 / 注入回执），文案全走 l10n.t；
