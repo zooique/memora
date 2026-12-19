@@ -30,6 +30,11 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./roundStore": {
+      "import": "./dist/memory/roundStore.js",
+      "types": "./dist/memory/roundStore.d.ts",
+      "default": "./dist/memory/roundStore.js"
     }
   },
   "repository": {

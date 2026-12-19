@@ -63,6 +63,7 @@
 - **`AgentOptions.messages.deliveryFailureNotice`**（可选钩子）：收尾不可交付时按 `reason`（四值）生成提示文案，宿主可覆盖为本地语言；不接则用英文默认。
 - **`ProcessMetaPayload.model`**（可选）：轮 meta 记录本次调用所用模型显示名；旧数据缺省即「不知道」，不推测、不回填。
 - **`judgeRoundDelivery` / `isRoundDeliveryComplete` 从包根导出**（`DELIVERY-COMPLETE-1`）：证据面的交付完整性单一判据，返回 `delivered` / `step-limit` / `truncated` / `delivery-failed` / `not-complete`（`delivery-failed` 优先于另两档，撞顶与截断并存时撞顶优先）；状态面仍走 `isRoundSuccessful`，两者不许互替。宿主据此写入下面的新指标字段。
+- **`@zooique/memora/roundStore` 子路径导出**：`roundStore` 是零运行时依赖的纯叶子模块，宿主 webview 浏览器包据此复用 `judgeRoundDelivery`（不拉入 Node 内核 barrel）；包根导出面不变。
 - **`RoundEvidenceEvent` 新增 `delivery_failed`**：交付失败轮的收场是 `interrupted`，与「用户主动停」在 `status` 面完全同态；本证据（`payload.reason` 四值 + 可选 `detail`）是盘面上唯一能分开两者的点，也是 `judgeRoundDelivery` 给出 `delivery-failed` 档的依据。空响应另有 `empty_response` 证据记「为什么空」，两条证据不合并。
 - **`ProcessMetricsPayload.deliveryComplete`**（可选）：与 `success` 正交的「交付是否完整」信号——撞顶 / 截断轮会是 `success: true` + `deliveryComplete: false`。缺省 = 未求值（旧数据 / 盘面缺轮），读方**不得按 true 解释**；不还原、不回填。
 
