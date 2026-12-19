@@ -69,7 +69,14 @@
  * 发布前清单一行比对即可发现（自觉不可观测，缺口可观测）。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -1272,20 +1279,25 @@ async function main() {
 
   const failed = results.filter((r) => !r.ok && r.required);
   const warned = results.filter((r) => !r.ok && !r.required);
+  const totalMs = results.reduce((a, r) => a + r.ms, 0);
+
+  // 汇总行同时进控制台与日志：日志此前只有「每步 header + 输出」，没有 33/33、失败数与总耗时，
+  // 收据引用日志时无法自证「全绿 / 失败 0」——只能引终端输出（没人留档）。
+  // 每步 mark 与 exit 的写法与下方控制台逐行打印同源（同一份数组），两处不另写第二套措辞。
+  const summaryLines = [
+    ...results.map((r) => {
+      // 超时的步骤退出码是「没有退出码」——写 TIMEOUT 而不是 null，避免被读成「正常退出」
+      const exitCell = r.timedOut === true ? 'TIMEOUT' : String(r.code);
+      const mark = r.ok ? '✅' : r.timedOut === true ? '⏱ ' : r.required ? '❌' : '⚠️ ';
+      return `${mark} ${r.id.padEnd(18)} exit=${exitCell.padStart(7)}  ${(r.ms / 1000).toFixed(1)}s  ${r.stats}`;
+    }),
+    '',
+    `总耗时 ${(totalMs / 1000).toFixed(1)}s · 失败 ${failed.length} · 告警 ${warned.length}`,
+  ];
+  appendFileSync(logPath, `\n──────── 汇总 ────────\n${summaryLines.join('\n')}\n`, 'utf8');
 
   console.log('\n──────── 汇总 ────────');
-  for (const r of results) {
-    // 超时的步骤退出码是「没有退出码」——写 TIMEOUT 而不是 null，避免被读成「正常退出」
-    const exitCell = r.timedOut === true ? 'TIMEOUT' : String(r.code);
-    const mark = r.ok ? '✅' : r.timedOut === true ? '⏱ ' : r.required ? '❌' : '⚠️ ';
-    console.log(
-      `${mark} ${r.id.padEnd(18)} exit=${exitCell.padStart(7)}  ${(r.ms / 1000).toFixed(1)}s  ${r.stats}`,
-    );
-  }
-  const totalMs = results.reduce((a, r) => a + r.ms, 0);
-  console.log(
-    `\n总耗时 ${(totalMs / 1000).toFixed(1)}s · 失败 ${failed.length} · 告警 ${warned.length}`,
-  );
+  console.log(summaryLines.join('\n'));
   console.log(`完整日志：${logPath}`);
 
   if (failed.length) {
@@ -1302,9 +1314,12 @@ async function main() {
           '先查它卡在哪一步、有无脱离进程树的残留进程，再决定重跑。',
       );
     }
-    console.log(`\n[local-ci] 门禁未通过：${failed.map((r) => r.id).join(', ')}`);
+    const failedConclusion = `[local-ci] 门禁未通过：${failed.map((r) => r.id).join(', ')}`;
+    appendFileSync(logPath, `\n${failedConclusion}\n`, 'utf8');
+    console.log(`\n${failedConclusion}`);
     process.exit(1);
   }
+  appendFileSync(logPath, '\n[local-ci] ✅ 全部通过\n', 'utf8');
   console.log('\n[local-ci] ✅ 全部通过');
 }
 
