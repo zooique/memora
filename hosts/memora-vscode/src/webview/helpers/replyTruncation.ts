@@ -13,8 +13,13 @@
  *
  * 为什么外置成纯函数：判据要给「实时收场」「落定通知」「将来的重放面」三处共用；`chatView.ts`
  * 已顶到 `max-lines` 上限，判据留在视图里既无法单测、也塞不进文件。
+ *
+ * ⚠️ 导入走内核**子路径** `@zooique/memora/roundStore`（纯叶子模块、零运行时依赖），
+ * **不得**改回包根 `@zooique/memora`：本文件会被 webview 浏览器包（esbuild platform=browser）
+ * 引用，包根 barrel 会把 node:fs / node:path 拖进浏览器包，触发 `webview-no-kernel-runtime-import`
+ * 守卫直接构建失败（见 `hosts/memora-vscode/esbuild.config.mjs` 第 3 步与内核 package.json exports）。
  */
-import { judgeRoundDelivery, type Round } from '@zooique/memora';
+import { judgeRoundDelivery, type Round } from '@zooique/memora/roundStore';
 
 /** 不完整的两因（宿主提示面档位名；与内核 `step-limit` 的连字符差异是宿主既有公开形状，映射在本文件） */
 export type ReplyIncompleteness = 'truncated' | 'step_limit';
