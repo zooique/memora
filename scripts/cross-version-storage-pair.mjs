@@ -84,7 +84,23 @@ function makeRound() {
     ],
     status: 'complete',
     createdAt: '2026-12-17T03:00:00.000Z',
-    evidence: [{ type: 'output_truncated', at: '2026-12-17T03:00:05.000Z' }],
+    // 证据形状取真源 RoundEvidenceEvent（src/memory/roundStore.ts 的 output_truncated 变体）：
+    // 无 at 字段，时刻在 ts、附 meetingRound 与 payload——样本写错形状会让「往返保住证据」的断言
+    // 验的是伪样本（旧样本的 at 形态真源里不存在）
+    evidence: [
+      {
+        type: 'output_truncated',
+        ts: '2026-12-17T03:00:05.000Z',
+        meetingRound: false,
+        payload: {
+          iteration: 2,
+          finishReason: 'length',
+          thinkingChars: 120,
+          contentChars: 8,
+          attempts: 1,
+        },
+      },
+    ],
   };
 }
 
@@ -127,6 +143,19 @@ describe(\`存储跨版本对拍（\${ROLE}）\`, () => {
       expect(round?.status).toBe('complete');
       expect(round?.userMessage?.content).toBe('跨版本对拍的问题');
       expect(round?.evidence?.[0]?.type).toBe('output_truncated');
+      // 往返断言到 payload 与 ts/meetingRound：只断 type 会让「证据被裁剪成空壳」也通过
+      expect(round?.evidence?.[0]).toEqual({
+        type: 'output_truncated',
+        ts: '2026-12-17T03:00:05.000Z',
+        meetingRound: false,
+        payload: {
+          iteration: 2,
+          finishReason: 'length',
+          thinkingChars: 120,
+          contentChars: 8,
+          attempts: 1,
+        },
+      });
 
       // ── 会话落盘面读（新进程加载，in-memory 为空 ⇒ 全部走盘上真源）──
       const sessionStore = new WorkspaceSessionStore(WS);
