@@ -203,6 +203,7 @@ import {
   type LiveFlowBuffer,
   type SessionRuntimeState,
 } from '../helpers/sessionRuntime.js';
+import { releaseFlowHandles } from '../helpers/stuckFlowSettle.js';
 import { vscodeTracer } from '../../extension/host/tracer.js';
 // HTML 骨架已外置（纯静态模板，见 chatPanelHtml 模块头）；首帧配置读口在 wrapper
 import { buildChatHtml } from './chatHtmlFrame.js';
@@ -489,6 +490,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         : this.postTurnUpdateFor(this._currentSessionId),
     runtimeFor: (sessionId) => this.runtimeFor(sessionId),
     askFor: (sessionId) => this.askFor(sessionId),
+    refreshActivity: () => this.refreshSessionActivity(),
     getAgent: (sessionId) => this.agentFor(sessionId),
     currentSessionId: () => this.getCurrentSessionId(),
     isManaged: (id) => this.sessionModes.isManaged(id),
@@ -3794,9 +3796,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 或最终收场（续跑流缓冲只含续跑段，暂停前正文随旧缓冲覆盖丢失，历史亦无——内核续跑
       // 收场 appendAssistant 落盘全量自愈，渲染面由 buildLiveTurnFromBuffer 并入落盘事件兜底）。
       // 放 finally（非收场流水末）：收场任一步抛错不再跳过清除（异常路径泄漏防线）。
-      if (!pausedOnPurpose && runtime.liveBuffer === liveBuffer) runtime.liveBuffer = undefined;
-      // 清理本轮 AbortController：仅当仍是本轮的 controller（防止下一轮已创建新 controller）
-      if (runtime.abortController === controller) runtime.abortController = undefined;
+      releaseFlowHandles(runtime, controller, liveBuffer, pausedOnPurpose);
     }
     // 结束状态：用户打断（abort() 已置 signal.aborted）→ interrupted（webview 渲染
     // 「已停止」并恢复输入框）；软暂停 → status:paused（按钮切为「继续」）；
@@ -3877,8 +3877,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       latestRoundId,
       changedFiles,
     );
-    finishFlowPresentation({
-      roundId: latestRoundId,
+    // 看门狗已强制收场 → 只补数据面，不重复投递「已停止」
+    if (runtime.forceSettledController !== controller) finishFlowPresentation({
+        roundId: latestRoundId,
       settledRound,
       flowFailed,
       flowSucceeded,

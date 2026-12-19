@@ -54,6 +54,7 @@ description: Memora 关键决策年轮
 | [ADR-045](./ADR-045-readonly-mode-single-gate.md) | 工作区只读模式：`toolReadonly` 单一总闸（默认未定义 = 全开 + 三层取最严 + 执行判据唯一落点 `applyPrechecks`；任务表也禁；宿主开关 = 运行时 override 不落盘） | ✅ 已接受（实现待排期） | 安全 |
 | [ADR-046](./ADR-046-permission-surface-convergence.md) | 角色包权限面收敛：能力声明不用工具名禁用表、能力小标不按钮化、入口收敛为一枚 pill + popover（三态语义全链修复；暴露面 ≠ 安全边界） | ✅ 已接受（实现待排期） | 安全 |
 | [ADR-047](./ADR-047-ask-dock-single-input-slot.md) | 输入区单槽：ask 提问搬到输入框上方（`#askDock` 静态兄弟节点，出消息流）、底部输入框就地改派为作答代理（有字回车记题 / 全答完回车提交）、活动入口改「有事才现」 | ✅ 已落地 | 前端 |
+| [ADR-048](./ADR-048-stop-is-absolute.md) | 停止是唯一硬出口：按 controller 判定（不信任 streaming 标记）+ 无相位不静默（归位 + 明确告知）+ 3s 看门狗强制收场 + 强制收场后流尾去重；用户中断不再误报超时 | ✅ 已落地 | 前端 |
 
 ### 插件宿主（VC 系列）
 
@@ -88,7 +89,7 @@ description: Memora 关键决策年轮
 | 安全   | 4    | ADR-006, ADR-040, ADR-045~046 |
 | 质量   | 1    | ADR-007 |
 | 工程   | 5    | ADR-008, ADR-017, ADR-032, ADR-033, ADR-039 |
-| 前端   | 3    | ADR-018, ADR-037, ADR-047 |
+| 前端   | 4    | ADR-018, ADR-037, ADR-047, ADR-048 |
 | 形态   | 1    | ADR-VC-001 |
 
 ---

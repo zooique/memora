@@ -3919,7 +3919,16 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   // 发送按钮：空闲 = 发送；生成中 = 停止（按钮已切为停止方块）；暂停中 = 继续。
   // 生成中插话走 Enter（见下方 keydown，不经此分支）。
   send.addEventListener('click', () => {
-    if (send.classList.contains('loading')) {
+    // 停止是唯一硬出口（STOP-HARD-1）：判据不只「按钮有没有 loading class」——
+    // class 与骨架相位可能失步（异常/半收场），那时旧判据会落进空发送分支：
+    // 空输入被 explainEmptySend 拦下 = 点了完全没反应。界面只要认为在跑（thinking /
+    // paused）、且没有待发文字，点它就是停止。两条例外都保留原有能力：
+    //   · 作答态 (is-asking)：按钮是「记录 / 提交」，不是停止；
+    //   · 有文字：运行中 = 插话、暂停中 = 带补充续跑（走 sendMessage 由宿主按相位路由）。
+    const asking = document.body.classList.contains('is-asking');
+    const phase = deriveSessionUiState(skeletonState);
+    const running = phase === 'thinking' || phase === 'paused';
+    if (!asking && (send.classList.contains('loading') || (running && input.value.trim() === ''))) {
       vscode.postMessage({ type: 'stop' });
     } else {
       // done / thinking + 有输入：统一走 sendMessage，宿主按 turn 相位路由

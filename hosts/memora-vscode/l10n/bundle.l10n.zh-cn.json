@@ -1154,6 +1154,8 @@
   "Session name cannot be empty": "会话名称不能为空",
   "Mark this memory as useless and move it to the recycle bin? You can restore it at any time in memory management.": "标记为无用并移入回收站？可随时在记忆管理中恢复。",
   "Stopped; the pause checkpoint has been cleared": "已停止，暂停检查点已清理",
+  "Nothing is running now; nothing to stop": "当前没有正在运行的任务",
+  "Force-stopped: the model did not respond to the stop request": "已强制停止：模型没有响应停止请求",
   "Pause request canceled; the run continues": "已取消暂停申请（将继续运行）",
   "Pause requested; it takes effect after the current step": "暂停申请已发送，将在当前步骤完成后暂停",
   "The current task has ended; the pause request had no effect": "当前任务已结束，暂停申请未生效",

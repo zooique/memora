@@ -87,6 +87,23 @@ export interface SessionRuntimeState {
   currentFlow?: Promise<void>;
   /** 该会话本流 live 缓冲（consumeFlow 期间非空；正常/中断收场清除，软暂停保留） */
   liveBuffer?: LiveFlowBuffer;
+  /**
+   * 停止看门狗（`handleStop` 武装、`consumeFlow` 收场清除）
+   *
+   * 为什么需要它：abort 只是「请求内核在下一个 await 点退出」，退出本身靠内核自觉。
+   * 内核若卡在不可中断处（没把 signal 传下去的 fetch、子进程、同步长任务），abort 之后
+   * 界面就永远停在运行态——这正是「点停止没反应」的另一半。看门狗到点强制收场，
+   * 保证停止在任何情况下都有终局（`STOP-HARD-1`）。
+   */
+  stopWatchdog?: ReturnType<typeof setTimeout>;
+  /**
+   * 已被看门狗强制收场的那一轮 controller（`STOP-HARD-1`）
+   *
+   * 用途只有一处：真流在看门狗之后才退出时，流尾靠身份比对认出「展示帧已发过」，
+   * 跳过重复投递（否则同一轮会出现两条「已停止」，finalize 也会跑两遍）。
+   * 只写不清：新的一轮 controller 身份不同，自然不命中；留一个引用换取「无清理时序」。
+   */
+  forceSettledController?: AbortController;
 }
 
 /** 会话 → 运行态表（判据单点：同会话取同一对象，跨会话互不可见） */

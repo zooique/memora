@@ -39,6 +39,8 @@ import { stopHostedSession } from '../helpers/hostedSessionStop.js';
 import { pauseHostedSession, resumeHostedSession } from '../helpers/hostedSessionRunControl.js';
 // 本轮运行时种子（开轮上屏素材；单一类型源在会话级运行态模块）
 import type { FlowSeed } from '../helpers/sessionRuntime.js';
+// 停止看门狗的强制收场（STOP-HARD-1；口径单点在帮助模块，本域只给投递端口）
+import { settleStuckFlow } from '../helpers/stuckFlowSettle.js';
 // 完成门判据（宿主侧，与凭证共用同一回执真源）；本文件只做门控与起轮
 import {
   shouldNudgeDispatchRepair,
@@ -49,13 +51,26 @@ import { mergeProcessEvents } from '../helpers/processEventMerge.js';
 // 唤醒档位：由通知器声明「这次是哪一档事实」，本域只按档位给种子（档位不散、文案不散）
 import type { WakeKind } from '../helpers/hostedSessionNotice.js';
 
-/** 本域读到的会话级运行态（`runtimeFor()` 的窄投影，只读本域需要的两个字段） */
+/** 本域读到的会话级运行态（`runtimeFor()` 的窄投影，只读本域需要的字段） */
 export interface RunControlRuntime {
   /** 是否正在流式生成（thinking 态判定） */
   streaming: boolean;
   /** 本轮 AbortController（stop 的中断把手） */
   abortController?: AbortController;
+  /** live 缓冲（看门狗强制收场时取轮标识，见 `stuckFlowSettle` 的 `StuckRuntime`） */
+  liveBuffer?: { currentRoundKey?: string };
+  /** 停止看门狗句柄（abort 后仍不收场的兜底；真源注释见 `sessionRuntime.ts`） */
+  stopWatchdog?: ReturnType<typeof setTimeout>;
 }
+
+/**
+ * 停止看门狗时限：abort 发出后内核多久还没收场就强制收场
+ *
+ * 取值依据：abort 让内核在**下一个 await 点**退出，正常网络流实测 1s 内收场（探针 806ms）；
+ * 3s 留足 SDK 层收尾余量，又不至于让用户盯着卡住的界面等。宁可早一点强制收场
+ * （数据面由内核自己补写，界面只抢先归位），也不允许「点了停止界面不动」。
+ */
+export const STOP_WATCHDOG_MS = 3000;
 
 /** 本域用到的提问协调器（停止时的「彻底放弃」走 ask 域，保证未答行与盘面同文案） */
 export interface RunControlAsk {
@@ -82,6 +97,8 @@ export interface ChatRunControlOpsDeps {
   runtimeFor: (sessionId: string) => RunControlRuntime;
   /** 取**指定会话**的提问协调器 */
   askFor: (sessionId: string) => RunControlAsk;
+  /** 强制收场后复位会话列表「运行中」标识（可选：未注入时只影响列表角标，不影响收场） */
+  refreshActivity?: () => void;
   /** 取**指定会话**的实例（停止/暂停的目标；未就绪时静默返回） */
   getAgent: (sessionId: string) => Agent | undefined;
   /** 当前**显示会话**（用于把后台会话的停止副作用挡在界面外） */
@@ -221,6 +238,40 @@ export type HostedRunControlOps = Pick<
 >;
 
 /**
+ * 武装停止看门狗（见 `STOP_WATCHDOG_MS` 与 `RunControlRuntime.stopWatchdog`）
+ *
+ * 只做一件事：到点如果该会话还在流，就让面板强制收场。清理由 `consumeFlow` 的 finally
+ * 负责（正常收场即 `clearTimeout`），所以这里不关心成功路径；重复停止只会重置计时器。
+ */
+function armStopWatchdog(
+  targetId: string,
+  runtime: RunControlRuntime,
+  deps: ChatRunControlOpsDeps,
+): void {
+  if (runtime.stopWatchdog) clearTimeout(runtime.stopWatchdog);
+  const timer = setTimeout(() => {
+    runtime.stopWatchdog = undefined;
+    if (!runtime.streaming) return; // 已自行收场：不留痕、不重复收
+    // 强制收场：可见面归位 + 运行态复位（实现口径单点 = stuckFlowSettle，本处只给投递端口）
+    settleStuckFlow(
+      runtime,
+      {
+        interrupted: (roundId) => deps.post({ type: 'interrupted', roundId }, targetId),
+        done: () => deps.post({ type: 'status', state: 'done' }, targetId),
+        turnUpdate: () => deps.postTurnUpdate(targetId),
+        refreshActivity: () => deps.refreshActivity?.(),
+        notice: (message) => deps.post({ type: 'notice', level: 'error', message }, targetId),
+      },
+      vscode.l10n.t('Force-stopped: the model did not respond to the stop request'),
+      targetId,
+    );
+  }, STOP_WATCHDOG_MS);
+  // 宿主进程不该被看门狗吊住退出（Node Timers；无 unref 的环境忽略）
+  (timer as unknown as { unref?: () => void }).unref?.();
+  runtime.stopWatchdog = timer;
+}
+
+/**
  * 构造运行控制域
  *
  * @param deps 面板注入的窄接口（见 {@link ChatRunControlOpsDeps}）
@@ -272,10 +323,21 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
       // paused 分支的相位快照要排到本方法统一收尾里（见 finally 尾注），先记下相位
       let pauseSettled = false;
       try {
-        // thinking 态：已有路径（abort 同步先发，撤回与快照在 finally）
-        if (runtime.streaming && runtime.abortController) {
+        // ① 硬中断：判据只看 controller，不看 streaming 标记——
+        //    「卡住」时这两个标记本身就是最不可信的东西。controller 还在就 abort；
+        //    标记还在而 controller 已丢（半收场 / 异常）说明只能强制收，交给看门狗。
+        if (runtime.abortController) {
           runtime.abortController.abort();
-          logger.info({ targetId }, 'handleStop hit thinking: aborted');
+          armStopWatchdog(targetId, runtime, deps);
+          logger.info({ targetId }, 'handleStop hit thinking: aborted (watchdog armed)');
+          return true;
+        }
+        if (runtime.streaming) {
+          armStopWatchdog(targetId, runtime, deps);
+          logger.warn(
+            { targetId },
+            'handleStop: streaming without controller, delegated to watchdog',
+          );
           return true;
         }
         // paused 态：收场 + 彻底放弃暂停检查点（对称 pause 语义）
@@ -320,16 +382,20 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
           pauseSettled = true;
           return true;
         }
-        logger.warn(
+        // ③ 既没有活流、也不是 paused：过去这里 `return false` 且零投递——界面一个像素
+        //    都不动，用户只能反复点。「霸道停止」的语义是：无论有没有活可停，点下去都必须
+        //    得到确定的回执。这里先归位（帧幂等：相位真源重算 + 骨架回 done），再如实告知。
+        deps.post({ type: 'status', state: 'done' }, targetId);
+        deps.postTurnUpdate(targetId);
+        deps.post(
           {
-            targetId,
-            visible,
-            streaming: runtime.streaming,
-            hasAbortController: runtime.abortController !== undefined,
-            agentStatus: deps.getAgent(targetId)?.sessionManager?.status ?? null,
+            type: 'notice',
+            level: 'info',
+            message: vscode.l10n.t('Nothing is running now; nothing to stop'),
           },
-          'handleStop matched no phase: returning false (no UI feedback)',
+          targetId,
         );
+        logger.info({ targetId, visible }, 'handleStop matched no phase: UI settled and reported');
         return false;
       } finally {
         // 尾部统一收尾（顺序不可倒，两条都排在 try 内所有帧之后）：

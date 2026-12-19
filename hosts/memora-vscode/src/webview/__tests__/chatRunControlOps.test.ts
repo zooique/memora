@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Agent, ProcessEvent } from '@zooique/memora';
 import {
   createChatRunControlOps,
+  STOP_WATCHDOG_MS,
   type ChatRunControlOpsDeps,
 } from '../panels/chatRunControlOps.js';
 import { ANSWER_SESSION_QUESTION_TOOL_NAME, INTERNAL_SEED_SENDER } from '../../shared/constants.js';
@@ -68,6 +69,7 @@ function makeOps(overrides: Partial<ChatRunControlOpsDeps> = {}): {
     turnUpdate: ReturnType<typeof vi.fn>;
     runFlow: ReturnType<typeof vi.fn>;
     recall: ReturnType<typeof vi.fn>;
+    refreshActivity: ReturnType<typeof vi.fn>;
   };
 } {
   const calls = {
@@ -78,6 +80,7 @@ function makeOps(overrides: Partial<ChatRunControlOpsDeps> = {}): {
     turnUpdate: vi.fn(),
     runFlow: vi.fn(async () => undefined),
     recall: vi.fn(),
+    refreshActivity: vi.fn(),
   };
   const ops = createChatRunControlOps({
     post: calls.post,
@@ -92,6 +95,7 @@ function makeOps(overrides: Partial<ChatRunControlOpsDeps> = {}): {
     syncPendingQueue: calls.sync,
     postPendingDiscarded: calls.discarded,
     recallQueued: calls.recall,
+    refreshActivity: calls.refreshActivity,
     onUserStopped: calls.stopped,
     ...overrides,
   });
@@ -163,9 +167,71 @@ describe('handleStop — 指定会话', () => {
     expect(calls.stopped).toHaveBeenCalledWith(expect.anything(), 'round-2', CURRENT);
   });
 
-  it('没有流、也不是暂停 → stopped=false（不谎报停到了活）', async () => {
-    const { ops } = makeOps({ getAgent: () => fakeAgent('done') });
+  it('没有流、也不是暂停 → stopped=false，但必须给出可见回执（STOP-HARD-1）', async () => {
+    const { ops, calls } = makeOps({ getAgent: () => fakeAgent('done') });
     await expect(ops.handleStop(BACKGROUND)).resolves.toBe(false);
+    // 旧实现此处零投递（界面一个像素都不动）；现在必须归位 + 如实告知
+    expect(calls.post).toHaveBeenCalledWith({ type: 'status', state: 'done' }, BACKGROUND);
+    expect(calls.turnUpdate).toHaveBeenCalledWith(BACKGROUND);
+    const notices = calls.post.mock.calls.filter(
+      ([msg]) => (msg as { type: string }).type === 'notice',
+    );
+    expect(notices).toHaveLength(1);
+    // 没有活流就不该武装看门狗（看门狗只服务「abort 了但没退出」）
+    expect(calls.refreshActivity).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleStop — 看门狗（STOP-HARD-1）', () => {
+  it('abort 后内核迟迟不退出：到点必须强制收场', async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const runtime = {
+        streaming: true,
+        abortController: controller as AbortController | undefined,
+      };
+      const { ops, calls } = makeOps({ runtimeFor: () => runtime });
+      await expect(ops.handleStop()).resolves.toBe(true);
+      expect(controller.signal.aborted).toBe(true);
+      expect(calls.refreshActivity).not.toHaveBeenCalled();
+      // 时限内不抢收（给内核正常的 abort 退出留时间）
+      vi.advanceTimersByTime(STOP_WATCHDOG_MS - 1);
+      expect(runtime.streaming).toBe(true);
+      vi.advanceTimersByTime(1);
+      // 到点：运行态复位 + 可见面归位（interrupted 缺轮 id 时不发）+ 留痕
+      expect(runtime.streaming).toBe(false);
+      expect(runtime.abortController).toBeUndefined();
+      expect(calls.post).toHaveBeenCalledWith({ type: 'status', state: 'done' }, CURRENT);
+      expect(calls.turnUpdate).toHaveBeenCalledWith(CURRENT);
+      expect(calls.refreshActivity).toHaveBeenCalled();
+      const notices = calls.post.mock.calls.filter(
+        ([msg]) => (msg as { type: string }).type === 'notice',
+      );
+      expect(notices).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('abort 后流已自行收场（streaming 复位）：到点不误收', async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const runtime = {
+        streaming: true,
+        abortController: controller as AbortController | undefined,
+      };
+      const { ops, calls } = makeOps({ runtimeFor: () => runtime });
+      await ops.handleStop();
+      // 模拟 consumeFlow finally：正常退出即复位
+      runtime.streaming = false;
+      vi.advanceTimersByTime(STOP_WATCHDOG_MS);
+      expect(calls.refreshActivity).not.toHaveBeenCalled();
+      expect(calls.post).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
