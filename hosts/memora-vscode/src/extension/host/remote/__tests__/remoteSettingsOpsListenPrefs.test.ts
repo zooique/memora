@@ -21,6 +21,7 @@ vi.mock('../remoteBridgeHost.js', () => ({
   getRemoteBridgeRuntime: vi.fn(() => undefined),
   getRemoteLanHandle: vi.fn(() => undefined),
   regenerateLanPairingCode: vi.fn(),
+  REMOTE_AUDIT_FILE_NAME: 'remote-audit.log',
   toggleRemoteBridge: vi.fn(async () => ({ ok: true })),
 }));
 
