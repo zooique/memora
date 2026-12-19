@@ -200,11 +200,12 @@ describe('跨重启恢复：真杀进程 → 重启打捞 → 升级为正常 st
     ).toBe(true);
   });
 
-  it('重启后按会话日期打捞到该轮，且叙述派生走 shared 单点', () => {
+  it('重启后按轮创建日的本地日可列出该残留轮，且叙述派生走 shared 单点', () => {
     const roundStore = new WorkspaceRoundStore(ws);
     roundStore.load();
-    // 喂轮自己 createdAt 的**本地日期**（formatDateKey）——与生产宿主传的 dateKey
-    //（会话 ID 本地日期前缀）同口径（E2E-TZ-SALVAGE-1 修复后两侧同判据，不再绕缺口）。
+    // 喂轮自己 createdAt 的**本地日期**（formatDateKey）——`listInterruptedRecent(date)` 的单日
+    // 语义（判据单点 = 内核 isWithinLocalDay，E2E-TZ-SALVAGE-1）；生产打捞改按会话 roundIds
+    // 枚举（不限创建日），本用例钉的是底层列表口的单日口径。
     // 前置轮读不到时用子进程结局报错，而不是让 `null.createdAt` 把真因藏成 TypeError
     const crashed = roundStore.getById(crashedRoundId);
     expect(

@@ -14,6 +14,7 @@ import { makeTempDir } from '../../../__tests__/helpers/tmpDir.js';
 import { WorkspaceStorage } from '../workspaceStorage.js';
 import { WorkspaceRoundStore } from '../workspaceRoundStore.js';
 import { WorkspaceSessionStore } from '../sessionStore.js';
+import { createHostMemoryStorage } from '../memoryStorage.js';
 import {
   ensureSchemaAnchor,
   isStorageCompatible,
@@ -106,5 +107,30 @@ describe('三处存储接线 — 锚点比本版新时读写全拒', () => {
     expect(store.listSessions()).toEqual([]);
     expect(readSchemaVersion(ws)).toBe(STORAGE_SCHEMA_VERSION + 1);
     expect(existsSync(join(ws, '.memora', SCHEMA_FILE_NAME))).toBe(true);
+  });
+
+  it('会话 journal 追加 / Round 删除 / 记忆库装配：锚点更高时一律不改动文件', () => {
+    const ws = makeTempDir();
+    writeAheadAnchor(ws);
+    const sessionStore = new WorkspaceSessionStore(ws);
+    sessionStore.load();
+    sessionStore.appendRoundId('2026-12-17-s1', 'r1');
+    expect(existsSync(join(ws, '.memora', 'sessions', '2026-12-17-s1.rounds'))).toBe(false);
+
+    const roundStore = new WorkspaceRoundStore(ws);
+    roundStore.load();
+    expect(roundStore.delete('r1')).toBe(false);
+
+    // 记忆库装配：判闸后直接返回受闸的 JSON 壳，不调用 openSqlite、不建 memories.db
+    let opened = false;
+    const storage = createHostMemoryStorage(ws, undefined, {
+      openSqlite: () => {
+        opened = true;
+        throw new Error('不应打开 SQLite');
+      },
+    });
+    expect(opened).toBe(false);
+    expect(existsSync(join(ws, '.memora', 'memories.db'))).toBe(false);
+    expect(storage.listDeleted()).toEqual([]);
   });
 });

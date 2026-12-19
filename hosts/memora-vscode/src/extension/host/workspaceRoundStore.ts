@@ -662,6 +662,11 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 后续读取因文件不存在自然跳过；`.trash` 文件不属活轮集合。
    */
   delete(roundId: string): boolean {
+    // 版本锚点比本版新 ⇒ 整档拒写（含移入回收站），不改动任何文件
+    if (!isStorageCompatible(this.workspacePath)) {
+      logger.warn({ roundId }, '数据目录版本高于本版，拒绝删除 Round');
+      return false;
+    }
     const entry = this.index.get(roundId);
     if (!entry) return false;
 
@@ -757,7 +762,8 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 「找到」，再由宿主收场方法（chatPanel.upgradeInterruptedRounds → 内核
    * MessageHistory.appendInterrupted）**升级为正常 stop turn**（非半成品草稿）。
    * 只读、不登记会话、不改写；⚠️ 残留轮**不是孤儿**——它已随建轮登记进会话 `roundIds`
-   * （ADR-044），故 `sweepOrphans` / GC 不回收它，要等该会话下次打开才收场，会话被删后
+   * （ADR-044），故 `sweepOrphans` / GC 不回收它，要等该会话下次打开才收场（宿主打捞按会话
+   * `roundIds` 枚举，不限创建日；本方法只提供「指定本地日」的只读列表口），会话被删后
    * 才进入清扫面（默认 24h 存活保护）。
    *
    * @param date - YYYY-MM-DD **本地日期**（与会话 ID 日期同口径）：按本地日区间

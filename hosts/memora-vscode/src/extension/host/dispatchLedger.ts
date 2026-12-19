@@ -38,6 +38,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { logger } from '@zooique/memora';
 import { resolveProjectDataDir } from './projectDataDir.js';
+import { isStorageCompatible } from './storageSchema.js';
 
 /** 账本文件名（与目录单点同文件；落盘位置 = `<数据目录>/dispatch-ledger.jsonl`） */
 export const DISPATCH_LEDGER_FILE_NAME = 'dispatch-ledger.jsonl';
@@ -378,6 +379,11 @@ function appendSettlementIfPending(
  * @param event 待追加事件
  */
 function appendLedgerEvent(projectPath: string, event: DispatchLedgerEvent): void {
+  // 版本锚点比本版新 ⇒ 整档拒写（旁路失败只 warn，不冒泡到派发路径）
+  if (!isStorageCompatible(projectPath)) {
+    logger.warn({ projectPath, eventType: event.type }, '数据目录版本高于本版，跳过派活账本写入');
+    return;
+  }
   try {
     const dir = resolveProjectDataDir(projectPath);
     mkdirSync(dir, { recursive: true });
@@ -397,6 +403,11 @@ function appendLedgerEvent(projectPath: string, event: DispatchLedgerEvent): voi
  * @returns 通过形状校验的事件列表（文件顺序）
  */
 function readLedgerEvents(projectPath: string): DispatchLedgerEvent[] {
+  // 版本锚点比本版新 ⇒ 拒读（按空账处理，不把新版账本按旧逻辑解读）
+  if (!isStorageCompatible(projectPath)) {
+    logger.warn({ projectPath }, '数据目录版本高于本版，拒绝读取派活账本（按空账处理）');
+    return [];
+  }
   const file = ledgerFilePath(projectPath);
   if (!existsSync(file)) return [];
   let raw: string;

@@ -517,6 +517,11 @@ export class WorkspaceSessionStore implements ISessionStore {
 
   /** 删除单个会话的两份文件（JSON 属性 + rounds journal；不存在则忽略） */
   private removeSessionFile(sessionId: string): void {
+    // 版本锚点比本版新 ⇒ 整档拒写（删除也是写）
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error('Memora 数据目录版本高于本版，跳过会话文件删除', sessionId);
+      return;
+    }
     // 删除也是写：未持锁且文件存在 ⇒ 拒绝（防止删掉另一个窗口正在用的会话）
     this.assertSessionWriteAllowed(sessionId);
     try {
@@ -679,6 +684,11 @@ export class WorkspaceSessionStore implements ISessionStore {
    * @returns 截断结果（ok = 锚点命中并完成；removedIds = 引用归零被物理删除的 Round，供联动软删记忆摘要）
    */
   truncateFrom(date: string, session: string, roundId: string): RoundTruncateResult {
+    // 版本锚点比本版新 ⇒ 整档拒写（截断会改写 journal 与属性文件）
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error('Memora 数据目录版本高于本版，拒绝截断会话', session);
+      return { ok: false, removedIds: [] };
+    }
     // 组装 sessionId（SSOT 契约 buildSessionId）
     const sessionId = buildSessionId(date, session);
     const roundIds = this.roundIdsStore.get(sessionId);
@@ -882,6 +892,11 @@ export class WorkspaceSessionStore implements ISessionStore {
    * `persistAppendedRoundIds` 会为重复 id 白写一行。
    */
   private commitFreshRoundIds(sessionId: string, incoming: readonly string[]): void {
+    // 版本锚点比本版新 ⇒ 整档拒写（journal 追加与内存登记都不做）
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error('Memora 数据目录版本高于本版，跳过轮引用追加', sessionId);
+      return;
+    }
     const { fresh } = appendFreshRoundIds(this.roundIdsStore.get(sessionId) ?? [], incoming);
     if (fresh.length === 0) return;
     // 先同步落盘再更新内存：journal 因可疑半行拒绝追加时，不能留下「本进程已登记」
@@ -956,6 +971,11 @@ export class WorkspaceSessionStore implements ISessionStore {
    * @param roundIds - 新的 Round ID 列表
    */
   setRoundIds(sessionId: string, roundIds: string[]): void {
+    // 版本锚点比本版新 ⇒ 整档拒写（journal 整写与属性文件都不做）
+    if (!isStorageCompatible(this.workspacePath)) {
+      console.error('Memora 数据目录版本高于本版，跳过设置会话轮引用', sessionId);
+      return;
+    }
     this.roundIdsStore.set(sessionId, [...roundIds]);
 
     // 更新元数据（roundIds 真源为 roundIdsStore，读时派生）

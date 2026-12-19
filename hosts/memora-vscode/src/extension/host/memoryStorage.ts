@@ -47,6 +47,7 @@ import { resolveProjectDataDir } from './projectDataDir.js';
 // 翻译器契约（本模块零 vscode 依赖，宿主入口注入实现；缺省 = 英文源键 + 实参插值）
 import { identityTranslate, type Translate } from '../../shared/l10nTranslate.js';
 import { WorkspaceStorage } from './workspaceStorage.js';
+import { isStorageCompatible } from './storageSchema.js';
 
 /** SQLite 库文件名（宿主侧定义；内核不感知，见文件头「路径语义」） */
 const MEMORY_DB_FILENAME = 'memories.db';
@@ -98,6 +99,16 @@ export function createHostMemoryStorage(
   deps: MemoryStorageDeps = { openSqlite: createNodeSqliteStorage },
   t: Translate = identityTranslate,
 ): IMemoryStorage {
+  // 版本锚点比本版新 ⇒ 记忆库整体拒读拒写（不改动任何文件）：返回受同一道闸约束的 JSON 壳
+  // （WorkspaceStorage 的 load/save 各自判闸，空库且落盘被跳过），不建目录、不打开 memories.db。
+  if (!isStorageCompatible(projectPath)) {
+    logger?.error(
+      `[Memora] 数据目录版本高于本版，拒绝打开记忆库（不改动任何文件）: ${projectPath}`,
+    );
+    const refused = new WorkspaceStorage(projectPath);
+    refused.load();
+    return refused;
+  }
   const dbPath = resolveHostMemoryDbPath(projectPath);
 
   let sqlite: IMemoryStorage;

@@ -17,7 +17,13 @@ import { rename as renamePromise } from 'node:fs/promises';
 /** 占用类错误码（Windows 为主，POSIX 偶发；EBUSY 多见于目录被扫描） */
 const TRANSIENT_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
-/** 退避序列（毫秒）：总等待 ≈ 60ms，覆盖杀毒/索引器的瞬时扫描窗口，又不至于拖慢写盘 */
+/**
+ * 退避序列（毫秒）：总等待 ≈ 60ms，覆盖杀毒/索引器的瞬时扫描窗口，又不至于拖慢写盘
+ *
+ * 与内核 `src/utils/atomicWrite.ts` 的 `RENAME_RETRY_DELAYS_MS`（20/50/130/300 ≈ 0.5s）分层说明：
+ * 判据「只重试占用类三码、EXDEV/ENOENT 立刻抛」两侧同义（真源说明见内核该常量注释）；
+ * 退避表刻意不同——本侧含同步换名（`Atomics.wait` 阻塞），不把同步存储路径拖到半秒级。
+ */
 const BACKOFF_MS = [5, 15, 40];
 
 function isTransient(err: unknown): boolean {

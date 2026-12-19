@@ -6,16 +6,17 @@
  *  - `step_limit_reached`：步数 / 迭代预算用尽，跑到没劲没收尾（真机症状 = 该收尾时只剩一句
  *    「达到最大迭代」提示，正文停在半途）。
  *
- * 判据唯一 = 内核落盘的裁决证据（随 `done.evidence` 下发）。**不按正文长度猜、不看 status**：
- * 正常短回答会被误判，而两种预算耗尽在盘面上与「说完了」同态（术语锚点 §5.2）。两因归同一档
- * 「不完整」，但**不判失败**——撞顶是没给完，不是错。
+ * 判据**唯一真源 = 内核 `judgeRoundDelivery`**（证据面交付完整性单一收口点）：本函数只做
+ * 「内核档位 → 宿主提示两档」的映射，不自行扫证据——否则优先级与词表会和内核分叉
+ * （宿主旧实现截断先于撞顶，内核定案撞顶优先；见内核 `RoundDeliveryVerdict` 注释）。
+ * 两因归同一档「不完整」，但**不判失败**——撞顶是没给完，不是错。
  *
  * 为什么外置成纯函数：判据要给「实时收场」「落定通知」「将来的重放面」三处共用；`chatView.ts`
  * 已顶到 `max-lines` 上限，判据留在视图里既无法单测、也塞不进文件。
  */
-import type { Round } from '@zooique/memora';
+import { judgeRoundDelivery, type Round } from '@zooique/memora';
 
-/** 不完整的两因（**互斥**：同一轮要么文本收尾时被截断、要么循环跑满撞顶，不会两者都产） */
+/** 不完整的两因（宿主提示面档位名；与内核 `step-limit` 的连字符差异是宿主既有公开形状，映射在本文件） */
 export type ReplyIncompleteness = 'truncated' | 'step_limit';
 
 /**
@@ -24,15 +25,18 @@ export type ReplyIncompleteness = 'truncated' | 'step_limit';
  * 入参类型取 `Round['evidence']`（而非另造形状）：`done.evidence` 的协议类型是
  * `RoundView['evidence']`，而 `RoundView` 是 `Round` 的 Pick 投影——同一真源，不做镜像。
  *
+ * `status` 传 `'complete'` 占位：本函数只关心两档不完整因（截断 / 撞顶），
+ * `delivery-failed` / `not-complete` 属「没交付」而非「正文不完整」，`delivered` 属完整，
+ * 三者一律返回 `null`（与 `judgeRoundDelivery` 的 `delivery-failed` 优先档不冲突）。
+ *
  * @param evidence 本轮裁决证据（`done.evidence` / 历史轮 `Round.evidence`；缺省 = 旧轮，不判）
- * @returns `'truncated'` / `'step_limit'` / `null`（完整）
+ * @returns `'truncated'` / `'step_limit'` / `null`（完整或非两因）
  */
 export function classifyReplyIncompleteness(
   evidence: Round['evidence'],
 ): ReplyIncompleteness | null {
-  for (const e of evidence ?? []) {
-    if (e.type === 'output_truncated') return 'truncated';
-    if (e.type === 'step_limit_reached') return 'step_limit';
-  }
+  const verdict = judgeRoundDelivery({ status: 'complete', evidence });
+  if (verdict === 'truncated') return 'truncated';
+  if (verdict === 'step-limit') return 'step_limit';
   return null;
 }

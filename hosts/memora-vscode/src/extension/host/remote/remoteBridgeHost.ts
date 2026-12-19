@@ -602,8 +602,8 @@ export function remoteBindConfig(
     : { host: '0.0.0.0', handleAddress: lanAddress ?? '0.0.0.0' };
 }
 
-/** 审计文件名（放 `globalStorage`，不写 `.memora`，§16.2 G5） */
-const AUDIT_FILE_NAME = 'remote-audit.log';
+/** 审计文件名（放 `globalStorage`，不写 `.memora`，§16.2 G5；写入侧与设置页读取侧共用本常量） */
+export const REMOTE_AUDIT_FILE_NAME = 'remote-audit.log';
 
 /**
  * 解析启动档位
@@ -1071,7 +1071,7 @@ function createHostRemoteFs(): RemoteFs {
  * @param dir `context.globalStorageUri.fsPath`
  */
 export function createAuditSink(dir: string): RemoteAuditSink {
-  const file = path.join(dir, AUDIT_FILE_NAME);
+  const file = path.join(dir, REMOTE_AUDIT_FILE_NAME);
   return {
     append: async (line) => {
       // 目录可能尚未创建（首次运行）；mkdir recursive 幂等

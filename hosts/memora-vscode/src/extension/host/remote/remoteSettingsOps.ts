@@ -30,6 +30,7 @@ import {
   getRemoteBridgeRuntime,
   getRemoteLanHandle,
   regenerateLanPairingCode,
+  REMOTE_AUDIT_FILE_NAME,
   toggleRemoteBridge,
 } from './remoteBridgeHost.js';
 import { isRemoteDeviceTier } from './remoteDevices.js';
@@ -49,8 +50,6 @@ import {
   type PublicAddressMemento,
 } from './remotePublicAddress.js';
 
-/** 审计文件名（与 `remoteBridgeHost.ts` 的写入侧同名；此处只读） */
-const AUDIT_FILE_NAME = 'remote-audit.log';
 /** 审计尾部读取窗口（字节）：只读文件末尾一段，避免大文件整读 */
 const AUDIT_TAIL_BYTES = 16 * 1024;
 /** 审计展示行数（最新在后） */
@@ -70,7 +69,7 @@ interface AuditTailResult {
  * @param dir `context.globalStorageUri.fsPath`
  */
 async function readAuditTail(dir: string): Promise<AuditTailResult> {
-  const file = path.join(dir, AUDIT_FILE_NAME);
+  const file = path.join(dir, REMOTE_AUDIT_FILE_NAME);
   try {
     const handle = await fs.promises.open(file, 'r');
     try {

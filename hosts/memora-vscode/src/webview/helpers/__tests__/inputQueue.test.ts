@@ -109,6 +109,16 @@ describe('createInputQueue', () => {
     expect(q.snapshot('s2').map((x) => x.text)).toEqual(['b']);
   });
 
+  it('forget 后在途回填不复活已删会话的槽（releaseBack 丢弃，不报 pending）', () => {
+    const q = createInputQueue();
+    q.enqueue('s1', { text: '在途' });
+    const taken = q.take('s1');
+    q.forget('s1');
+    q.releaseBack('s1', taken!);
+    expect(q.size('s1')).toBe(0);
+    expect(q.pendingSessionIds()).not.toContain('s1');
+  });
+
   it('随行载荷（技能名 / 引用 / 附件）随条目保留，收场后原样重放', () => {
     const q = createInputQueue();
     q.enqueue('s1', {

@@ -15,6 +15,10 @@ import { atomicWriteFileSync } from './atomicWriteSync.js';
  * - 锚点 `> STORAGE_SCHEMA_VERSION`（由更新版本写过）⇒ 本版**拒绝读取**并把写入一并挡下，
  *   理由：新版可能加了本版不认识的字段/结构，按老逻辑读进来再写回会静默丢掉那些字段；
  *   宁可本版这一次什么都不做（用户看到空库 + 一条明确日志），也不制造不可逆的覆盖。
+ *   闸口覆盖面：三处主存储的整档 load/save（`memories.json` / `rounds/` / `sessions/`）、
+ *   会话 journal 追加 / 整写 / 删除、Round 删除（回收站）、派活账本读写、以及记忆库装配入口
+ *   （`createHostMemoryStorage` 判闸后不打开 `memories.db`）；会话目录迁移只经 `sessionStore`
+ *   已判闸的入口调用，不另设直连。
  * - 锚点 `<=` 当前 ⇒ 正常读写（低版本数据靠各存储自己的字段宽容升级）。
  *
  * 只在**写侧**创建锚点：恢复链有「激活期只读」纪律，读路径不落盘。

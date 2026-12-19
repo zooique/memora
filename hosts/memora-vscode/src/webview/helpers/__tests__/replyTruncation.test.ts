@@ -56,6 +56,22 @@ describe('classifyReplyIncompleteness', () => {
     expect(classifyReplyIncompleteness([])).toBeNull();
   });
 
+  it('两因并存时按内核优先级判撞顶（step_limit 优先于 truncated，不自写扫描）', () => {
+    expect(classifyReplyIncompleteness([truncatedEvidence(), stepLimitEvidence()])).toBe(
+      'step_limit',
+    );
+  });
+
+  it('交付失败证据不算「正文不完整」（delivery-failed 档归「没交付」，返回 null）', () => {
+    const failed: Evidence = {
+      type: 'delivery_failed',
+      ts: '2026-12-17T00:00:00.000Z',
+      meetingRound: false,
+      payload: { reason: 'empty-response' },
+    };
+    expect(classifyReplyIncompleteness([failed])).toBeNull();
+  });
+
   it('其它证据不算不完整（空响应兜底 / 台账回显不是同一件事）', () => {
     const other: Evidence[] = [
       {

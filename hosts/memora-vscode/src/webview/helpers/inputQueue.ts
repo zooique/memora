@@ -81,6 +81,7 @@ export interface InputQueue {
    *
    * 唯一用途 = F3：同步拒收 / 抛错时文本不得丢。回填不是「重排新条目」——
    * 保留原 id，投影与撤回定位都仍指向同一条。
+   * 会话已 `forget`（被删）时**丢弃回填**：不复活已删会话的槽。
    * @param index 回填位置（`takeAt` 的补充路径传原位置；缺省 0 = 队首）
    */
   releaseBack(sessionId: string, taken: TakenInput, index?: number): void;
@@ -159,7 +160,10 @@ export function createInputQueue(): InputQueue {
       return removed ? { id: removed.id, input: toQueued(removed) } : undefined;
     },
     releaseBack(sessionId, taken, index = 0) {
-      const slot = slotOf(sessionId);
+      // 会话已 forget（被删）⇒ 丢弃回填：不能用 slotOf 无条件建槽，否则会复活已删会话
+      // （pendingSessionIds 报它、停用并入草稿时给它落草稿）
+      const slot = bySession.get(sessionId);
+      if (!slot) return;
       const at = Math.min(Math.max(index, 0), slot.items.length);
       slot.items.splice(at, 0, { ...taken.input, id: taken.id });
     },

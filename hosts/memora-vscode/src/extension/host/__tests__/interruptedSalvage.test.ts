@@ -7,6 +7,7 @@
  *   ③ 已有终止证据（aborted / error）的轮不重复补，不把普通中断冒充崩溃恢复；
  *   ④ 整轮回写取**盘上现值**：列表快照之后新落盘的事件不得被写丢；
  *   ⑤ 盘上已消失的候选**不回退旧缓存**（否则会把已删轮复活）。
+ *   ⑥ 传了 `roundIds` 时按会话引用枚举（不限创建日），且只收 pending/error。
  */
 import { describe, expect, it } from 'vitest';
 import type { Round } from '@zooique/memora';
@@ -157,5 +158,27 @@ describe('salvageInterruptedRounds', () => {
     await expect(salvageInterruptedRounds({ ...h.deps, roundIds: [] })).resolves.toBe(0);
 
     expect(h.order).toEqual([]);
+  });
+
+  it('传了 roundIds 时按会话引用枚举残留轮，不限创建日（昨天残留今天也收）', async () => {
+    // 轮 createdAt = 2026-11-23，dateKey 给次日：旧实现按 dateKey 单日过滤会漏捞
+    const h = harness([pendingRound('yesterday', [thought(1)])]);
+
+    await expect(
+      salvageInterruptedRounds({ ...h.deps, dateKey: '2026-11-24', roundIds: ['yesterday'] }),
+    ).resolves.toBe(1);
+
+    expect(h.order).toEqual(['save', 'settle:yesterday']);
+  });
+
+  it('roundIds 中已收场的轮不收（只捞 pending/error）', async () => {
+    const done: Round = { ...pendingRound('done'), status: 'complete' };
+    const h = harness([done, pendingRound('stuck', [thought(1)])]);
+
+    await expect(
+      salvageInterruptedRounds({ ...h.deps, roundIds: ['done', 'stuck'] }),
+    ).resolves.toBe(1);
+
+    expect(h.order).toEqual(['save', 'settle:stuck']);
   });
 });

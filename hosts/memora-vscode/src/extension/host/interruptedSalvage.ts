@@ -2,7 +2,7 @@
  * 中断轮打捞与升级（崩溃残留轮 → 正常 stop turn）
  *
  * 为什么外置：同一段逻辑有两个消费者——① 视图生命周期（`chatPanel` 的 once-guard +
- * 会话日期取值 + 失败降级）；② 跨重启端到端验证（真杀进程后从磁盘恢复）。
+ * 归属过滤 `roundIds` + 失败降级）；② 跨重启端到端验证（真杀进程后从磁盘恢复）。
  * 若 e2e 自己再写一遍「找残留 / 派生文本 / 逐轮 appendInterrupted」，验的就是复制品而非
  * 生产路径——**测过了不等于线上对**。故纯业务收敛到本模块，两条消费面共用一份实现
  * （视图层只保留生命周期与降级）。
@@ -28,23 +28,54 @@ type AgentHistory = NonNullable<Agent['agentHistory']>;
 
 /** 打捞所依赖的存储面（只读一个口 + 收场前补标记要读改写；`IRoundStore` 上 list 为可选实现） */
 export interface InterruptedSalvageDeps {
-  store: Pick<IRoundStore, 'listInterruptedRecent' | 'getById' | 'save'>;
+  store: Pick<IRoundStore, 'listInterruptedRecent' | 'getById' | 'save'> & {
+    /**
+     * 只读索引取轮状态（宿主 `WorkspaceRoundStore` 提供；缺省回退 `getById` 读整轮）。
+     * 用于按 `roundIds` 枚举残留轮时避免为每个已收场轮读整文件。
+     */
+    getStatus?(roundId: string): Round['status'] | undefined;
+  };
   history: Pick<AgentHistory, 'appendInterrupted'>;
   /**
    * 打捞日（YYYY-MM-DD **本地日期**，缺省 = 今天）
    *
-   * 语义 = 「哪些轮可能是本次崩溃的残骸」：只有当天创建且没跑完的轮才算。用会话 id 的日期
-   * 前缀当这里的取值会漏——会话能跨天继续用，当天新产生的残留轮前缀还是旧日期。
+   * 仅用于**未传 `roundIds`** 的旧调用路径：按「轮创建时的本地日」列出 pending/error 候选。
+   * 传了 `roundIds` 时改按会话引用集合枚举（不限创建日）——否则昨天崩溃残留的 pending 轮
+   * 今天打开会话永远捞不到（`listInterruptedRecent` 只查单日）。
    */
   dateKey?: string;
   /**
    * 只收这些轮（会话 `roundIds` 引用集合）
    *
-   * 用途：把打捞面钉在「当前会话自己的轮」上。日期只表达「哪些轮可能是本次崩溃的残骸」，
-   * 不表达归属——会话可以跨天继续用，按会话 id 的日期前缀收窄会漏掉当天新产生的残留轮。
-   * 不传 = 不做归属过滤（既有行为）。
+   * 用途：把打捞面钉在「当前会话自己的轮」上。给出时**只在该集合内找 pending/error 轮**
+   * （不限创建日期）：残留轮无论哪天创建，只要还挂在该会话里就该收场为正常 stop turn。
+   * 不传 = 走 `dateKey` 旧路径（不做归属过滤）。
    */
   roundIds?: readonly string[];
+}
+
+/**
+ * 在会话引用集合内找未收场（pending/error）的轮
+ *
+ * 有 `getStatus`（宿主索引只读口）时先按状态过滤，命中才读整轮——长会话数百轮也只为
+ * 残留轮走盘；替身 store 无该口时回退 `getById` 逐轮判状态。
+ *
+ * @param store 存储面
+ * @param roundIds 会话引用的轮 ID 集合
+ * @returns 未收场的轮（按 roundIds 顺序）
+ */
+function listPendingInSession(
+  store: InterruptedSalvageDeps['store'],
+  roundIds: readonly string[],
+): Round[] {
+  const pending: Round[] = [];
+  for (const id of roundIds) {
+    const status = store.getStatus?.(id);
+    if (status !== undefined && status !== 'pending' && status !== 'error') continue;
+    const round = store.getById(id);
+    if (round && (round.status === 'pending' || round.status === 'error')) pending.push(round);
+  }
+  return pending;
 }
 
 /**
@@ -93,8 +124,9 @@ function markSalvaged(round: Round): Round {
  */
 export async function salvageInterruptedRounds(deps: InterruptedSalvageDeps): Promise<number> {
   const { store, history, roundIds } = deps;
-  const listed = store.listInterruptedRecent?.(deps.dateKey ?? formatDateKey(new Date())) ?? [];
-  const interrupted = roundIds ? listed.filter((r) => roundIds.includes(r.id)) : listed;
+  const interrupted = roundIds
+    ? listPendingInSession(store, roundIds)
+    : (store.listInterruptedRecent?.(deps.dateKey ?? formatDateKey(new Date())) ?? []);
   if (interrupted.length === 0) return 0;
   // 按 createdAt 升序登记（保序入 roundIds，恢复后对话时序正确）
   const ordered = [...interrupted].sort((a, b) => a.createdAt.localeCompare(b.createdAt));

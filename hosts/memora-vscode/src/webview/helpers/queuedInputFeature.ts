@@ -65,7 +65,7 @@ export type QueueOp = { action: 'remove' | 'clear'; index?: number };
 /** 默认档排队 feature 外露面（面板只经此调用，不直接摸队列对象） */
 export interface QueuedInputFeature {
   /**
-   * 远端队列编辑窄口（`remove_pending_item` / `clear_pending_queue` 的落点）
+   * 远端队列编辑窄口（`remove_queued_input` / `clear_queued_inputs` 的落点）
    *
    * 与 {@link onQueuedMessage} 分开：后者是 webview 上行入口（含 supplement 与 side effects 的
    * 一轮发送），这里只动队列 + 推投影。
