@@ -324,10 +324,11 @@ export interface UIMessages {
 }
 
 /**
- * 「本轮不可交付」的失败原因（**唯一字面量源**）
+ * 「本轮不可交付」的失败原因（**字面量唯一真源**）
  *
  * 四值同时被两处消费：① `deliveryFailureNotice` 的文案分型；② 轮上 `delivery_failed`
- * 证据的 `payload.reason`（`memory/roundStore.ts` 为解环另声明了一份同值字面量，改动须同步）。
+ * 证据的 `payload.reason`（`memory/roundStore.ts` 以 type-only import 复用本类型并保留
+ * `RoundDeliveryFailureReason` 别名导出，不另写字面量）。改动此处即两处同步生效。
  * 不收窄成子集：降级两因（`request-failed` / `stream-interrupted`）与空响应、丢调用同属
  * 「这一轮没交付出去」这一个事实，只是原因不同。
  */

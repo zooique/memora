@@ -42,7 +42,7 @@ export interface OutputTruncationInfo {
  */
 export type ScriptExecutionResult = CodeExecutionResult & OutputTruncationInfo;
 
-/** 默认执行超时（毫秒）：脚本常用交互/构建任务在 1 分钟内完成；超长任务由 LLM 传 timeoutMs */
+/** 默认执行超时（毫秒）：脚本常用交互/构建任务在 1 分钟内完成；超长任务由 LLM 传 timeout_seconds */
 const DEFAULT_TIMEOUT_MS = 60_000;
 /**
  * **同步**执行等待上限（毫秒）：适配脚本内 API 调用/批处理等长耗时任务。

@@ -28,7 +28,14 @@ import { open, rename, unlink } from 'node:fs/promises';
  */
 const RENAME_TRANSIENT_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
-/** 重试退避（毫秒）：累计约 0.5s，覆盖不住就认失败，交给调用方报错 */
+/**
+ * 重试退避（毫秒）：累计约 0.5s，覆盖不住就认失败，交给调用方报错
+ *
+ * 与宿主 `hosts/memora-vscode/src/extension/host/renameWithRetry.ts` 的分层说明（**不是**同层重复）：
+ * 判据「只重试占用类三码、EXDEV/ENOENT 立刻抛」两侧同义；退避表刻意不同——本侧是异步原子写
+ * （设定记忆 md 等唯一真理源），可等 ~0.5s 覆盖索引器/杀软扫描窗口；宿主侧含同步换名
+ * （`Atomics.wait` 阻塞写盘），退避压到 ~60ms 以免拖住同步存储路径。
+ */
 const RENAME_RETRY_DELAYS_MS = [20, 50, 130, 300];
 
 function isTransientRenameError(err: unknown): boolean {

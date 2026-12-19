@@ -63,7 +63,9 @@ function trimIncompleteUtf8Tail(buf: Buffer): Buffer {
  * 读取最多 maxBytes 的响应正文；超限立即取消 body 并截断，避免 response.text() 全量缓冲。
  * 无 body 的测试/非流式响应回退 text()，调用方仍应传入足够小的可信响应。
  *
- * 预算量纲是**字节**：超限时退到最后一个完整 UTF-8 序列，产物不会带 U+FFFD 乱码尾巴。
+ * 流式分支的预算量纲是**字节**：超限时退到最后一个完整 UTF-8 序列，产物不会带 U+FFFD 乱码尾巴。
+ * ⚠️ 无 body 的回退分支不走这套护栏：`response.text()` 已全量缓冲，`slice(0, maxBytes)` 按
+ * UTF-16 码元截断且不退让代理对边界——调用方须保证该分支的响应足够小且可信（见上句）。
  */
 export async function readBoundedBody(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return (await response.text()).slice(0, maxBytes);

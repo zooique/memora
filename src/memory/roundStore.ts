@@ -8,7 +8,12 @@
 
 import type { MessageRole } from '@/memory/types.js';
 import type { ImageRef } from '@/llm/provider.js';
-import type { AbortStopReason, DelegateTaskReceipt, LlmErrorCategory } from '@/agent/types.js';
+import type {
+  AbortStopReason,
+  DelegateTaskReceipt,
+  DeliveryFailureReason,
+  LlmErrorCategory,
+} from '@/agent/types.js';
 
 // ─── 问答闭环消息 ───────────────────────────────────────
 
@@ -219,7 +224,8 @@ export type RoundDeliveryVerdict =
  * 这两种收场都记 `complete` 并留证据）；`status === 'interrupted'` 又分不出「用户自己停的」
  * 与「内核没交出来」（后者也记 `interrupted`，只多一条 `delivery_failed`）。凡要回答
  * 「用户是否拿到完整答案」的读取方，一律调用本函数（或 `isRoundDeliveryComplete`），
- * **禁止各仓自写证据扫描**——本轮之前宿主就只能靠 `isRoundSuccessful`，把撞顶/截断轮记成 success。
+ * **禁止各仓自写证据扫描**——本轮之前宿主就只能靠 `isRoundSuccessful`，把撞顶/截断轮记成 success；
+ * 宿主 `classifyReplyIncompleteness`（提示两因）已改为由本函数派生，不再自扫证据。
  *
  * @param round 至少含 `status` 与 `evidence` 的轮投影（`Pick<Round,…>`，宿主可直接传盘面轮）
  * @returns 交付档位（见 {@link RoundDeliveryVerdict}）
@@ -472,14 +478,14 @@ export type ProcessEvent =
 // 本轨刻意不进 processEvents（内核直写 Round.evidence 持久化），混入切片即误报）───
 
 /**
- * 交付失败原因（与 `agent/types.ts` 的 `DeliveryFailureReason` **同值**）
+ * 交付失败原因（公开面别名；字面量真源 = `agent/types.ts` 的 `DeliveryFailureReason`）
  *
- * 为什么在 memory 里再写一份：`agent` 依赖 `memory`，反向 import 会成环（同
- * `ProcessThinkingPhase` 先例）。两处必须同步——只改一处，落盘证据的 `reason` 就和
+ * 本导出名供 `delivery_failed.payload.reason` 的消费方沿用；**不再另写一份字面量**——
+ * 此前「反向 import 成环」的理由不成立（本文件第 11 行已有同向 `import type` 先例，
+ * type-only import 无运行时依赖）。两份字面量各自漂移时落盘证据的 `reason` 会与
  * `deliveryFailureNotice` 的文案分型对不上，归因当场失真。
  */
-export type RoundDeliveryFailureReason =
-  'empty-response' | 'dropped-tool-calls' | 'request-failed' | 'stream-interrupted';
+export type RoundDeliveryFailureReason = DeliveryFailureReason;
 
 /**
  * 裁决证据事件（悬案取证轨，Round.evidence 元素）
