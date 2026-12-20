@@ -40,7 +40,7 @@ description: 在 memora 双包架构（内核 @zooique/memora + VS Code 宿主�
 
 ## 真实存储落点
 
-- `new WorkspaceSessionStore(workspacePath)` → 落盘 `workspacePath/.memora/sessions.json`（sessions/checkpoints/metas 三 map，同步 `atomicWriteFileSync`）。
+- `new WorkspaceSessionStore(workspacePath)` → 落盘 `<用户目录>/projects/<项目键>/sessions.json`（经 `resolveProjectDataDir(workspacePath)`；旧版为 `workspacePath/.memora/`，ADR-051 起迁至用户目录；sessions/checkpoints/metas 三 map，同步 `atomicWriteFileSync`）。
 - `new WorkspaceStorage(workspacePath)` → 记忆存储。
 - 传入 Agent 前**必须** `store.load()`（从磁盘载入到内存 Map）。
 

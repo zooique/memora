@@ -299,7 +299,7 @@ npm 包内置 [`role-packs/`](role-packs/) 角色包库（**角色包的定义�
 
 ## 宿主项目
 
-[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — VS Code 插件宿主（第一宿主），展示 Memora 内核的完整接入方式：SQLite 持久化（`.memora/memories.db`，经内核 `createNodeSqliteStorage` 工厂；旧 `memories.json` 仅一次性迁移）、纯关键词召回、角色包管理与记忆视图。
+[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — VS Code 插件宿主（第一宿主），展示 Memora 内核的完整接入方式：SQLite 持久化（`<用户目录>/projects/<项目键>/memories.db`，经内核 `createNodeSqliteStorage` 工厂；项目 `.memora/` 只留配置与资产，旧 `memories.json` 仅一次性迁移）、纯关键词召回、角色包管理与记忆视图。
 
 ## 反馈
 

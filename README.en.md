@@ -292,7 +292,7 @@ npm run build        # Compile to dist/
 
 ## Host Project
 
-[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — The VS Code extension host (primary host), demonstrating a complete Memora integration: SQLite persistence (`.memora/memories.db` via the kernel's `createNodeSqliteStorage` factory; legacy `memories.json` is a one-time migration only), keyword-only search, role pack management, and memory views.
+[memora-vscode](https://github.com/zooique/memora/tree/main/hosts/memora-vscode) — The VS Code extension host (primary host), demonstrating a complete Memora integration: SQLite persistence (`<user dir>/projects/<project key>/memories.db` via the kernel's `createNodeSqliteStorage` factory; legacy `memories.json` is a one-time migration only; the project `.memora/` keeps config and assets only), keyword-only search, role pack management, and memory views.
 
 ## Why not cloud or framework memory?
 

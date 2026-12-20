@@ -43,7 +43,7 @@ description: 架构哲学原则（12 条：摘要即记忆（memory-as-summary�
 
 ## 3. 冷热分离（File vs DB）
 
-记忆本体落**单库**（现代环境 = `.memora/memories.db` 的 `memories` 表；老环境降级 JSON 文件），**无文件副本、无 FTS5 索引**；宿主经 `IMemoryStorage` 注入实现，内核只经接口读写。检索 = 纯关键词子串匹配 + `accessedAt` 倒序（定案见 `docs/architecture/memory-tool-recall-design.md` §5.2）。
+记忆本体落**单库**（现代环境 = `<用户目录>/projects/<项目键>/memories.db` 的 `memories` 表，ADR-051；老环境降级 JSON 文件），**无文件副本、无 FTS5 索引**；宿主经 `IMemoryStorage` 注入实现，内核只经接口读写。检索 = 纯关键词子串匹配 + `accessedAt` 倒序（定案见 `docs/architecture/memory-tool-recall-design.md` §5.2）。
 
 ## 4. 代码与模型分工
 

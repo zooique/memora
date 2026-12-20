@@ -1,6 +1,6 @@
 # @zooique/memora-mcp
 
-把本机 **memora 记忆库**（`.memora/memories.db`，SQLite）通过 **MCP 协议**暴露给其他本地 AI agent。
+把本机 **memora 记忆库**（`<用户目录>/projects/<项目键>/memories.db`，SQLite）通过 **MCP 协议**暴露给其他本地 AI agent。
 
 > **当前形态：只读切片。** 只提供检索与读取，不提供写入。
 > 设计见 [`docs/方案-服务端MCP宿主-memora-mcp-20261015.md`](../../docs/方案-服务端MCP宿主-memora-mcp-20261015.md)。
@@ -51,11 +51,11 @@ claude mcp add memora -- npx -y @zooique/memora-mcp --db /path/to/your/workspace
 }
 ```
 
-> `--db` 指向**工作区根目录**（其下含 `.memora/memories.db`），语义与 VS Code 插件一致。
+> `--db` 指向**工作区根目录**（记忆库按该项目键位于用户目录 `<MEMORA_HOME 或 ~/.memora>/projects/<键>/memories.db`），语义与 VS Code 插件一致。
 > 不传则用当前工作目录。
 >
-> **前置条件**：Node ≥22.13（内置 `node:sqlite`）；该工作区须先用 Memora VS Code 插件
-> （≥1.101）打开过一次——库由插件创建、旧 `memories.json` 也由插件迁移。
+> **前置条件**：Node ≥22.13（内置 `node:sqlite`）；该工作区须先用新版 Memora VS Code 插件
+> 打开过一次——库由插件创建、旧 `memories.json` 由插件迁移、旧 `<工作区>/.memora/` 运行时数据由插件迁入用户目录。
 > MCP 只读，不建库、不迁移；库不存在会**报错退出**并说明成因，不会静默返回空结果。
 
 ### 本地构建后直接跑
