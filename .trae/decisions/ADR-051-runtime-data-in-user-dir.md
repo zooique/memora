@@ -36,6 +36,10 @@ description: 宿主运行时数据迁至用户目录（~/.memora/projects/<项�
    - 先 `cpSync` 到目标盘 staging → 整体改名进目标 → 写 `meta.json`（记录 `migratedFrom`）→ 最后删旧条目；
      任一步失败抛错、旧数据原样保留；**失败时宁可不激活，也不带着空的新库遮蔽旧数据**；
    - 幂等：目标已有运行时条目 ⇒ 不覆盖、不合并、warn 跳过；仅当 `meta.migratedFrom` 指向本项目时补删旧残留；
+   - 旧数据来源目录由 `resolveLegacyRuntimeDataDir` 单点给出：普通项目 = `<工作区>/.memora`；
+     **无工作区窗口 = `<用户数据根>/.memora`**（旧版 `homedir()` 兜底再拼一次 `.memora`，
+     实际落点 `~/.memora/.memora`；新兜底根换成 `<根>/no-workspace` 后不能照普通项目取源，
+     否则这部分存量永远认不到）；
    - 调用点：`extension.ts` 激活期（所有存储 `load()` 之前）与 `assemble.ts`（演示区/独立装配）。
 4. **内核不再拼 `<project>/.memora`**：`ProjectManager` 的 `memoraDir` = 宿主注入的 `dataDir`
    （输出卸载 `outputs/`、`work-projections.json`、`.lock` 随之落到项目数据目录）。

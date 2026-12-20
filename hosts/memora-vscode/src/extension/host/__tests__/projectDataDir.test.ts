@@ -10,6 +10,7 @@ import {
   projectKey,
   resolveAttachmentFilePath,
   resolveAttachmentsDir,
+  resolveLegacyRuntimeDataDir,
   resolveMemoraHome,
   resolveNoWorkspaceProjectPath,
   resolveProjectConfigDir,
@@ -103,5 +104,13 @@ describe('projectDataDir · 用户目录布局', () => {
     const fallback = resolveNoWorkspaceProjectPath();
     expect(dirname(fallback)).toBe(home);
     expect(basename(fallback)).toBe('no-workspace');
+  });
+
+  it('旧版数据来源：普通项目 = <项目>/.memora；无工作区 = <用户数据根>/.memora（非 <伪项目根>/.memora）', () => {
+    const ws = join(tmpdir(), 'memora-pdd-ws', 'demo');
+    expect(resolveLegacyRuntimeDataDir(ws)).toBe(join(ws, '.memora'));
+    const fallback = resolveNoWorkspaceProjectPath();
+    expect(resolveLegacyRuntimeDataDir(fallback)).toBe(join(home, '.memora'));
+    expect(resolveLegacyRuntimeDataDir(`${fallback}/`)).toBe(join(home, '.memora'));
   });
 });

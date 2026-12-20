@@ -33,6 +33,7 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 import {
   canonicalProjectPath,
+  resolveNoWorkspaceProjectPath,
   resolveProjectConfigDir,
   resolveProjectDataDir,
 } from '../projectDataDir.js';
@@ -214,6 +215,35 @@ describe('projectDataMigration · 旧布局迁入用户目录', () => {
     expect(r.migrated).toBe(true);
     expect(readFileSync(join(dataDir, 'rounds', 'r1.json'), 'utf8')).toBe('{"id":"r1"}');
     expect(readFileSync(join(dataDir, 'memories.db'), 'utf8')).toBe('db-bytes');
+  });
+
+  it('无工作区窗口的旧数据（<用户数据根>/.memora）迁入 projects/<no-workspace 键>，配置不迁', () => {
+    const pseudoRoot = resolveNoWorkspaceProjectPath();
+    const legacy = join(home, '.memora');
+    mkdirSync(join(legacy, 'sessions'), { recursive: true });
+    mkdirSync(join(legacy, 'skills', 'demo'), { recursive: true });
+    writeFileSync(join(legacy, 'memories.db'), 'db-bytes');
+    writeFileSync(join(legacy, 'sessions', 's1.json'), '{"id":"s1"}');
+    writeFileSync(join(legacy, 'config.json'), '{"llm":{}}');
+    writeFileSync(join(legacy, 'skills', 'demo', 'SKILL.md'), '# skill');
+
+    expect(hasLegacyRuntimeData(pseudoRoot)).toBe(true);
+    const r = ensureProjectDataDir(pseudoRoot);
+    expect(r.migrated).toBe(true);
+    expect(r.entries).toEqual(['memories.db', 'sessions']);
+    expect(r.dataDir).toBe(resolveProjectDataDir(pseudoRoot));
+    expect(readFileSync(join(r.dataDir, 'memories.db'), 'utf8')).toBe('db-bytes');
+    expect(readFileSync(join(r.dataDir, 'sessions', 's1.json'), 'utf8')).toBe('{"id":"s1"}');
+    // 旧位置：运行时条目清走，项目级配置原地不动
+    expect(existsSync(join(legacy, 'memories.db'))).toBe(false);
+    expect(existsSync(join(legacy, 'sessions'))).toBe(false);
+    expect(readFileSync(join(legacy, 'config.json'), 'utf8')).toBe('{"llm":{}}');
+    expect(readFileSync(join(legacy, 'skills', 'demo', 'SKILL.md'), 'utf8')).toBe('# skill');
+    expect(hasLegacyRuntimeData(pseudoRoot)).toBe(false);
+    // 复开幂等
+    const r2 = ensureProjectDataDir(pseudoRoot);
+    expect(r2.migrated).toBe(false);
+    expect(r2.entries).toEqual([]);
   });
 
   it('失败时宁可抛错也不产生半截目标：旧数据原样保留', () => {

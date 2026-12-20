@@ -1,5 +1,8 @@
 /**
- * 项目运行时数据的一次性迁移：`<project>/.memora`（旧）→ `<用户目录>/projects/<项目键>/`（新）
+ * 项目运行时数据的一次性迁移：旧布局 → `<用户目录>/projects/<项目键>/`（新）
+ * - 普通项目：旧 `<project>/.memora`（与配置混放）；
+ * - 无工作区窗口：旧 `<用户数据根>/.memora`（旧版 `homedir()` 兜底再拼一次 `.memora` 的
+ *   产物，默认 `~/.memora/.memora`；来源目录由 `resolveLegacyRuntimeDataDir` 单点给出）。
  *
  * ## 为什么需要
  * 旧版把会话 / 轮次 / 记忆库 / 附件 / 输出全部写在工作区内的 `.memora/` 里，
@@ -40,7 +43,7 @@ import { join } from 'node:path';
 import {
   canonicalProjectPath,
   projectKey,
-  resolveProjectConfigDir,
+  resolveLegacyRuntimeDataDir,
   resolveProjectDataDir,
 } from './projectDataDir.js';
 
@@ -140,7 +143,8 @@ function removeEntries(dir: string, entries: string[]): void {
 }
 
 /**
- * 确保项目运行时数据目录就绪：必要时把旧 `<project>/.memora` 的运行时条目迁到用户目录。
+ * 确保项目运行时数据目录就绪：必要时把旧运行时数据（普通项目 `<project>/.memora`；
+ * 无工作区窗口 `<用户数据根>/.memora`，见 `resolveLegacyRuntimeDataDir`）的运行时条目迁到用户目录。
  *
  * 幂等、可重入（每轮激活/每次装配调用）。IO 失败直接抛出——调用方必须让本轮
  * 初始化失败而不是带着空的新库继续跑。
@@ -149,7 +153,7 @@ export function ensureProjectDataDir(
   projectPath: string,
   logger?: ProjectDataMigrationLogger,
 ): EnsureProjectDataDirResult {
-  const configDir = resolveProjectConfigDir(projectPath);
+  const legacyDir = resolveLegacyRuntimeDataDir(projectPath);
   const dataDir = resolveProjectDataDir(projectPath);
   const canonical = canonicalProjectPath(projectPath);
   const key = projectKey(projectPath);
@@ -159,7 +163,7 @@ export function ensureProjectDataDir(
   let entries: string[] = [];
   let skipped: EnsureProjectDataDirResult['skipped'];
 
-  const legacyEntries = listRuntimeEntries(configDir);
+  const legacyEntries = listRuntimeEntries(legacyDir);
   if (legacyEntries.length > 0) {
     const targetEntries = listRuntimeEntries(dataDir);
     if (targetEntries.length === 0) {
@@ -173,7 +177,7 @@ export function ensureProjectDataDir(
         rmSync(staging, { recursive: true, force: true });
         mkdirSync(staging, { recursive: true });
         for (const entry of legacyEntries) {
-          cpSync(join(configDir, entry), join(staging, entry), { recursive: true });
+          cpSync(join(legacyDir, entry), join(staging, entry), { recursive: true });
         }
         mkdirSync(dataDir, { recursive: true });
         for (const entry of legacyEntries) {
@@ -195,12 +199,12 @@ export function ensureProjectDataDir(
         projectKey: key,
         projectPath: canonical,
         createdAt: meta?.createdAt ?? now,
-        migratedFrom: configDir,
+        migratedFrom: legacyDir,
         migratedAt: now,
         migratedEntries: legacyEntries,
       };
       writeMeta(dataDir, meta);
-      removeEntries(configDir, legacyEntries);
+      removeEntries(legacyDir, legacyEntries);
       migrated = true;
       entries = legacyEntries;
       logger?.info(
@@ -208,17 +212,17 @@ export function ensureProjectDataDir(
       );
     } else if (
       meta?.migratedFrom &&
-      canonicalProjectPath(meta.migratedFrom) === canonicalProjectPath(configDir)
+      canonicalProjectPath(meta.migratedFrom) === canonicalProjectPath(legacyDir)
     ) {
       // ── 上次迁移写完 meta 但删旧条目中断 → 目标已齐，只补删旧残留 ──
-      removeEntries(configDir, legacyEntries);
+      removeEntries(legacyDir, legacyEntries);
       entries = legacyEntries;
       logger?.info(`[Memora] 已清理旧数据目录残留条目: ${legacyEntries.join(', ')}`);
     } else {
       // 新旧两处都有数据：不覆盖、不合并，保留原样并显式告警（需人工判断，不静默选边）
       skipped = 'target-has-data';
       logger?.warn(
-        `[Memora] 新旧两处都有项目数据：旧 ${configDir}（${legacyEntries.join(', ')}）未迁移，` +
+        `[Memora] 新旧两处都有项目数据：旧 ${legacyDir}（${legacyEntries.join(', ')}）未迁移，` +
           `继续使用新目录 ${dataDir}。如需救回旧数据请手动核对后移入。`,
       );
     }
@@ -248,11 +252,11 @@ export function ensureProjectDataDir(
 
 /** 只读探测：某项目是否还留有未迁移的旧运行时数据（诊断/测试用） */
 export function hasLegacyRuntimeData(projectPath: string): boolean {
-  const configDir = resolveProjectConfigDir(projectPath);
+  const legacyDir = resolveLegacyRuntimeDataDir(projectPath);
   try {
-    if (!existsSync(configDir) || !statSync(configDir).isDirectory()) return false;
+    if (!existsSync(legacyDir) || !statSync(legacyDir).isDirectory()) return false;
   } catch {
     return false;
   }
-  return listRuntimeEntries(configDir).length > 0;
+  return listRuntimeEntries(legacyDir).length > 0;
 }

@@ -148,6 +148,25 @@ export function resolveNoWorkspaceProjectPath(): string {
 }
 
 /**
+ * 旧版（≤ 宿主 0.16.0）运行时数据的来源目录 —— 迁移专用，读旧不写新。
+ *
+ * - 普通项目：旧版把运行时数据和配置混放在 `<工作区>/.memora`（= 配置目录）；
+ * - **无工作区窗口（特例）**：旧版 `resolveWorkspacePath()` 回退 `homedir()`，再经旧
+ *   `resolveProjectDataDir = join(projectPath, '.memora')` 得 `~/.memora`，而各存储还会
+ *   再拼一次 `.memora` ⇒ 旧数据实际落在 `<用户数据根>/.memora`（默认即 `~/.memora/.memora`，
+ *   如本机 `C:\Users\SJ\.memora\.memora\{sessions,rounds,memories.db}`）。
+ *   新兜底根换成了 `<根>/no-workspace`，若照普通项目取 `<伪项目根>/.memora` 就永远认不到旧位置
+ *   ⇒ 无工作区项目改用 `<用户数据根>/.memora` 作迁移源（同样只迁白名单运行时条目）。
+ */
+export function resolveLegacyRuntimeDataDir(projectPath: string): string {
+  const canonical = canonicalProjectPath(projectPath);
+  if (canonical === canonicalProjectPath(resolveNoWorkspaceProjectPath())) {
+    return join(resolveMemoraHome(), PROJECT_CONFIG_DIR_NAME);
+  }
+  return resolveProjectConfigDir(projectPath);
+}
+
+/**
  * 解析图片附件目录绝对路径 —— `<数据目录>/attachments` 的唯一计算点。
  *
  * 消费双方同源（缺一即漂移）：宿主 `image_ingest` 落盘点写这里，
