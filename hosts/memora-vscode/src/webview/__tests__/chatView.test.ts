@@ -1581,7 +1581,7 @@ describe('chatView Phase 4 按钮矩阵（会话态 × 输入内容）', () => {
     expect(pauseBtn.hidden).toBe(true);
   });
 
-  it('ask 作答期 Enter 不当作新轮发送：只记本题，第二次回车才提交', () => {
+  it('ask 作答期 Enter 不当作新轮发送：一次回车 = 提交本题（单一手势）', () => {
     const { postMessage } = mountChatView();
     const input = document.getElementById('input') as HTMLTextAreaElement;
     dispatchTurn({
@@ -1594,16 +1594,17 @@ describe('chatView Phase 4 按钮矩阵（会话态 × 输入内容）', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     // 旧实现：post {kind:'send'} ⇒ 宿主 answerInput([text]) ⇒ 内核只配第 1 题、
     // 其余题 [ASK_ABORTED]（多题批次静默丢答），且新轮第一次迭代把在途提问整批作废。
-    // 新实现：文本落在本题答案上，**不产生任何 kind:'send'**。
+    // 新实现（ASK-DOCK-2）：一次回车直接提交本题答案，**不产生任何 kind:'send'**。
     // 变异锚：删掉 sendMessage 的 askDock 分支 ⇒ 本例红（出现 kind:'send' 消息）。
     expect(
       postMessage.mock.calls.filter(
-        ([m]) => (m as { type?: string; kind?: string }).type === 'input',
+        ([m]) =>
+          (m as { type?: string; kind?: string }).type === 'input' &&
+          (m as { kind?: string }).kind === 'send',
       ),
     ).toHaveLength(0);
-    // 文本已作为本题答案消费（框清空）；单题答完，空回车 = 提交
+    // 文本已作为本题答案消费（框清空），答案按位回传
     expect(input.value).toBe('');
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
@@ -7041,7 +7042,7 @@ describe('chatView 占用构成条：圆环 hover 卡片内分段比例条（HOS
   });
 });
 
-describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-20）', () => {
+describe('chatView 提问区（ASK-DOCK-2 同体卡：与输入框同一张卡，2026-12-20）', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
   });
@@ -7049,15 +7050,29 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     vi.restoreAllMocks();
   });
 
-  /** 固定槽（#askDock）——复答条的唯一容器，恒在 #messages 之外 */
+  /** 提问区（#askDock）——`#inputWrap` 内部的首段，不是独立浮条 */
   function dock(): HTMLElement {
     return document.getElementById('askDock') as HTMLElement;
   }
-  /** 底部输入框（作答期 = 当前题的作答代理） */
+  /** 输入卡片（唯一视觉盒） */
+  function wrap(): HTMLElement {
+    return document.getElementById('inputWrap') as HTMLElement;
+  }
+  /** 底部输入框（作答期 = 当前题的作答代理，也是唯一书写面） */
   function composer(): HTMLTextAreaElement {
     return document.getElementById('input') as HTMLTextAreaElement;
   }
-  /** 在输入框键入并回车（零延迟同步链路：Enter → sendMessage → 复答条消费） */
+  /** 发送键（作答期 = 唯一的提交手势） */
+  function send(): HTMLButtonElement {
+    return document.getElementById('send') as HTMLButtonElement;
+  }
+  function meta(): void {
+    dispatch({
+      type: 'process_event',
+      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
+    });
+  }
+  /** 在输入框键入并回车（零延迟同步链路：Enter → sendMessage → 提问区消费） */
   function typeAndEnter(text: string): void {
     const input = composer();
     input.value = text;
@@ -7065,12 +7080,9 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   }
 
-  it('单问：渲染在输入区固定槽（不在 #messages 内），点选后可一次性提交', () => {
+  it('单问：提问区与输入框同一张卡，选项是编号行，点选 = 预填而非提交', () => {
     const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
+    meta();
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
@@ -7083,81 +7095,80 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
       ],
     });
     const box = dock();
-    expect(box).not.toBeNull();
     expect(box.hidden).toBe(false);
-    // 🔴 位置不变量：交互面不得挂在滚动容器里（#messages 是 overflow:auto，题多时提交按钮会滚出视野）
+    // 同体：提问区就在输入卡片内部；位置红线不变——仍不在滚动容器里
+    expect(wrap().contains(box)).toBe(true);
     expect(document.getElementById('messages')!.contains(box)).toBe(false);
+    // 本段不再自带第二套提交手势与提示行（一个动作只有一个入口）
+    expect(box.querySelector('.ask-dock__submit')).toBeNull();
+    expect(box.querySelector('.ask-dock__hint')).toBeNull();
+    expect(box.querySelector('.ask-dock__foot')).toBeNull();
     expect(box.querySelector('.ask-dock__q')?.textContent).toBe('请描述当前任务目标');
-    const btns = box.querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
-    expect(btns).toHaveLength(2);
-    // 单问不出页签（多问的 n=1 退化）
+    const opts = box.querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
+    expect(opts).toHaveLength(2);
+    expect(opts[0].querySelector('.ask-dock__opt-num')?.textContent).toBe('1');
+    expect(opts[1].querySelector('.ask-dock__opt-num')?.textContent).toBe('2');
+    // 单问不出页签（多问的 n=1 退化），也不出收尾键
     expect(box.querySelectorAll('.ask-dock__tab')).toHaveLength(0);
-    // 缺省 allowCustom=false：输入框本槽只读（本题只能点选）
+    expect(box.querySelector('.ask-dock__commit')).toBeNull();
+    // 缺省 allowCustom=false：输入框只读（本题只能点选），点选只预填标签
     expect(composer().readOnly).toBe(true);
-    const submit = box.querySelector('.ask-dock__submit') as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
-    btns[1].click();
-    // 点选不立即提交（可再点改选），标记 is-selected
-    expect(postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'input', kind: 'answer' }),
-    );
-    expect(btns[1].classList.contains('is-selected')).toBe(true);
-    expect(submit.disabled).toBe(false);
-    submit.click();
+    opts[1].click();
+    expect(composer().value).toBe('开启新任务');
+    expect(opts[1].classList.contains('is-selected')).toBe(true);
+    // 点选后焦点交回输入框：紧接着按回车就落到发送键，不必再点一次输入框（一个手势不被打断）
+    expect(document.activeElement).toBe(composer());
+    expect(
+      postMessage.mock.calls.filter(
+        ([m]) => (m as { type?: string; kind?: string }).kind === 'answer',
+      ),
+    ).toHaveLength(0);
+    // 单一手势：发送键（作答期 title=提交回答）
+    expect(send().disabled).toBe(false);
+    expect(send().title).toBe('Submit answer');
+    send().click();
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
       answers: ['开启新任务'],
     });
-    // 提交后固定槽收起（答案就位，不留可重复提交的面）
+    // 提交后提问区收起（答案就位，不留可重复提交的面）
     expect(box.hidden).toBe(true);
   });
 
-  it('多问：1..n 页签可切换，逐题独立作答、可来回改选，按提问顺序一次提交', () => {
+  it('多问：页签切换时草稿随人走，逐题提交按提问顺序回传', () => {
     const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
+    meta();
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
       questions: [
-        { slot: 'q1', question: '写作风格？', options: ['中文', '英文'] },
-        { slot: 'q2', question: '篇幅长度？', options: ['短篇', '长篇'] },
+        { slot: 'q1', question: '写作风格？', options: ['中文', '英文'], allowCustom: true },
+        { slot: 'q2', question: '篇幅长度？', options: ['短篇', '长篇'], allowCustom: true },
       ],
     });
     const box = dock();
     const tabs = box.querySelectorAll<HTMLButtonElement>('.ask-dock__tab');
     expect(tabs).toHaveLength(2);
     const items = box.querySelectorAll<HTMLElement>('.ask-dock__item');
-    expect(items).toHaveLength(2);
-    // 一题一面：只有当前题可见（DOM 全渲染，切页签只是 hidden 切换 ⇒ 答案不丢）
+    // 一题一面：只有当前题可见（DOM 全渲染，切页签只切 hidden ⇒ 草稿不丢）
     expect([...items].map((it) => it.hidden)).toEqual([false, true]);
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    // 全部选项常驻 DOM（各题一组，共 4 个）
-    expect(box.querySelectorAll('.ask-dock__opt')).toHaveLength(4);
-    const submit = box.querySelector('.ask-dock__submit') as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
-    // 答第 1 题 → 页签亮「已答」，按钮明示还差几题
-    (box.querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
+    // 答第 1 题：点选项只预填，回车才记入本题并跳下一未答
+    items[0].querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[1].click();
+    expect(composer().value).toBe('英文');
+    typeAndEnter('英文');
     expect(tabs[0].classList.contains('is-answered')).toBe(true);
-    expect(submit.disabled).toBe(false);
-    expect(submit.textContent).toContain('1 unanswered');
-    // 切到第 2 题：面板可见性随页签走
-    tabs[1].click();
     expect(tabs[1].classList.contains('is-active')).toBe(true);
-    expect([...items].map((it) => it.hidden)).toEqual([true, false]);
-    (box.querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[3] as HTMLButtonElement).click();
-    // 切回第 1 题改选：既有的 is-selected 保留（可改答案）
+    expect(composer().value).toBe('');
+    // 切回第 1 题：草稿随人走（输入框就地还原「英文」），可改再发
     tabs[0].click();
-    const q1Opts = items[0].querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
-    expect(q1Opts[0].classList.contains('is-selected')).toBe(true);
-    q1Opts[1].click();
-    expect(q1Opts[1].classList.contains('is-selected')).toBe(true);
-    expect(q1Opts[0].classList.contains('is-selected')).toBe(false);
-    submit.click();
-    // 位次不变量：按提问顺序原样回传（改选后的值 = 第 1 题「英文」）
+    expect(composer().value).toBe('英文');
+    tabs[1].click();
+    expect(composer().value).toBe('');
+    items[1].querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[1].click();
+    expect(composer().value).toBe('长篇');
+    // 最后一题提交 = 整批提交（位次不变量：按提问顺序原样回传）
+    send().click();
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
@@ -7165,12 +7176,9 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     });
   });
 
-  it('composer = 当前题作答代理：回车记录本题并跳下一未答，全答完的回车 = 一次性提交', () => {
+  it('无选项多问：回车提交本题并跳下一题，最后一题的回车才是整批提交', () => {
     const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
+    meta();
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
@@ -7182,18 +7190,19 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     // 无选项 ⇒ 恒可自由输入：输入框可写，短档限长
     expect(composer().readOnly).toBe(false);
     expect(composer().maxLength).toBe(MAX_ASK_ANSWER_CHARS);
-    typeAndEnter('中文');
-    // 记录本题：不发 answer（其余题还没答），输入框清空，焦点跳到下一未答
-    expect(postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'input', kind: 'answer' }),
-    );
-    expect(composer().value).toBe('');
     const tabs = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__tab');
+    typeAndEnter('中文');
+    // 只记本题：不发 answer（其余题未答），输入框清空，焦点跳到下一未答
+    expect(
+      postMessage.mock.calls.filter(
+        ([m]) => (m as { type?: string; kind?: string }).kind === 'answer',
+      ),
+    ).toHaveLength(0);
+    expect(composer().value).toBe('');
     expect(tabs[1].classList.contains('is-active')).toBe(true);
     expect(tabs[0].classList.contains('is-answered')).toBe(true);
-    // 答第 2 题 → 全部答完；此时空输入的回车 = 提交（不再是「记录」）
+    // 最后一题回车 → 全答，整批提交
     typeAndEnter('长篇');
-    typeAndEnter('');
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
@@ -7202,12 +7211,43 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     expect(dock().hidden).toBe(true);
   });
 
-  it('allowCustom=false 的题：输入框只读，输入框提交被拒且文本保留（不背刺）', () => {
+  it('部分作答：只答第 2 题 → 跳回未答的第 1 题，页签行的「提交已答」按位回传空串', () => {
     const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
+    meta();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [
+        { slot: 'q1', askCallId: 'call-lang', question: '语言？' },
+        { slot: 'q2', askCallId: 'call-len', question: '篇幅？' },
+      ],
     });
+    const tabs = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__tab');
+    // 未作答时没有收尾键（无内容可提交）
+    expect((dock().querySelector('.ask-dock__commit') as HTMLButtonElement).hidden).toBe(true);
+    tabs[1].click();
+    typeAndEnter('长篇');
+    // 第 1 题仍空 ⇒ 不自动提交，跳回第 1 题等它
+    expect(
+      postMessage.mock.calls.filter(
+        ([m]) => (m as { type?: string; kind?: string }).kind === 'answer',
+      ),
+    ).toHaveLength(0);
+    expect(tabs[0].classList.contains('is-active')).toBe(true);
+    const commit = dock().querySelector('.ask-dock__commit') as HTMLButtonElement;
+    expect(commit.hidden).toBe(false);
+    commit.click();
+    // 判据①：按位回传（长度 2、第 1 位空串）——压掉空位会把「长篇」贴到第 1 题
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['', '长篇'],
+    });
+  });
+
+  it('allowCustom=false：程序化写入的文本不被当成答案，发送被拒且文本保留（不背刺）', () => {
+    const { postMessage } = mountChatView();
+    meta();
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
@@ -7220,18 +7260,21 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
         },
       ],
     });
-    expect(dock().querySelectorAll('.ask-dock__opt')).toHaveLength(2);
+    const opts = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
+    expect(opts).toHaveLength(2);
     expect(composer().readOnly).toBe(true);
     // 即便绕过只读（程序化写入 + 点发送），也不得把这段文本当成答案提交
     composer().value = '我自己写的方案';
-    (document.getElementById('send') as HTMLButtonElement).click();
-    expect(postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'input', kind: 'answer' }),
-    );
+    send().click();
+    expect(
+      postMessage.mock.calls.filter(
+        ([m]) => (m as { type?: string; kind?: string }).kind === 'answer',
+      ),
+    ).toHaveLength(0);
     expect(composer().value).toBe('我自己写的方案');
-    // 本题只能点选：提交在点选后才可用
-    (dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
-    (dock().querySelector('.ask-dock__submit') as HTMLButtonElement).click();
+    // 合法路径：点选项预填 → 发送
+    opts[0].click();
+    send().click();
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
@@ -7239,12 +7282,9 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     });
   });
 
-  it('无 options 的题不出选项组，只剩输入框通道（composer 可写）', () => {
+  it('无选项的题不出选项组，占位说的是「回车提交」（动词与真实手势一致）', () => {
     mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
+    meta();
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
@@ -7254,84 +7294,49 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     expect(box.hidden).toBe(false);
     expect(box.querySelectorAll('.ask-dock__opt')).toHaveLength(0);
     expect(composer().readOnly).toBe(false);
-    expect(box.querySelector('.ask-dock__hint')?.textContent).toContain('box below');
+    expect(composer().placeholder).toContain('Enter to send');
   });
 
-  it('部分作答合法：只答第 2 题即可提交，未答位按序回传空串（ASK-PARTIAL-ANSWER-1）', () => {
+  it('退场：题干右侧 × = 跳过并停止本轮（不占发送键）', () => {
     const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: 't1', payload: { role: 'AI', llm: 'm' } },
-    });
-    dispatchTurn({
-      phase: 'waiting',
-      reason: 'ask',
-      questions: [
-        { slot: 'q1', askCallId: 'call-lang', question: '语言？' },
-        { slot: 'q2', askCallId: 'call-len', question: '篇幅？' },
-      ],
-    });
-    const tabs = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__tab');
-    expect((dock().querySelector('.ask-dock__submit') as HTMLButtonElement).disabled).toBe(true);
-    // 切到第 2 题作答，第 1 题留空
-    tabs[1].click();
-    typeAndEnter('长篇');
-    const submit = dock().querySelector('.ask-dock__submit') as HTMLButtonElement;
-    expect(submit.disabled).toBe(false);
-    expect(submit.textContent).toContain('1 unanswered');
-    submit.click();
-    // 判据①：按位回传（长度 2、第 1 位空串）——压掉空位会让「长篇」被贴到第 1 题
-    expect(postMessage).toHaveBeenCalledWith({
-      type: 'input',
-      kind: 'answer',
-      answers: ['', '长篇'],
-    });
-  });
-
-  it('跳过本轮 = 停止本 turn（停止出口在复答条头部，不占发送键）', () => {
-    const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
+    meta();
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
       questions: [{ slot: 'task', question: '选哪个？', options: ['A', 'B'] }],
     });
-    (dock().querySelector('.ask-dock__skip') as HTMLButtonElement).click();
+    const close = dock().querySelector('.ask-dock__close') as HTMLButtonElement;
+    expect(close.getAttribute('aria-label')).toBe('Skip and stop');
+    close.click();
     expect(postMessage).toHaveBeenCalledWith({ type: 'stop' });
   });
 
-  it('发送键在作答期改派「记录/提交」：不再是停止方块，模态与语义不再分裂', () => {
+  it('发送键作答期语义：空输入禁用，有输入即「提交回答」（不再是停止方块）', () => {
     const { postMessage } = mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
+    meta();
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
       questions: [{ slot: 'task', question: '请描述当前任务目标' }],
     });
-    const send = document.getElementById('send') as HTMLButtonElement;
     // 旧行为：ask 期 send 恒 loading（停止生成）⇒ 唯一可点的出口意味着「销毁本轮」
-    expect(send.classList.contains('loading')).toBe(false);
-    expect(send.disabled).toBe(true); // 空输入 + 未答满：无记录也无提交面
-    expect(send.title).not.toContain('Stop'); // 关键：不再宣告「停止本轮」
+    expect(send().classList.contains('loading')).toBe(false);
+    expect(send().disabled).toBe(true); // 空输入：无内容可提交
+    expect(send().title).not.toContain('Stop'); // 关键：不再宣告「停止本轮」
     composer().value = '逐行日志';
     composer().dispatchEvent(new Event('input', { bubbles: true }));
-    expect(send.disabled).toBe(false);
-    expect(send.title).toContain('Record');
-    // 点它 = 记录本题（不发停止、不发 answer）
-    send.click();
+    expect(send().disabled).toBe(false);
+    expect(send().title).toBe('Submit answer');
+    send().click();
     expect(postMessage).not.toHaveBeenCalledWith({ type: 'stop' });
-    expect(postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'input', kind: 'answer' }),
-    );
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'answer',
+      answers: ['逐行日志'],
+    });
   });
 
-  it('clear_ok 收起复答条并把输入区复位（只读/占位/长档限长），旧轮问题不跨会话提交', () => {
+  it('clear_ok 收起提问区并把输入区复位（只读/占位/长档限长），旧轮问题不跨会话提交', () => {
     mountChatView();
     const input = composer();
     const selfPlaceholder = input.placeholder;
@@ -7354,7 +7359,7 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     expect(input.placeholder).toBe(selfPlaceholder);
   });
 
-  it('相位离开 ask（turn_update 转 running）→ 复答条同帧收起，不留幽灵槽', () => {
+  it('相位离开 ask（turn_update 转 running）→ 提问区同帧收起，不留幽灵槽', () => {
     mountChatView();
     dispatchTurn({
       phase: 'waiting',
@@ -7367,12 +7372,9 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
     expect(composer().readOnly).toBe(false);
   });
 
-  it('replay 与 waiting(ask) 同一条消息 → 复答条不得被重放重建抹掉（渲染须后于重放）', () => {
+  it('replay 与 waiting(ask) 同一条消息 → 提问区不得被重放重建抹掉（渲染须后于重放）', () => {
     mountChatView();
-    dispatch({
-      type: 'process_event',
-      event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
-    });
+    meta();
     dispatch({
       type: 'turn_update',
       rounds: [],
@@ -7383,13 +7385,13 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
         questions: [{ slot: 'task', question: '确认执行？', options: ['是', '否'] }],
       },
     });
-    // 顺序契约（重放先、复答条后）：重放首行 resetChatView 会 clear 复答条，
+    // 顺序契约（重放先、提问区后）：重放首行 resetChatView 会 clear 提问区，
     // 故提问渲染必须排在它之后——否则用户面对「无反应的继续按钮」，超时后记录留下未回答。
     expect(dock().hidden).toBe(false);
     expect(dock().querySelector('.ask-dock__q')?.textContent).toBe('确认执行？');
   });
 
-  it('ask 点选项提交 → resume 原位续写单块（防建块 B 致双复制条/错位）', () => {
+  it('ask 提交 → resume 原位续写单块（防建块 B 致双复制条/错位）', () => {
     const { postMessage } = mountChatView();
     // ① 建块 A：meta + 正文（同 roundId r1）
     dispatch({
@@ -7397,15 +7399,15 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
       event: { type: 'meta', seq: 1, ts: '', payload: { role: 'AI', llm: 'm' } },
     });
     dispatch({ type: 'chunk', content: '提问前的正文', roundId: 'r1' });
-    // ② ask 弹条
+    // ② ask 弹提问区
     dispatchTurn({
       phase: 'waiting',
       reason: 'ask',
       questions: [{ slot: 'task', question: '选哪个？', options: ['方案 A', '方案 B'] }],
     });
-    // ③ 点选项 + 提交（块 A 记为 pausedAssistantEl 续写锚）
+    // ③ 点选项（预填）+ 发送键提交（块 A 记为 pausedAssistantEl 续写锚）
     (dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
-    (dock().querySelector('.ask-dock__submit') as HTMLButtonElement).click();
+    send().click();
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',
@@ -7436,7 +7438,7 @@ describe('chatView 问答复用条（ASK-DOCK-1：贴输入区上方，2026-12-2
       questions: [{ slot: 'task', question: '选哪个？', options: ['方案 A', '方案 B'] }],
     });
     (dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt')[0] as HTMLButtonElement).click();
-    (dock().querySelector('.ask-dock__submit') as HTMLButtonElement).click();
+    send().click();
     expect(postMessage).toHaveBeenCalledWith({
       type: 'input',
       kind: 'answer',

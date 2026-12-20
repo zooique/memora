@@ -68,9 +68,6 @@ const HTML = `
     <div class="round-nav__track"></div>
     <div class="round-nav__panel"><div class="round-nav__list"></div></div>
   </div>
-  <!-- 镜像生产 DOM：问答复用条固定槽（ASK-DOCK-1）——贴输入区上方、#messages 之外；
-       题目与操作由 askDockView 动态构造。旧 #clarifyBar 兜底条随本批次退役。 -->
-  <section id="askDock" class="ask-dock" hidden aria-live="polite"></section>
   <!-- 镜像生产 DOM：审批卡归位在输入区紧上方、与 #messages 同级（2026-10-05 修复「卡挂
        滚动容器内不可见」）。本夹具是生产 buildHtml 的手工镜像，结构守卫另由源码级用例锁定。 -->
   <div id="writeConfirmCard" class="write-confirm-card" hidden>
@@ -110,6 +107,9 @@ const HTML = `
   <div id="inputBar">
     <button id="scrollToBottomBtn" class="scroll-to-bottom" hidden><span class="btn-icon" data-icon="scroll-bottom"></span></button>
     <div id="inputWrap">
+      <!-- 镜像生产 DOM：提问区（ASK-DOCK-2 同体卡）是输入卡片内部的首段，不是独立浮条；
+           题面/选项/x 由 askDockView 动态构造，提交手势只有本卡片下方的发送键。 -->
+      <section id="askDock" class="ask-dock" hidden aria-live="polite"></section>
       <!-- 与生产骨架同步：附件行在 inputWrap 内、textarea 上（P6 骨架双源同挪纪律） -->
       <div id="skillChips" class="skill-chip-row" hidden></div>
       <!-- 附件行：活动文件 / 注入 / 图片 / 引用回复 / 引用 chip 单点渲染（图片行已并入，2026-11-11） -->

@@ -109,11 +109,11 @@ export interface ButtonSemanticsInput {
    *  排队（链路两形态共用）。自助保持原矩阵（运行时控制是自助会话的既有能力）。 */
   form?: UiForm;
   /**
-   * ask 作答期快照（ASK-DOCK-1）：给定时 `waiting(ask)` 的发送键改派「记录本题 / 提交全部」，
-   * **不再宣告硬停止**——停止出口移到复答条头部的「跳过本轮」，同一槽位不能再身兼二义。
-   * 不给（缺省）= 旧行为，供未接复答条的环境（旧 bundle / 测试夹具）原样运行。
+   * ask 作答期快照（ASK-DOCK-2 同体卡）：给定时 `waiting(ask)` 的发送键恒为「提交回答」，
+   * **不再宣告硬停止**——停止出口是提问区题干右侧的 ×（同一槽位不能身兼二义）。
+   * 不给（缺省）= 旧行为，供未接提问区的环境（旧 bundle / 测试夹具）原样运行。
    */
-  ask?: { allowsCustom: boolean; allAnswered: boolean };
+  ask?: { allowsCustom: boolean };
 }
 
 /**
@@ -229,21 +229,17 @@ export function deriveButtonSemantics(input: ButtonSemanticsInput): ButtonSemant
     // ask 期「有输入」同样不宣告：那会显示「发送补充并继续」，而实际提交走 answerQuestion
     // （只配第 1 题、其余 [ASK_ABORTED]）——标签与行为分裂，见函数头「续跑键宣告纪律」
     const askWaiting = state.phase === 'waiting' && state.reason === 'ask';
-    // ASK-DOCK-1：作答期发送键回收为「记录 / 提交」——文本入口只有一个（底部输入框），
-    // 点下去必须落在「记下这题的答案」上，而不是把在途提问整批作废（旧行为的直接后果）。
-    // 停止能力不丢：复答条头部有「跳过本轮」（走 `{type:'stop'}`），职责分家、各占一个出口。
+    // ASK-DOCK-2：作答期发送键 = 「提交回答」，唯一手势——点选项只把答案预填进输入框，
+    // 因此不存在「先记下、再提交」的两步；空输入禁用（空回答没有语义）。
+    // 停止能力不丢：提问区题干右侧有 ×（走 `{type:'stop'}`），职责分家、各占一个出口。
     if (askWaiting && input.ask) {
-      const { allowsCustom, allAnswered } = input.ask;
-      const canRecord = allowsCustom && hasInput;
-      const canSubmit = allAnswered && !hasInput;
       return {
         pause: null,
         send: {
           loading: false,
-          title: canRecord ? l10n.t('Record this answer') : l10n.t('Submit all answers'),
-          ariaLabel: canRecord ? l10n.t('Record this answer') : l10n.t('Submit answers'),
-          // 本题仅可点选 且 尚未全部答完 ⇒ 输入框无从记录、也无提交面：禁用（不改文案）
-          disabled: !canRecord && !canSubmit,
+          title: l10n.t('Submit answer'),
+          ariaLabel: l10n.t('Submit answer'),
+          disabled: !hasInput,
         },
         polish: { disabled: polishDisabled },
       };

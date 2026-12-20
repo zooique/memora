@@ -2228,19 +2228,32 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   }
 
   /**
-   * 问答复用条（ASK-DOCK-1）：题面 / 选项 / 逐题答案 / 提交按钮收口于 askDockView，
-   * 本文件只注入固定槽、等待态光标、提交与跳过动作、作答态回流（composer 呈现层消费）。
+   * 提问区（ASK-DOCK-2 同体卡）：题面 / 选项 / 逐题草稿收口于 askDockView，
+   * 本文件只注入卡片槽、等待态光标、预填与提交/跳过动作、作答态回流（composer 呈现层消费）。
    *
-   * 与旧「内联提问卡」的结构差异：卡不再挂进 `#messages`（滚动容器），而是固定贴输入区上方
-   * ——题多时提交按钮不会滚出视野，也不再需要第二个实例与底部兜底条。
+   * 与 ASK-DOCK-1 的差异：提问面不再是输入区上方的独立条，而是 `#inputWrap` 内部的首段；
+   * 提交手势只剩输入框发送键（卡内不再有「提交回答」按钮），点选项只把标签预填进输入框。
    */
   const askDock = createAskDockView({
     document,
     root: askDockEl as HTMLElement,
     markWaitingInput: () => setActiveSheetStatus('waiting-input'),
     onSubmit: commitAskAnswers,
-    // 停止出口：旧实现靠发送键的 ■ 承担，本形态 ■ 槽已让给「提交」，故在复答条头部常驻
+    // 退场出口：题干右侧的 ×（tooltip 明写「跳过并停止本轮」）
     onSkip: () => vscode.postMessage({ type: 'stop' }),
+    // 预填：点选项 / 换题还原草稿都走这里——输入框是答案的唯一书写面
+    onPrefill: (text) => {
+      input.value = text;
+      autoResize();
+      composer.syncInput();
+      reportComposerState();
+    },
+    // 点选项后的手感交接：焦点与光标落回输入框末尾，回车才落到发送键（单一手势不被打断）
+    focusInput: () => {
+      input.focus();
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    },
     onFocusChange: (state) => applyAskComposerState(state),
   });
 
@@ -3798,29 +3811,31 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     input.style.overflowY = input.scrollHeight > inputMaxHeight ? 'auto' : 'hidden';
   }
   function sendMessage(): void {
-    // ask 作答期：底部输入框 = 当前题的作答代理（ASK-DOCK-1）。文本不再开新轮
-    //（那样内核会在新轮第一次迭代把在途提问整批作废，每题回填 [ASK_ABORTED]），
-    // 而是交给复答条记到本题：有字 → 记录并跳下一未答；已全答且输入为空 → 一次性提交。
+    // ask 作答期：底部输入框 = 当前题的作答代理（ASK-DOCK-2 同体卡）。
+    // 单一手势：选项只把答案预填进框，**回车 / 发送键**才提交（不再有「记下本题答案」这一击）。
+    // 文本不再开新轮（那样内核会在新轮第一次迭代把在途提问整批作废，每题回填 [ASK_ABORTED]）。
     // 判据用复答条自身是否激活（它才是「有哪些题」的真源），骨架相位只作宿主侧兜底。
     if (askDock.isActive()) {
       const raw = input.value.trim();
-      if (raw && !askDock.acceptsCustom()) {
-        // 本题只能点选：不动用户已打的字（保留 = 不背刺），只提示出口在哪
+      // 空文本：提交键此刻本就 disabled（矩阵只认 hasInput），键盘 Enter 也不该造出一条空回答
+      if (!raw) return;
+      // 先清框再消费：消费路径可能就地预填下一题的草稿，顺序反了会把它擦掉
+      input.value = '';
+      input.style.height = 'auto';
+      input.style.overflowY = 'hidden';
+      autoResize();
+      reportComposerState(); // 框已清空，宿主侧的「有未发送文本」判据要同步
+      const consumed = askDock.submitDraft(raw);
+      if (!consumed) {
+        // 未消费（本题只能点选、且文本对不上任何选项）：原样还回去，不吞用户已经写下的字
+        input.value = raw;
+        autoResize();
+        reportComposerState();
         activityDrawerView.showActivity(
           'info',
           l10n.t('This question is answered by picking an option above'),
         );
-        return;
       }
-      if (raw) {
-        input.value = '';
-        input.style.height = 'auto';
-        input.style.overflowY = 'hidden';
-        autoResize();
-        reportComposerState(); // 框已清空，宿主侧的「有未发送文本」判据要同步
-      }
-      // 消费：有字 = 记录本题（并跳下一未答）；空字 + 全答完 = 一次性提交；其余为 no-op
-      askDock.acceptComposerText(raw);
       syncComposer();
       return;
     }
@@ -3995,6 +4010,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   });
   input.addEventListener('input', (e) => {
     autoResize();
+    // 作答期：输入框就是当前题的草稿（点选项预填后手改也走这里，选项的「已选」态随之脱落）
+    if (askDock.isActive()) askDock.noteDraft(input.value);
     // 输入内容变化时，按钮语义（classList 图标）和 disabled 态都要重算
     syncComposer();
     reportComposerState();

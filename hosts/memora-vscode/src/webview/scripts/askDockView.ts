@@ -1,20 +1,28 @@
 /**
- * askDockView — 问答复用条（输入区上方固定槽，ASK-DOCK-1 域外置）
+ * askDockView — 提问区（输入卡片的顶段，ASK-DOCK-2 同体卡）
  *
- * 域职责：把内核 `ask_user` 的批量提问渲染成输入区正上方的固定槽——
- * 「逐题作答（点选 / 底部输入框）→ 可来回改选 → 一次性提交」。
- * 单问与多问共用一套形态：单问不出选项卡（退化即多问的 n=1），多问出 1..n 可切换页签。
+ * 域职责：把内核 `ask_user` 的批量提问渲染成**输入卡片内部**的一段——
+ * 「题干 + 选项行 → 点选项只是把答案预填进底部输入框 → 回车/发送即提交」。
  *
- * **与旧 `askInlineView` 的结构差异（为什么搬出消息流）**：旧卡挂在 `#messages` 当轮链末位，
- * 而 `#messages` 是滚动容器——交互面挂进滚动容器，题多时提交按钮会滚出视野，
- * 且与底座 `#clarifyBar` 兜底形成第二个实例。本域固定在输入区上方（与审批卡同层），
- * 不随消息滚动，不再需要第二个实例与兜底条。
+ * **形态宪法（ASK-DOCK-2，取代 ASK-DOCK-1 的独立条）**：提问面与输入框是**同一张卡**。
+ * `#askDock` 是 `#inputWrap` 的子节点，自身无边框/圆角/底色，只用一条极淡分隔线把
+ * 「问题」和「作答行」分开。理由：提问期用户要做的事只有一件——在输入框里写答案；
+ * 把它做成第二张卡，就等于宣称「这里有两个东西要操作」，于是必然长出第二套提交手势。
  *
- * **边界**：只持本批题面与逐题答案；**不**判会话相位、**不**写消息流、**不**决定提交后如何续跑——
- * 提交 / 跳过 / 等待态 / composer 作答态全部由调用方以回调注入。
+ * **四条不变量**（自然生长 / 不带伤，改本文件前先读）：
+ * 1. 一个容器：本域不再自带视觉盒，视觉只由 `#inputWrap` 提供（见 chatStyles 同段注释）。
+ * 2. 一个手势：提交 = 输入框的发送键（矩阵在 turnUiState.deriveButtonSemantics）。
+ *    本域**不建提交按钮**——同一动作两个入口，用户会问「点哪个」。
+ * 3. 选项 = 预填：点选项把标签写进输入框（可改再发），不是平行的「已选中」状态。
+ *    单源：答案真源永远是输入框里的文本，本域只按题暂存草稿（多题切页签用）。
+ * 4. 按题退场：`×` 关的是这道题（tooltip 明写「跳过并停止本轮」）——同一时刻只有一题时，
+ *    两者同义；多题批次下它仍等于放弃整批（内核按位回填，不做部分提交）。
  *
- * **文本入口单一（不新增第二个输入框）**：本域不建输入框。自由输入一律走底部 composer，
- * 本域只声明「本题是否接受自由输入」并收下调用方转来的文本（`acceptComposerText`）。
+ * **边界**：只持本批题面与逐题草稿；**不**判会话相位、**不**写消息流、**不**决定提交后如何续跑——
+ * 预填 / 提交 / 跳过 / 等待态 / composer 作答态全部由调用方以回调注入。
+ *
+ * **文本入口单一**：本域不建输入框；自由输入一律走底部 composer，本域只声明
+ * 「本题是否接受自由输入」并通过 `onPrefill` 把选中项写回输入框。
  *
  * 文案：本域自有按钮/提示经 `l10n.t` 解析；提问正文与选项来自内核，原样上屏。
  *
@@ -34,29 +42,34 @@ export interface AskFocusState {
   question: string;
   /** 当前题是否接受自由输入（无选项恒可；有选项须 allowCustom === true） */
   allowsCustom: boolean;
-  /** 是否已全部作答（composer 的空提交此时 = 一次性提交） */
-  allAnswered: boolean;
-  /** 已作答题数 */
-  answered: number;
 }
 
-/** 复用条依赖（DOM 槽 + 四个回流回调） */
+/** 提问区依赖（DOM 槽 + 五个回流回调） */
 export interface AskDockViewDeps {
   /** webview 文档对象（构造子树的唯一入口） */
   document: Document;
-  /** 固定槽元素（静态骨架内的 `#askDock`，显隐由本域单点裁决） */
+  /** 固定槽元素（静态骨架内 `#inputWrap` 的 `#askDock`，显隐由本域单点裁决） */
   root: HTMLElement;
   /** 进入「等待输入」光标态（ask 预检停顿） */
   markWaitingInput: () => void;
   /** 提交聚合回答（按提问顺序原样回传，未答位空串） */
   onSubmit: (answers: string[]) => void;
-  /** 跳过本轮（放弃作答并停止本 turn） */
+  /** 跳过本轮（放弃作答并停止本 turn）——`×` 的唯一动作 */
   onSkip: () => void;
+  /** 把文本写进底部输入框（点选项预填 / 换题还原草稿） */
+  onPrefill: (text: string) => void;
+  /**
+   * 把焦点与光标交到输入框末尾（点选项之后）
+   *
+   * 理由：点选项时焦点落在选项按钮上，用户紧接着按回车等于「再点一次这个选项」，
+   * 单一手势会在第一个动作后失效。预填完把手上交给输入框，回车才落到发送键。
+   */
+  focusInput: () => void;
   /** 进入当前题 / 批次结束（`null`）时回调——composer 作答态的唯一驱动 */
   onFocusChange: (state: AskFocusState | null) => void;
 }
 
-/** 复用条窄接口：chatView 仅经此驱动 */
+/** 提问区窄接口：chatView 仅经此驱动 */
 export interface AskDockView {
   /** 渲染（或就地更新）本批提问 */
   render(questions: PendingQuestionDto[]): void;
@@ -67,19 +80,26 @@ export interface AskDockView {
   /** 当前题是否接受自由输入（composer 可编辑判据） */
   acceptsCustom(): boolean;
   /**
-   * 收下 composer 提交的文本
+   * 收下输入框里的草稿（每次 input 事件）
    *
-   * @returns `true` = 已消费（调用方不得再走发送路径）；`false` = 本题不接受文本 / 空文本且未答完
+   * 只做两件事：写回本题草稿、按「是否仍等于选项标签」重算选中态。
+   * 不派发 `onFocusChange`——占位文字与按钮可用态只随「输入有无」变，那由 composer 自己看。
    */
-  acceptComposerText(text: string): boolean;
+  noteDraft(text: string): void;
+  /**
+   * 提交当前题答案（发送键 / 回车落到这里）
+   *
+   * @returns `true` = 已消费（记入本题；答完即提交，否则跳下一未答题）；`false` = 空文本 / 非作答期
+   */
+  submitDraft(text: string): boolean;
 }
 
-/** 单题题面 + 逐题答案的真源形态（渲染重置时保留同批已填答案） */
+/** 单题题面 + 逐题草稿的真源形态（渲染重置时保留同批已填草稿） */
 interface AskItem {
   question: string;
   options: string[];
   allowCustom: boolean;
-  answer: string;
+  draft: string;
 }
 
 /** 本题是否接受自由输入：无选项 ⇒ 只能自由输入；有选项 ⇒ 仅显式允许 */
@@ -88,20 +108,28 @@ function acceptsCustom(q: AskItem): boolean {
 }
 
 export function createAskDockView(deps: AskDockViewDeps): AskDockView {
-  const { document, root, markWaitingInput, onSubmit, onSkip, onFocusChange } = deps;
+  const {
+    document,
+    root,
+    markWaitingInput,
+    onSubmit,
+    onSkip,
+    onPrefill,
+    focusInput,
+    onFocusChange,
+  } = deps;
 
   let items: AskItem[] = [];
   let current = 0;
   let active = false;
-  // 提交按钮与提示是跨次渲染复用的节点引用（sync 时只改文案/禁用态）
-  let submitBtn: HTMLButtonElement | null = null;
-  let titleEl: HTMLElement | null = null;
-  let hintEl: HTMLElement | null = null;
+  // 换题/重渲染时同步的节点引用（sync 时只改 class，不重建 DOM）
   let tabsEl: HTMLElement | null = null;
   let panelsEl: HTMLElement | null = null;
+  let qEl: HTMLElement | null = null;
+  let commitEl: HTMLButtonElement | null = null;
 
   function answeredCount(): number {
-    return items.filter((it) => it.answer.trim().length > 0).length;
+    return items.filter((it) => it.draft.trim().length > 0).length;
   }
 
   function allAnswered(): boolean {
@@ -116,70 +144,37 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
       total: items.length,
       question: it.question,
       allowsCustom: acceptsCustom(it),
-      allAnswered: allAnswered(),
-      answered: answeredCount(),
     };
   }
 
-  /** 逐题答案写入的唯一入口（点选与 composer 文本同源，避免两条写路径分叉） */
-  function setAnswer(index: number, value: string): void {
-    const it = items[index];
-    if (!it) return;
-    it.answer = value;
-    // 页签的「已答」标记与提交按钮文案都从这里一次同步
-    syncChrome();
+  /** 选中态的唯一判据：草稿与选项标签逐字相同（手改后自动脱落，无需另记 chosenOption） */
+  function syncSelection(): void {
+    if (!panelsEl) return;
+    const answer = items[current]?.draft ?? '';
+    panelsEl.querySelectorAll<HTMLElement>('.ask-dock__item').forEach((item, i) => {
+      item.hidden = i !== current;
+      item.querySelectorAll<HTMLElement>('.ask-dock__opt').forEach((opt) => {
+        opt.classList.toggle('is-selected', i === current && opt.dataset.value === answer);
+        opt.setAttribute('aria-pressed', String(i === current && opt.dataset.value === answer));
+      });
+    });
   }
 
-  /** 页签 / 面板 / 提交按钮 / 提示的显示态同步（不改 DOM 结构） */
   function syncChrome(): void {
+    if (qEl) qEl.textContent = items[current]?.question ?? '';
     if (tabsEl) {
       tabsEl.querySelectorAll<HTMLElement>('.ask-dock__tab').forEach((tab, i) => {
         tab.classList.toggle('is-active', i === current);
-        tab.classList.toggle('is-answered', Boolean(items[i]?.answer.trim()));
+        tab.classList.toggle('is-answered', Boolean(items[i]?.draft.trim()));
         tab.setAttribute('aria-selected', String(i === current));
       });
     }
-    if (panelsEl) {
-      panelsEl.querySelectorAll<HTMLElement>('.ask-dock__item').forEach((item, i) => {
-        item.hidden = i !== current;
-      });
-      // 当前题的选项高亮：答案可能来自 composer 文本（与某选项完全一致时也应亮）
-      const it = items[current];
-      panelsEl.querySelectorAll<HTMLElement>('.ask-dock__item').forEach((item, i) => {
-        item.querySelectorAll<HTMLElement>('.ask-dock__opt').forEach((opt) => {
-          opt.classList.toggle('is-selected', i === current && opt.dataset.value === it?.answer);
-        });
-      });
-    }
-    if (titleEl) {
-      titleEl.textContent =
-        items.length > 1
-          ? l10n.t(
-              'The assistant is waiting for your answers ({0}/{1})',
-              String(current + 1),
-              String(items.length),
-            )
-          : l10n.t('The assistant is waiting for your answer');
-    }
-    if (submitBtn) {
-      const answered = answeredCount();
-      const missing = items.length - answered;
-      submitBtn.disabled = answered === 0;
-      // 只在「已答一部分」时喊未答：0 答时按钮 disabled，喊「还有 N 题未答」是空指针式提示
-      submitBtn.textContent =
-        items.length > 1 && answered > 0 && missing > 0
-          ? l10n.t('Submit ({0} unanswered, marked unanswered)', String(missing))
-          : items.length > 1
-            ? l10n.t('Submit all answers')
-            : l10n.t('Submit answer');
-    }
-    if (hintEl) {
-      const it = items[current];
-      hintEl.textContent = !it
-        ? ''
-        : acceptsCustom(it)
-          ? l10n.t('Type in the box below, or pick an option')
-          : l10n.t('This question is answered by picking an option');
+    syncSelection();
+    // 多题批次的收尾入口（单题永不出现）：本题提交后会自动跳下一未答；只想交已答部分时，
+    // 需要一台「就到这里」的收尾键——它与发送键是同一个动作（submit），不是第二套手势。
+    // 出现条件极窄：多题 + 已答 ≥1 + 未答完（全答完会自动提交，无需此键）。
+    if (commitEl) {
+      commitEl.hidden = !(items.length > 1 && answeredCount() > 0 && !allAnswered());
     }
   }
 
@@ -187,14 +182,16 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
     onFocusChange(focusState());
   }
 
-  /** 切到某题（页签点击 / 回车跳转的唯一入口） */
+  /** 切到某题：草稿随人走（输入框就地还原该题草稿，不留上一题的文字） */
   function goTo(index: number): void {
-    if (!active || index < 0 || index >= items.length || index === current) {
+    if (!active || index < 0 || index >= items.length) return;
+    if (index === current) {
       syncChrome();
       return;
     }
     current = index;
     syncChrome();
+    onPrefill(items[current].draft);
     notify();
   }
 
@@ -202,12 +199,12 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
   function goNextUnanswered(): void {
     for (let step = 1; step <= items.length; step += 1) {
       const i = (current + step) % items.length;
-      if (!items[i].answer.trim()) {
+      if (!items[i].draft.trim()) {
         goTo(i);
         return;
       }
     }
-    // 全部已答：停在原题（提交由「空文本 + 全答完」或提交按钮承担）
+    // 全部已答：停在原题（提交由「最后一题提交」承担，本函数不该被走到）
     syncChrome();
     notify();
   }
@@ -216,7 +213,7 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
     // 🔴 位次不变量：按提问顺序原样提交，未答位传空串。压掉空位 ⇒ 其后答案整体前移 ⇒
     // 宿主按位回填时「答第 2 题的文本」落到第 1 题头上（错位根因）。
     // 「未答」不是错误态：内核把空串归一为 `[ASK_ABORTED]` 占位，并在盘上落 unanswered 行。
-    const answers = items.map((it) => it.answer.trim());
+    const answers = items.map((it) => it.draft.trim());
     clear();
     onSubmit(answers);
   }
@@ -226,11 +223,10 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
     active = false;
     items = [];
     current = 0;
-    submitBtn = null;
-    titleEl = null;
-    hintEl = null;
     tabsEl = null;
     panelsEl = null;
+    qEl = null;
+    commitEl = null;
     root.textContent = '';
     root.hidden = true;
     onFocusChange(null);
@@ -267,23 +263,33 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
     panel.className = 'ask-dock__item';
     panel.id = `askDockPanel${index}`;
     panel.setAttribute('role', 'tabpanel');
-    const q = document.createElement('div');
-    q.className = 'ask-dock__q';
-    q.textContent = it.question; // textContent 防注入
-    panel.appendChild(q);
     if (it.options.length > 0) {
       const opts = document.createElement('div');
       opts.className = 'ask-dock__opts';
-      for (const opt of it.options) {
+      it.options.forEach((opt, optIndex) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'ask-dock__opt';
         b.dataset.value = opt;
-        b.textContent = opt;
-        // 点选只记本答案（可再点改选），不立即提交——全部答完走一次性提交
-        b.addEventListener('click', () => setAnswer(index, opt));
+        b.setAttribute('aria-pressed', 'false');
+        const num = document.createElement('span');
+        num.className = 'ask-dock__opt-num';
+        num.textContent = String(optIndex + 1);
+        const label = document.createElement('span');
+        label.className = 'ask-dock__opt-label';
+        label.textContent = opt; // textContent 防注入
+        b.append(num, label);
+        // 点选 = 预填进输入框（可改再发），**不提交**：提交手势只有一个（输入框发送键）
+        b.addEventListener('click', () => {
+          if (!active || index !== current) return;
+          items[index].draft = opt;
+          onPrefill(opt);
+          syncChrome();
+          // 预填完把手上交给输入框：否则焦点留在选项上，用户回车 = 再点一次选项
+          focusInput();
+        });
         opts.appendChild(b);
-      }
+      });
       panel.appendChild(opts);
     }
     return panel;
@@ -294,16 +300,16 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
       question: q.question,
       options: [...(q.options ?? [])],
       allowCustom: q.allowCustom === true,
-      answer: '',
+      draft: '',
     }));
-    // 同批重推（turn_update 重投影）保留已填答案：题面逐字相同才算同批
+    // 同批重推（turn_update 重投影）保留已填草稿：题面逐字相同才算同批
     const sameBatch =
       active &&
       next.length === items.length &&
       next.every((it, i) => it.question === items[i].question);
     if (sameBatch) {
       next.forEach((it, i) => {
-        it.answer = items[i].answer;
+        it.draft = items[i].draft;
       });
     } else {
       current = 0;
@@ -322,22 +328,31 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
     root.textContent = '';
     const head = document.createElement('div');
     head.className = 'ask-dock__head';
-    titleEl = document.createElement('span');
-    titleEl.className = 'ask-dock__title';
-    head.appendChild(titleEl);
-    // 停止能力:旧实现靠发送键的 ■（stop）承担；本形态把 ■ 槽让给「提交」，
-    // 故停止必须在这里有一个常驻、低对比但不隐蔽的出口（ADR-037 不带伤要求）
-    const skip = document.createElement('button');
-    skip.type = 'button';
-    skip.className = 'ask-dock__skip';
-    skip.textContent = l10n.t('Skip and stop');
-    skip.title = l10n.t('Stop this turn without answering');
-    skip.addEventListener('click', onSkip);
-    head.appendChild(skip);
+    // 题干即标题（不再叠一层「助手在等你的回答」——位置已经说明谁在等）
+    const q = document.createElement('div');
+    q.className = 'ask-dock__q';
+    q.textContent = items[current].question;
+    head.appendChild(q);
+    // 退场：一个安静的 ×。tooltip 明写它停的是整轮提问（同批次多题时不做部分提交）
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'ask-dock__close';
+    close.textContent = '×';
+    close.title = l10n.t('Stop this turn without answering');
+    close.setAttribute('aria-label', l10n.t('Skip and stop'));
+    close.addEventListener('click', onSkip);
+    head.appendChild(close);
     root.appendChild(head);
 
     if (items.length > 1) {
       tabsEl = buildTabs();
+      commitEl = document.createElement('button');
+      commitEl.type = 'button';
+      commitEl.className = 'ask-dock__commit';
+      commitEl.textContent = l10n.t('Submit answered');
+      commitEl.title = l10n.t('Submit the answers you have and mark the rest unanswered');
+      commitEl.addEventListener('click', submit);
+      tabsEl.appendChild(commitEl);
       root.appendChild(tabsEl);
     }
     panelsEl = document.createElement('div');
@@ -345,41 +360,34 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
     items.forEach((it, i) => panelsEl?.appendChild(buildPanel(it, i)));
     root.appendChild(panelsEl);
 
-    const foot = document.createElement('div');
-    foot.className = 'ask-dock__foot';
-    hintEl = document.createElement('span');
-    hintEl.className = 'ask-dock__hint';
-    foot.appendChild(hintEl);
-    submitBtn = document.createElement('button');
-    submitBtn.type = 'button';
-    submitBtn.className = 'ask-dock__submit';
-    submitBtn.addEventListener('click', submit);
-    foot.appendChild(submitBtn);
-    root.appendChild(foot);
-
+    qEl = q;
     root.hidden = false;
     syncChrome();
     notify();
   }
 
-  function acceptComposerText(text: string): boolean {
+  function noteDraft(text: string): void {
+    if (!active) return;
+    const it = items[current];
+    if (!it) return;
+    it.draft = text;
+    syncSelection();
+  }
+
+  function submitDraft(text: string): boolean {
     if (!active) return false;
     const value = text.trim();
     const it = items[current];
-    if (!it) return false;
-    if (value) {
-      // 有字：记为当前题答案（改选/改答案同一路径），然后跳下一未答
-      if (!acceptsCustom(it)) return false;
-      setAnswer(current, value);
-      goNextUnanswered();
-      return true;
-    }
-    // 空字：只有「已全部作答」时空提交才有意义（= 一次性提交）
+    if (!it || !value) return false;
+    // 有选项且不允许自由输入时，唯一合法来源是点选预填；文本与任何选项都对不上 ⇒ 不接受
+    if (!acceptsCustom(it) && !it.options.includes(value)) return false;
+    it.draft = value;
     if (allAnswered()) {
       submit();
       return true;
     }
-    return false;
+    goNextUnanswered();
+    return true;
   }
 
   return {
@@ -390,6 +398,7 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
       const it = items[current];
       return active && Boolean(it) && acceptsCustom(it);
     },
-    acceptComposerText,
+    noteDraft,
+    submitDraft,
   };
 }

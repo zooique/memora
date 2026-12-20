@@ -227,11 +227,6 @@ export function buildHtml(
       <div id="activityMetrics" class="activity-metrics" hidden></div>
     </div>
   </div>
-  <!-- 问答复用条（ASK-DOCK-1）：ask 恒贴在输入区正上方，与审批卡同层（#messages 之外）。
-       位置红线同审批卡：交互 UI 不入滚动容器，否则题多时提交按钮滚出视野、用户看不见出口。
-       单问 = 只有一个问题的多问（不出选项卡）；多问出 1..n 可切换页签，可来回改选，
-       最后一次性提交。题面/选项/提交按钮由 askDockView 动态构造，显隐由它单点裁决。 -->
-  <section id="askDock" class="ask-dock" hidden aria-live="polite"></section>
   <div id="inputBar">
     <!-- 一键到底（对齐 TRAE App / TraeWork「上滚后回到底部」）：真机反馈 2026-10-01——
          原挂在 #messages 内：#messages 是 overflow-y:auto 滚动容器，absolute 子元素随内容
@@ -244,6 +239,12 @@ export function buildHtml(
       <span class="btn-icon" data-icon="scroll-bottom"></span>
     </button>
     <div id="inputWrap">
+      <!-- 提问区（ASK-DOCK-2 同体卡）：与输入框**同一张卡**的首段，无自有边框/圆角/底色，
+           只用一条极淡分隔线分开「问题」与「作答行」。位置红线不变：交互面不入 #messages
+           （滚动容器），否则题多时出口滚出视野。形态理由：提问期只有一件事——在输入框里写答案；
+           做成第二张卡就会长出第二套提交手势。题面/选项由 askDockView 动态构造、显隐单点裁决，
+           提交手势只有输入框发送键（本段不建提交按钮）。 -->
+      <section id="askDock" class="ask-dock" hidden aria-live="polite"></section>
       <!-- 附件行（选择态行）：你亲手选的能力（skill）排在盒内文字上方——面单贴在信封上；
            盒外留给系统运行时条，两种来源由物理位置分界，不混住。空态 hidden 零高度。
            ⚠️ 能力选择 ≠ 附件：技能行保持独立（差异清单见台账 HOST-ATT-1） -->

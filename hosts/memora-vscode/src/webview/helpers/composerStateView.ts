@@ -25,7 +25,6 @@ export interface ComposerAskFocus {
   index: number;
   total: number;
   allowsCustom: boolean;
-  allAnswered: boolean;
 }
 
 /** 输入区呈现层依赖（DOM 节点 + 两个读数/绘制回调） */
@@ -63,14 +62,15 @@ export function createComposerStateView(deps: ComposerStateViewDeps): ComposerSt
   /** 占位文字唯一产地：作答态 > 助手形态 > 自助形态 */
   function placeholderText(): string {
     if (ask) {
+      // 占位说的是「在这写什么」，不是「这个 UI 怎么用」——动词与真实手势（回车提交）一致
       if (!ask.allowsCustom) return l10n.t('This question is answered by picking an option above');
       return ask.total > 1
         ? l10n.t(
-            'Answer question {0} of {1} — Enter records it and moves on',
+            'Answer question {0} of {1} — Enter to send',
             String(ask.index + 1),
             String(ask.total),
           )
-        : l10n.t('Type your answer, Enter to record');
+        : l10n.t('Type your answer, Enter to send');
     }
     return getForm() === 'assistant'
       ? l10n.t('Tell the assistant what you want done')
@@ -113,7 +113,7 @@ export function createComposerStateView(deps: ComposerStateViewDeps): ComposerSt
         state,
         hasInput: input.value.trim().length > 0,
         form: getForm(),
-        ask: ask ? { allowsCustom: ask.allowsCustom, allAnswered: ask.allAnswered } : undefined,
+        ask: ask ? { allowsCustom: ask.allowsCustom } : undefined,
       }),
     );
   }

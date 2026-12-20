@@ -572,96 +572,106 @@ export const chatStyles = `
     color: var(--text-primary, #cccccc);
     border-color: var(--border-input, rgba(128, 128, 128, 0.5));
   }
-  /* 问答复用条（ASK-DOCK-1）：固定贴输入区上方、与审批卡同层——**不进 #messages**。
-   * 为什么搬出消息流：那里是 overflow:auto 滚动容器，题多时提交按钮会滚出视野，
-   * 用户找不到出口；固定槽不随消息滚动，也不会与兜底条形成第二个实例。
-   * 四个部件：head（标题 + 跳过本轮，停止能力的常驻出口）、tabs（多题才出，单题退化不画）、
-   * panels（一题一面，非当前题 display:none）、foot（本题作答方式提示 + 一次性提交）。
-   * 文本入口只有底部 composer（本卡不建输入框）：卡只声明「本题能否自由输入」。 */
+  /* 提问区（ASK-DOCK-2 同体卡）：**输入卡片内部**的首段，自身无边框/圆角/底色，
+   * 只用一条极淡分隔线把「问题」与「作答行」分开——视觉盒只有 #inputWrap 一个。
+   * 为什么不再做成独立条（ASK-DOCK-1 形态已退役）：提问期要做的事只有一件（在输入框里写字），
+   * 把它画成第二张卡就等于宣称「这里有两个东西要操作」，于是必然长出第二套提交手势。
+   * 部件：head（题干 + ×）、tabs（多题才出）、panels（一题一面）。**没有**提交按钮与提示行。
+   * 文本入口只有底部 composer（本段不建输入框）：点选项 = 把答案预填进输入框。 */
   .ask-dock {
-    margin: 0 0 var(--sp-2, 6px);
-    padding: var(--sp-3, 8px);
-    background: var(--surface-hover, rgba(128, 128, 128, 0.2));
-    border: var(--line-solid);
-    border-radius: var(--radius-md, 6px);
     display: flex; flex-direction: column; gap: var(--sp-2, 6px);
+    /* 上下内距与 #input 的水平内距对齐（16px），分隔线才会贴住卡片左右边缘的语感 */
+    padding: var(--sp-4, 10px) var(--sp-6, 16px) var(--sp-2, 6px);
+    border-bottom: var(--line-solid);
     min-width: 0;
   }
   .ask-dock[hidden] { display: none; }
-  .ask-dock__head { display: flex; align-items: center; gap: var(--sp-2, 6px); }
-  .ask-dock__title {
+  .ask-dock__head { display: flex; align-items: flex-start; gap: var(--sp-2, 6px); }
+  /* 题干即标题：与正文同字号，靠位置（就在输入框上方）表达「这是要你回答的问题」 */
+  .ask-dock__q {
     flex: 1 1 auto; min-width: 0;
-    font-size: var(--font-md, 12px);
+    font-size: var(--font-base, 13px);
+    line-height: var(--lh-normal);
     color: var(--text-primary, #cccccc);
+    overflow-wrap: anywhere;
   }
-  /* 「跳过本轮」低对比但常驻：■ 槽已让给「提交」，停止不能只藏在别处 */
-  .ask-dock__skip {
+  /* 退场：一个安静的 ×（低频动作不进主视线，但不能没有——ADR-037 出口纪律） */
+  .ask-dock__close {
     flex: 0 0 auto;
+    width: 18px; height: 18px;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0;
+    font-size: var(--font-md, 12px);
+    line-height: 1;
+    color: var(--text-secondary, #9aa0a6);
+    background: transparent; border: none; border-radius: var(--radius-sm, 2px);
+    cursor: pointer;
+  }
+  .ask-dock__close:hover { color: var(--text-primary, #cccccc); background: var(--surface-hover, rgba(128, 128, 128, 0.2)); }
+  .ask-dock__close:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  .ask-dock__tabs { display: flex; gap: var(--sp-2, 6px); }
+  /* 页签退成一排数字（多题才出）：当前题实心字重，已答打品牌色，不再画成胶囊按钮 */
+  .ask-dock__tab {
+    min-width: 16px; padding: 0;
+    font-size: var(--font-sm, 11px);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary, #9aa0a6);
+    background: transparent; border: none;
+    cursor: pointer;
+  }
+  .ask-dock__tab.is-answered { color: var(--accent, #0e639c); }
+  .ask-dock__tab.is-active {
+    color: var(--text-primary, #cccccc);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .ask-dock__tab:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  /* 收尾键（仅多题 + 已答部分时出现）：与题号同一行、同字号，靠位置与字重区分——
+   * 不是第二个提交按钮（题全答完会自动提交，单题不出现），只是「就交这些」的出口 */
+  .ask-dock__commit {
+    margin-left: auto;
+    padding: 0;
     font-size: var(--font-sm, 11px);
     color: var(--text-secondary, #9aa0a6);
     background: transparent; border: none;
-    padding: 0 var(--sp-1, 4px);
     cursor: pointer;
   }
-  .ask-dock__skip:hover { color: var(--text-primary, #cccccc); text-decoration: underline; }
-  .ask-dock__skip:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
-  .ask-dock__tabs { display: flex; gap: var(--sp-1, 4px); }
-  .ask-dock__tab {
-    min-width: 22px; height: 20px; padding: 0 var(--sp-2, 6px);
-    font-size: var(--font-sm, 11px);
-    color: var(--text-secondary, #9aa0a6);
-    background: transparent;
-    border: var(--line-solid);
-    border-radius: var(--radius-full, 999px);
-    cursor: pointer;
-  }
-  /* 已答 = 品牌色描边（可切回去改选）；当前题 = 实心（位置即焦点） */
-  .ask-dock__tab.is-answered { color: var(--accent, #0e639c); border-color: var(--accent, #0e639c); }
-  .ask-dock__tab.is-active {
-    color: var(--accent-foreground, #ffffff);
-    background: var(--accent, #0e639c);
-    border-color: var(--accent, #0e639c);
-  }
-  .ask-dock__tab:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
-  .ask-dock__item { display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
+  .ask-dock__commit:hover { color: var(--accent, #0e639c); }
+  .ask-dock__commit:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  .ask-dock__commit[hidden] { display: none; }
   .ask-dock__item[hidden] { display: none; }
-  .ask-dock__q { font-size: var(--font-md, 12px); color: var(--text-primary, #cccccc); }
-  .ask-dock__opts { display: flex; flex-wrap: wrap; gap: var(--sp-2, 6px); }
+  /* 选项 = 编号行（1 现在就该），不是一个字一个胶囊：行首编号给键盘/口头指代一个名字，
+   * 行是有面积的点击目标，文字能长、能换行——这才是「接着问题往下说」的形态 */
+  .ask-dock__opts { display: flex; flex-direction: column; gap: 1px; margin: 0 calc(var(--sp-2, 6px) * -1); }
   .ask-dock__opt {
-    font-size: var(--font-sm, 11px);
-    color: var(--accent, #0e639c);
-    background: transparent;
-    border: 1px solid var(--accent, #0e639c);
-    border-radius: var(--radius-full, 999px);
-    padding: var(--sp-0, 2px) var(--sp-3, 8px);
+    display: flex; align-items: baseline; gap: var(--sp-3, 8px);
+    width: 100%;
+    padding: var(--sp-1, 4px) var(--sp-2, 6px);
+    text-align: left;
+    background: transparent; border: none; border-radius: var(--radius-sm, 2px);
     cursor: pointer;
+    user-select: none;
   }
-  .ask-dock__opt:hover { background: var(--accent-soft, rgba(128, 128, 128, 0.2)); }
-  .ask-dock__opt:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
-  /* 已选项实心：点选只记本题答案（可再点改选），不立即提交——一次性提交在 foot */
-  .ask-dock__opt.is-selected {
-    color: var(--accent-foreground, #ffffff);
-    background: var(--accent, #0e639c);
-    border-color: var(--accent, #0e639c);
-  }
-  .ask-dock__foot { display: flex; align-items: center; gap: var(--sp-2, 6px); }
-  .ask-dock__hint {
-    flex: 1 1 auto; min-width: 0;
+  .ask-dock__opt:hover { background: var(--surface-hover, rgba(128, 128, 128, 0.16)); }
+  .ask-dock__opt:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: -1px; }
+  .ask-dock__opt-num {
+    flex: 0 0 auto;
+    min-width: 12px;
     font-size: var(--font-sm, 11px);
+    font-variant-numeric: tabular-nums;
     color: var(--text-secondary, #9aa0a6);
   }
-  .ask-dock__submit {
-    flex: 0 0 auto;
-    font-size: var(--font-sm, 11px);
-    color: var(--accent-foreground, #ffffff);
-    background: var(--accent, #0e639c);
-    border: none;
-    border-radius: var(--radius-sm, 2px);
-    padding: var(--sp-1, 4px) var(--sp-4, 10px);
-    cursor: pointer;
+  .ask-dock__opt-label {
+    flex: 1 1 auto; min-width: 0;
+    font-size: var(--font-base, 13px);
+    line-height: var(--lh-normal);
+    color: var(--text-primary, #cccccc);
+    overflow-wrap: anywhere;
   }
-  .ask-dock__submit:disabled { opacity: var(--op-2); cursor: not-allowed; }
-  .ask-dock__submit:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
+  /* 已选 = 编号与文字转品牌色（预填进输入框后仍可改；改到与标签不同，选中态自动脱落） */
+  .ask-dock__opt.is-selected .ask-dock__opt-num,
+  .ask-dock__opt.is-selected .ask-dock__opt-label { color: var(--accent, #0e639c); }
   /* 作答期输入区收敛（body.is-asking 由 composerStateView 单点开关）：
    * 加号 / 润色 / 图片 / 附件行与「答题」无关，answer 通道也只收 answers（附件会被静默丢弃）
    * ⇒ 此刻收起，避免用户以为它们会随答案一起提交。 */
