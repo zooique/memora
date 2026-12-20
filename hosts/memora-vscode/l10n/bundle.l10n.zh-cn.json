@@ -1059,6 +1059,8 @@
   "Activity": "活动",
   "{0} folded statuses": "已收起 {0} 条状态",
   "{0} folded statuses, unread": "已收起 {0} 条状态，含未读",
+  "{0} folded statuses — click the ring to open": "已收起 {0} 条状态——点右下圆环查看",
+  "Unread activity — click the ring to open": "有未读活动——点右下圆环查看",
   "Activity history": "活动历史",
   "Activity history, unread": "活动历史，含未读",
   "No model configured": "未配置模型",

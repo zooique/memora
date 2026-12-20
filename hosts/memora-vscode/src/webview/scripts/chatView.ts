@@ -344,6 +344,12 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   const dockChip = document.getElementById('dockChip') as HTMLButtonElement | null;
   const dockPanel = document.getElementById('dockPanel') as HTMLElement | null;
   const dockControls = document.getElementById('dockControls') as HTMLElement | null;
+  // 状态入口主载体（ENTRY-ON-RING-1，2026-12-20）：上下文占用环 + 透明命中面 + 角标 + 提示行。
+  // 只在此取引用、交 dock 裁决（显隐/文案/aria 全部归 statusDock.resolve 单点）。
+  const occRing = document.getElementById('contextOccupancy') as HTMLElement | null;
+  const occDockEntry = document.getElementById('occDockEntry') as HTMLButtonElement | null;
+  const occDockBadge = document.getElementById('occDockBadge') as HTMLElement | null;
+  const occEntryHint = document.getElementById('occEntryHint') as HTMLElement | null;
   const toastSlot = document.getElementById('activityToastSlot') as HTMLElement | null;
   const inputBar = document.getElementById('inputBar') as HTMLElement;
   const inputWrap = document.getElementById('inputWrap') as HTMLElement | null;
@@ -498,6 +504,10 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     panel: dockPanel,
     controls: dockControls,
     toastSlot,
+    ring: occRing,
+    ringTrigger: occDockEntry,
+    ringBadge: occDockBadge,
+    ringHint: occEntryHint,
     getDockState: () => activityDrawerView.getDockState(),
     onDrawerOpened: () => activityDrawerView.markDrawerOpened(),
   });
@@ -3324,6 +3334,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     } else if (msg.type === 'context_occupancy') {
       // ④ 预算可视化：更新输入区常驻上下文占用条
       occupancyView.updateOccupancy(msg.occupancy);
+      // 环是状态入口的主载体（ENTRY-ON-RING-1）：它由 hidden → 可见的这一刻，
+      // 入口要从 chip 兜底切到环上。显隐改变即重裁一次（判据仍全在 statusDock 内）。
+      dock.resolve();
     } else if (msg.type === 'error') {
       pendingWaitView.clear(); // 失败即收尾，等待指示器退场
       // 先清运行态——终态与运行态两通道不得并存（2026-10-19 SSOT 收敛）。
@@ -3532,6 +3545,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       if (msg.draft === true) {
         roleBadgeView.hideCapabilityBadge();
         occupancyView.renderLimit(currentProviders, currentActive, true);
+        dock.resolve(); // 环在场/离场都改变入口载体（ENTRY-ON-RING-1），重裁一次
       }
     } else if (msg.type === 'session_list_data') {
       // 历史会话列表：渲染到 treedd 历史下拉（全量 + 留存区标记，前端过滤分两组）
@@ -3567,6 +3581,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       renderModelPicker();
       // ④ 预算可视化：按当前选中 LLM 的上下文上限实时渲染占用条容量（首轮对话前即有真实上限）
       occupancyView.renderLimit(currentProviders, currentActive);
+      dock.resolve(); // 环首次现身（选中模型到达）即接管状态入口，chip 退场（ENTRY-ON-RING-1）
       // ⑤ 上传按钮置灰态（Q3）：唯一来源 = chat_providers 的 vision 投影，本处只转发不判
       imageCapture.setAttachEnabled(findActiveProvider()?.vision === true);
       // 无 Provider 时空态切换为「去配置模型」引导（首次使用关键路径，

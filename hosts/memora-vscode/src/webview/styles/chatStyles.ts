@@ -1779,6 +1779,42 @@ export const chatStyles = `
     flex-shrink: 0;
     z-index: var(--z-anchor); /* 高于输入卡片层级：弹窗可覆盖输入区而非被裁 */
   }
+  /* 状态入口命中面（ENTRY-ON-RING-1，2026-12-20）：透明按钮铺满整枚环，只承接点击与键盘焦点。
+   * 视觉零增量——环的外观仍由 svg / 百分比决定；hover 明细仍走 .context-ring:hover。
+   * 不设原生 title：hover 已有明细卡片，再加 tooltip 就是第二层浮层（两种提示互相打架）。 */
+  .context-ring__entry {
+    position: absolute; inset: 0; margin: 0; padding: 0;
+    border: none; border-radius: 50%; background: transparent; cursor: pointer;
+  }
+  /* 🔴 不写 :focus-visible 覆盖：tokens.ts 的全局 :where(button,…):focus-visible 焦点环
+   * 是 WCAG 2.4.7 的收敛点（2026-10-11 把 37 条散写焦点样式收成 1 条）。此处自造 1px
+   * box-shadow 等于把该元素从收敛面里摘出去——首版这么写过，自查时摘掉。 */
+  /* 角标：有被收纳条显「+N」，仅有未读显圆点；平时 hidden（有事才现）。
+   * 🔴 不染环色：环的充能弧已经在用颜色表达占用高低，两套颜色语义叠在 22px 里会互读
+   * （「变红是快满了还是有报错」）；未读用警示色只落在角标这一枚小点上，与旧 chip 徽章同源。 */
+  .context-ring__badge {
+    position: absolute; top: -3px; right: -3px;
+    display: flex; align-items: center; justify-content: center;
+    min-width: var(--sp-5, 12px); height: var(--sp-5, 12px); padding: 0 var(--sp-0, 2px);
+    border-radius: var(--radius-pill);
+    background: var(--surface-card, #252526);
+    border: var(--line-solid);
+    color: var(--text-secondary, #9aa0a6);
+    font-size: var(--font-2xs, 8px); line-height: var(--lh-flat);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none; /* 角标不抢环的点击 */
+  }
+  .context-ring__badge.is-dot {
+    min-width: var(--dot-md); width: var(--dot-md); height: var(--dot-md); padding: 0;
+  }
+  /* 未读 = 警示色描边 + 文字（与 .status-dock__chip.is-unread 同款显示）；圆点态直接实心。
+   * 不反白：警示色是浅黄，反白字对比不足，故沿用「深底 + 彩字」而非「彩底 + 深字」。 */
+  .context-ring__badge.is-unread {
+    border-color: var(--feedback-warn-accent, #d7ba7d);
+    color: var(--feedback-warn-accent, #d7ba7d);
+    font-weight: 600;
+  }
+  .context-ring__badge.is-dot.is-unread { background: var(--feedback-warn-accent, #d7ba7d); }
   .context-ring__svg {
     width: 100%;
     height: 100%;
@@ -1880,6 +1916,14 @@ export const chatStyles = `
     padding-top: var(--sp-2, 6px);
     border-top: var(--line-solid);
     color: var(--text-secondary, #9aa0a6);
+  }
+  /* 入口提示行（ENTRY-ON-RING-1）：只在「真有事」时出现（statusDock 单点裁决 hidden）。
+   * 作用是把「环点开是状态抽屉、hover 是占用明细」这层分工说清楚——不说的话，
+   * 看着 16% 点开会以为是占用明细，点了却是活动列表，属于「看着像 A 点了是 B」。 */
+  .context-ring__hint {
+    margin-top: var(--sp-2, 6px);
+    color: var(--text-secondary, #9aa0a6);
+    font-size: var(--font-xs, 10px);
   }
   /* 唯一视觉卡片：边框 + 圆角 + 阴影 + 背景（全部集中在此） */
   /* 🔴 [hidden] 覆盖（2026-10-05 真机实锤）：display:flex 会覆盖 HTML hidden 属性

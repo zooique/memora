@@ -348,6 +348,15 @@ export function buildHtml(
               <circle class="context-ring__fill" id="occFill" cx="20" cy="20" r="16" />
             </svg>
             <span class="context-ring__percent" id="occPercent">0%</span>
+            <!-- 状态抽屉主入口（ENTRY-ON-RING-1，2026-12-20）：环本来就是「常驻但点击无动作」
+                 的空 affordance，状态入口挂到它上面 = 不新增常驻控件。透明命中面承担按钮语义
+                 （aria-expanded / 键盘可达），hover 明细仍归 #occTip。环不在场（没有选中模型、
+                 没有占用可看）时回落 #dockChip 兜底，见 statusDock.resolve。 -->
+            <!-- 静态 aria-label 只作首帧兜底（dock.resolve 会用「+N / 未读」全量覆盖）；
+                 无它则首次渲染前该按钮对读屏是一个无名按钮。 -->
+            <button id="occDockEntry" class="context-ring__entry" type="button" aria-expanded="false" aria-label="${vscode.l10n.t('Activity history')}"></button>
+            <!-- 角标：有被收纳条显「+N」，仅有未读显圆点；平时不占位（有事才现）。 -->
+            <span id="occDockBadge" class="context-ring__badge" hidden></span>
             <div class="context-ring__tip" id="occTip" role="tooltip">
               <div class="context-ring__tip-text" id="occTipText"></div>
               <div id="occSegments" class="context-segments" hidden></div>
@@ -355,6 +364,9 @@ export function buildHtml(
                    状态行是稳定身份徽章的行，随挂载忽隐忽现的数字 pill 混入其中突兀（真机反馈）；
                    而它是预算归因数、与圆环同域 ⇒ 回位 hover 卡片，分项明细同屏可见。 -->
               <div id="occInjection" class="context-ring__injection" hidden></div>
+              <!-- 入口提示行（ENTRY-ON-RING-1）：只在「真有事」时出现，交代「点环能看什么」——
+                   环点开是状态抽屉（活动/被收纳条），与 hover 的占用明细分工不同，不说会误解。 -->
+              <div id="occEntryHint" class="context-ring__hint" hidden></div>
             </div>
           </div>
         </div>

@@ -75,7 +75,7 @@ export const tokens = `
     --dim-3xl: 360px; /* 配置弹窗 / 团队弹窗最大宽 */
 
     /* === L1 基础令牌：字号阶梯 === */
-    --font-2xs: 8px;  /* 极紧凑档：刻度下界，唯一消费者 .context-ring__percent（圆环内百分比数字） */
+    --font-2xs: 8px;  /* 极紧凑档：刻度下界，消费者 .context-ring__percent（圆环内百分比）与 .context-ring__badge（环角标 +N） */
     --font-xs: 10px; --font-sm: 11px; --font-md: 12px; --font-base: 13px; --font-lg: 14px;
     /* L2 语义令牌：对话正文专用字号（CHAT-TEXT-SCALE-1）。三档映射 only 在此一处声明；
      * 消费者（AI 正文唯一组 + 用户气泡正文）只引本令牌，禁止在 chatStyles 另写三套 font-size。

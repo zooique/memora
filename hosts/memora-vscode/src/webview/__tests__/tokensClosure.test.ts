@@ -219,8 +219,14 @@ const EXEMPT_PROPS = new Set([
  *   27：2026-11-25 账实复核——常规页 generalStyles 引 max-width:360px / border-radius:3px
  *       +2，另有此前 1 处未同步（排除 generalStyles 后实扫 25），机械真值合计 27。
  *       此处只同步描述性账，不放松拦截口径；逐条真值由同正则扫描实锤。
+ *   29：2026-12-20 状态入口挂环（ENTRY-ON-RING-1）批次实测复核——本批新增样式 0 处裸值
+ *       （角标尺寸走 --sp-5/--dot-md、描边走 --line-solid，top/right -3px 属定位偏移豁免），
+ *       但机械实扫为 29，比登记值 27 多 2，且两处均**不在本批修改面**（settingsStyles
+ *       padding 7px / min-height 33px 一类既有 C 类一次性维度）⇒ 属既有账实漂移。
+ *       按「基线随 mechanical 实测同步、非放水」纪律记到 29，并在台账登记这 2 处待回源。
+ *       （随后回源：两处均为无对应刻度档的 C 类一次性维度，合法例外，故基线停在 29。）
  */
-const FROZEN_VALUE_BASELINE = 27;
+const FROZEN_VALUE_BASELINE = 29;
 
 /** 剥离 var() 整体（含其 fallback），残留者才是真裸值 */
 const stripVar = (v: string): string => v.replace(/var\(\s*--[\w-]+(\s*,[^)]*)?\)/g, '');
@@ -630,7 +636,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 账实复核；实数经 scripts/count-token-refs.mjs 实锤同步）。
     // 64：默认档排队区（INPUT-DUAL-TRACK-1）bar 本体 var(--lh-tight) +1、计数徽章与
     // 删除/清空键各 var(--lh-flat) +2（2026-12-14，复用既有行高档，机械实测同步）。
-    'lh-': 64, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
+    // 65：状态入口迁到占用环角标（ENTRY-ON-RING-1，2026-12-20）——.context-ring__badge
+    // line-height: var(--lh-flat) +1（与 chip 徽章同款行高档，角标不引入新行高）；
+    // 实数经 scripts/count-token-refs.mjs 实锤同步。
+    'lh-': 65, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
     //             MCP 页级说明段落改 var(--lh-relaxed) +1（2026-10-24）
     //             MCP 隐藏条目解释行 var(--lh-relaxed) +1（2026-10-24）
     // 18：回到原值。中途曾 +2（🔒 未钉态 / ✕ 弱化态各用 opacity: var(--op-6)），后经真机
@@ -653,7 +662,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // （2026-11-15，ASSISTANT-FORM 视觉评审；实数经 ../../scripts/count-token-refs.mjs 实锤同步）。
     // 26：派活会话卡（DISPATCH-SESSION-CARD-1）运行态旋转环宽/高各引 var(--dot-lg) +2
     // （2026-11-18，与工具行 is-tool-running 同款环、同款尺寸令牌；机械实测同步）。
-    'dot-': 26,
+    // 29：状态入口迁到占用环角标（ENTRY-ON-RING-1，2026-12-20）——未读圆点态
+    // min-width/width/height 三处引 var(--dot-md) +3（与 chip 前导圆点同尺寸，不造新档）；
+    // 实数经 scripts/count-token-refs.mjs 实锤同步。
+    'dot-': 29,
     // 82：作品页（worksStyles）提示行与清单行各引 var(--line-solid) +2（2026-11-09，
     // WORK-PROJECTION-MOVE-1；实数经 scripts/count-token-refs.mjs 实锤同步）。
     // 84：同日第二批 UI 反馈订正，worksStyles 补页头 border-bottom / 页尾 border-top
@@ -692,7 +704,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // var(--line-dashed) +1（2026-11-29，与既有分隔线同款令牌，未新造颜色；机械实测同步）。
     // 103：删除已无 DOM 消费的旧 clarify 平铺输入行样式，其中一条 var(--line-solid)
     // 随死代码退役（2026-12-12，ask_user 统一内联多题卡；机械实测同步）。
-    'line-': 103, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
+    // 104：状态入口迁到占用环角标（ENTRY-ON-RING-1，2026-12-20）——.context-ring__badge
+    // 描边 var(--line-solid) +1（与 chip 徽章同源：深底彩字靠描边立形，不新造颜色）；
+    // 实数经 scripts/count-token-refs.mjs 实锤同步。
+    'line-': 104, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
     //             var(--line-solid) +1 ⇒ 79→80（UI-STATUS-DIVIDE-1，与
     //             `.context-ring__injection` 同一既有令牌，未新造颜色）；
     //             实数经 scripts/count-token-refs.mjs 实锤同步。

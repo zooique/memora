@@ -6822,6 +6822,105 @@ describe('chatView 上下文占用条：按选中 LLM 实时显示上限（④ �
   });
 });
 
+describe('chatView 状态入口挂在占用环（ENTRY-ON-RING-1 · 2026-12-20）', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const OCC = {
+    totalTokens: 64000,
+    rolePackBaseTokens: 15000,
+    dynamicSystemTokens: 0,
+    dialogueTokens: 1000,
+    dialogueCount: 2,
+    inputAnchorTokens: 50,
+    outputReserveTokens: 9600,
+    freeTokens: 38350,
+  };
+
+  it('环在场 ⇒ 它是唯一可见入口：chip 不现身，角标 +N，点环开合抽屉', () => {
+    mountChatView();
+    dispatch({ type: 'context_occupancy', occupancy: OCC });
+    const ring = document.getElementById('contextOccupancy') as HTMLElement;
+    const entry = document.getElementById('occDockEntry') as HTMLElement;
+    const badge = document.getElementById('occDockBadge') as HTMLElement;
+    const chip = document.getElementById('dockChip') as HTMLElement;
+    const panel = document.getElementById('dockPanel') as HTMLElement;
+    expect(ring.hidden).toBe(false);
+    // 无事发生：角标不占位、抽屉不自动弹（宪法④）
+    expect(badge.hidden).toBe(true);
+    expect(panel.hidden).toBe(true);
+    // 文件改动（活条）+ 一条错误：错误恒主位 ⇒ fileChanges 被收纳 ⇒ 角标 +1
+    dispatch({ type: 'file_changes', count: 2, files: ['src/a.md', 'src/b.ts'] });
+    dispatch({ type: 'notice', level: 'error', message: 'boom' });
+    // 关键不变式：环在场时 chip 必须退场（两个入口并存 = 用户反馈的「孤零零的噪点」原形）
+    expect(chip.hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('+1');
+    expect(badge.classList.contains('is-unread')).toBe(true);
+    // 点环 = 拉开抽屉（唯一折叠轴），aria-expanded 同步；再点合上
+    entry.click();
+    expect(panel.hidden).toBe(false);
+    expect(entry.getAttribute('aria-expanded')).toBe('true');
+    // 拉开即已读：未读点撤掉，但收纳数还在（+1 仍显）
+    expect(badge.classList.contains('is-unread')).toBe(false);
+    expect(badge.textContent).toBe('+1');
+    entry.click();
+    expect(panel.hidden).toBe(true);
+    expect(entry.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('仅未读、无收纳 ⇒ 角标收为圆点（不写 +N 文案）', () => {
+    mountChatView();
+    dispatch({ type: 'context_occupancy', occupancy: OCC });
+    const badge = document.getElementById('occDockBadge') as HTMLElement;
+    dispatch({ type: 'notice', level: 'error', message: 'boom' });
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('');
+    expect(badge.classList.contains('is-dot')).toBe(true);
+    expect(badge.classList.contains('is-unread')).toBe(true);
+  });
+
+  it('环从无到有的那一刻入口迁移到环上：chip 退场、角标接手（不并存）', () => {
+    mountChatView();
+    const chip = document.getElementById('dockChip') as HTMLElement;
+    const badge = document.getElementById('occDockBadge') as HTMLElement;
+    // 未选模型 / 无占用：环隐藏 ⇒ 入口回落 chip（行为与改造前一致）
+    dispatch({ type: 'notice', level: 'error', message: 'boom' });
+    expect(chip.hidden).toBe(false);
+    expect(badge.hidden).toBe(true);
+    // 占用到达 ⇒ 同一次裁决里入口换手
+    dispatch({ type: 'context_occupancy', occupancy: OCC });
+    expect(chip.hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+  });
+
+  it('环不在场时 chip 兜底仍可开合抽屉（入口不可达的替代出口）', () => {
+    mountChatView();
+    const panel = document.getElementById('dockPanel') as HTMLElement;
+    dispatch({ type: 'notice', level: 'error', message: 'boom' });
+    const chip = document.getElementById('dockChip') as HTMLElement;
+    expect(chip.hidden).toBe(false);
+    chip.click();
+    expect(panel.hidden).toBe(false);
+    chip.click();
+    expect(panel.hidden).toBe(true);
+  });
+
+  it('环 hover 卡片里的入口提示行只在真有事时出现（说清「点环看什么」）', () => {
+    mountChatView();
+    dispatch({ type: 'context_occupancy', occupancy: OCC });
+    const hint = document.getElementById('occEntryHint') as HTMLElement;
+    expect(hint.hidden).toBe(true);
+    dispatch({ type: 'notice', level: 'error', message: 'boom' });
+    expect(hint.hidden).toBe(false);
+    expect(hint.textContent).toContain('click the ring to open');
+  });
+});
+
 describe('chatView 占用构成条：圆环 hover 卡片内分段比例条（HOST-S3-2 · 2026-10-18 由状态行移入卡片底部）', () => {
   beforeEach(() => {
     document.body.innerHTML = '';

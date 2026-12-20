@@ -149,11 +149,16 @@ const HTML = `
               <circle class="context-ring__fill" id="occFill" cx="20" cy="20" r="16" />
             </svg>
             <span class="context-ring__percent" id="occPercent">0%</span>
+            <!-- 状态抽屉主入口（ENTRY-ON-RING-1，镜像生产 chatPanel.ts）：缺它 = 环入口链路
+                 在夹具里恒不执行＝静默失测，守卫锁这些 id。 -->
+            <button id="occDockEntry" class="context-ring__entry" type="button" aria-expanded="false"></button>
+            <span id="occDockBadge" class="context-ring__badge" hidden></span>
             <div class="context-ring__tip" id="occTip" role="tooltip">
               <div class="context-ring__tip-text" id="occTipText"></div>
               <div id="occSegments" class="context-segments" hidden></div>
               <!-- 本轮注入回执行（HOST-CTX-4 ②，镜像生产 chatPanel.ts：2026-10-21 由状态行徽记迁入卡片底部） -->
               <div id="occInjection" class="context-ring__injection" hidden></div>
+              <div id="occEntryHint" class="context-ring__hint" hidden></div>
             </div>
           </div>
         </div>

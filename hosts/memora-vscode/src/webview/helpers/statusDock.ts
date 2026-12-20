@@ -68,8 +68,22 @@ export interface StatusDockDeps {
   anchor: HTMLElement;
   /** composer 替换目标（A 类阻断面板激活时整体让位） */
   composer: HTMLElement | null;
-  /** 抽屉入口 chip（「+N / 活动」） */
+  /** 抽屉入口 chip（「+N / 活动」）——2026-12-20 起退为**兜底入口**：环不在场时才现身 */
   chip: HTMLElement | null;
+  /**
+   * 主入口载体：上下文占用环容器（ENTRY-ON-RING-1，2026-12-20）
+   *
+   * 环本来就是「常驻、hover 有明细、点击无动作」的空 affordance；把状态入口挂上去，
+   * 等于把一个空控件用起来，而不是再造一个常驻按钮。环 `hidden` 时（无选中模型 /
+   * 无占用可看）入口回落 chip——入口不可达的实现细节归此，不在调用点各判一次。
+   */
+  ring: HTMLElement | null;
+  /** 环内透明命中面（按钮语义：aria-expanded / 键盘可达；点击走同一折叠轴） */
+  ringTrigger: HTMLElement | null;
+  /** 环角标（有被收纳条显 +N / 仅有未读显点；平时 hidden） */
+  ringBadge: HTMLElement | null;
+  /** 环 hover 卡片底部的入口提示行（只在真有事时出现，交代「点环看什么」） */
+  ringHint: HTMLElement | null;
   /** 抽屉体（面板开合只切它的 hidden） */
   panel: HTMLElement | null;
   /** 被收纳条的单实例容器 */
@@ -106,7 +120,19 @@ export interface StatusDock {
  * @returns 注册/上报/裁决/读展开态四个动作
  */
 export function createStatusDock(deps: StatusDockDeps): StatusDock {
-  const { document, anchor, composer, chip, panel, controls, toastSlot } = deps;
+  const {
+    document,
+    anchor,
+    composer,
+    chip,
+    panel,
+    controls,
+    toastSlot,
+    ring,
+    ringTrigger,
+    ringBadge,
+    ringHint,
+  } = deps;
   const dockEntries = new Map<DockId, DockEntry>();
   /**
    * 抽屉展开态（唯一折叠轴，C1）。
@@ -183,9 +209,10 @@ export function createStatusDock(deps: StatusDockDeps): StatusDock {
    * ②其余活跃条单实例搬入 #dockControls（节点移动保留事件监听）；③非活跃条 hidden 退到
    * #dockChip 之上。时间线 #activityDetail 是 #dockPanel 的静态子节点，**永不参与搬运**。
    *
-   * 抽屉入口状态同在此单点裁决：rest>0 显「+N」，否则（仅未读时）显「活动」；
-   * 无未读且无收纳 ⇒ 入口整体隐藏（有事才现，ADR-037 修订）；
-   * 未读只挂 chip 徽章，抽屉从不自动弹（宪法④，ADR-037）。
+   * 抽屉入口状态同在此单点裁决：入口载体**环优先、chip 兜底**（ENTRY-ON-RING-1）；
+   * 环在场时角标显「+N」/未读点，环不在场时 chip 显「+N / 活动」；
+   * 两样都没有 ⇒ 入口整体隐藏（有事才现，ADR-037 修订）；
+   * 未读只挂入口徽章，抽屉从不自动弹（宪法④，ADR-037）。
    */
   function resolve(): void {
     const parent = anchor.parentNode;
@@ -246,12 +273,16 @@ export function createStatusDock(deps: StatusDockDeps): StatusDock {
     // `expanded` 必须在判据里：拉开抽屉只清未读、不新增 rest，若入口判据只看
     // 「有事」，点开的瞬间入口自己消失、抽屉又被 `!chipVisible ⇒ expanded=false` 合上
     // ——点击表现为「毫无反应」。故「正在看」本身即一种「有事」。
-    const chipVisible = !confirmActive && (rest.length > 0 || hasUnread || expanded);
+    const entryWanted = !confirmActive && (rest.length > 0 || hasUnread || expanded);
     // 空态（入口不可达）时展开态无意义，强制收起——A 类阻断（confirm）同属入口不可达，
-    // 由 chipVisible 判据统一覆盖；其余时刻**不替用户合抽屉**
+    // 由 entryWanted 判据统一覆盖；其余时刻**不替用户合抽屉**
     //（正在看历史时条全撤 = P10C open 轴血训的同一条纪律，折叠轴只剩这一个）。
-    if (!chipVisible) expanded = false;
-    chip.hidden = !chipVisible;
+    if (!entryWanted) expanded = false;
+    // 入口载体裁决（ENTRY-ON-RING-1，2026-12-20）：环在场 ⇒ 环是**唯一**可见入口，chip 不再现身；
+    // 环不在场（没有选中模型 / 无占用可看）⇒ 回落 chip 兜底，此时它同样只在「有事」时出现。
+    // 🔴 不做「环 + chip 同时可见」：那正是用户反馈的「输入区左上角孤零零一枚噪点」的原形。
+    const ringUsable = ring !== null && !ring.hidden && ringTrigger !== null;
+    chip.hidden = ringUsable || !entryWanted;
     chip.textContent = rest.length > 0 ? `+${rest.length}` : l10n.t('Activity');
     // 可见文案极简（+N/活动），可读名在此补全：收纳数 + 未读后缀。未读圆点是 ::before
     // 装饰（读屏拿不到），有未读必须靠 aria-label 让读屏器报出。
@@ -271,18 +302,49 @@ export function createStatusDock(deps: StatusDockDeps): StatusDock {
     chip.classList.toggle('is-collapsed', !expanded);
     document.body.classList.toggle('dock-collapsed', !expanded);
     panel.hidden = !expanded;
+    // 环入口三件事（同一裁决的另外三个表现，判据与 chip 同源，禁各自再判一次）：
+    // ①按钮语义（读屏念得出来、开合状态可播报）；②角标（+N / 未读点）；③hover 提示行。
+    // 角标不染环色：环本身已用颜色表达占用高低，两套色语义叠在 22px 里必然互读。
+    if (ringTrigger) {
+      ringTrigger.setAttribute('aria-label', dockAria);
+      ringTrigger.setAttribute('aria-expanded', String(expanded));
+    }
+    if (ringBadge) {
+      // 环不在场时角标无意义（它在隐藏容器里，留着只会成为下一个「看不见但被断言」的状态）
+      ringBadge.hidden = !ringUsable || !(rest.length > 0 || hasUnread) || confirmActive;
+      ringBadge.textContent = rest.length > 0 ? `+${rest.length}` : '';
+      ringBadge.classList.toggle('is-dot', rest.length === 0);
+      ringBadge.classList.toggle('is-unread', hasUnread);
+    }
+    if (ringHint) {
+      // 与角标同一判据（含 ringUsable）：三条表现的显隐必须同源，否则又长出一个
+      // 「容器看不见但状态已置位」的孤立状态
+      const hintNeeded = ringUsable && !confirmActive && (rest.length > 0 || hasUnread);
+      ringHint.hidden = !hintNeeded;
+      if (hintNeeded) {
+        ringHint.textContent =
+          rest.length > 0
+            ? l10n.t('{0} folded statuses — click the ring to open', String(rest.length))
+            : l10n.t('Unread activity — click the ring to open');
+      }
+    }
   }
 
   /**
    * 抽屉入口点击：唯一折叠轴。拉开＝已读（清两个未读位 + 现场消费指标信号），
    * 开合都只切 expanded 后交 resolve 单点重排，不直写任何 hidden。
+   *
+   * 🔴 只有一个 toggle 实现、两个载体（chip 兜底 / 环主入口）：折叠轴是单变量，
+   * 两个载体各自写一份翻转眼就必然分叉（一个清未读一个不清）。
    */
-  chip?.addEventListener('click', () => {
+  const toggleDrawer = (): void => {
     expanded = !expanded;
     // 拉开＝已读：未读位与信号消费真源随活动抽屉域收口于 activityDrawerView（第 4 刀）
     if (expanded) deps.onDrawerOpened();
     resolve();
-  });
+  };
+  chip?.addEventListener('click', toggleDrawer);
+  ringTrigger?.addEventListener('click', toggleDrawer);
 
   return {
     register,
