@@ -26,6 +26,11 @@
  *
  * 反向守卫：先断言扫描到的声明总数（防提取正则失效导致空集恒过）；再断言豁免表无僵尸
  * （元素改名后残留的豁免键会掩盖真实回归——与仓库「僵尸容器拒入库」同一纪律）。
+ *
+ * 2026-12-20 SETTINGS-WIDE-1 退役一条豁免：配置弹窗上限由固定 `--dim-3xl` 改为
+ * `min(calc(--dim-3xl × 2), calc(100vw − --sp-8))`，自带视口兜底 ⇒ 不再需要豁免。
+ * 退役理由是**旧封顶本身失效**（设置面板已改驻编辑器标签页，360 是侧栏时代的取值），
+ * 不是「豁免写错」；与「靠删豁免放水」是两件不同的事。
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -67,8 +72,6 @@ const EXEMPT: Record<string, string> = {
     'flex:0 0 auto 确实不收缩，但所在 .skill-chip-row 自带 overflow-x 滚动容器，溢出被行裁住、不产生面板级横向滚动条',
   'chatStyles.ts :: .skill-chip.is-large :: max-width = var(--dim-3xl)':
     '同一行容器 .skill-chip-row 的 overflow-x 滚动照旧兜底；此项只在钉住大技能时放宽，让「此文 N 万字」提示完整可读',
-  'configStyles.ts :: #config-root .modal :: max-width = var(--dim-3xl)':
-    '同块已声明 width:90%：百分比先行决定宽度，max-width 仅在宽容器里封顶；配置弹窗不驻留侧栏',
   'dropdown.ts :: .treedd--capsule .treedd__trigger :: max-width = var(--dd-trigger-max-w, 200px)':
     'inline-flex 正常流触发器：内部 span.dd-trigger-name 负责 ellipsis，且父级 flex 可压缩',
   'settingsStyles.ts :: .security-select :: max-width = var(--dim-xl)':

@@ -678,6 +678,23 @@ describe('settingsView 全局通知 toast（settingsPanel→notice 断链补全�
     const html = readFileSync(join(__dirname, '..', 'panels', 'settingsConfigHtml.ts'), 'utf8');
     expect(html).toMatch(/<form id="cfgForm">[\s\S]*<div class="modal-actions">/);
   });
+
+  it('SETTINGS-WIDE-1：弹窗上限不再锁侧栏时代的 360，且必须带视口兜底', () => {
+    const config = readFileSync(join(__dirname, '..', 'styles', 'configStyles.ts'), 'utf8');
+    const start = config.indexOf('#config-root .modal {');
+    expect(start, '样式块 #config-root .modal 未找到（选择器改名？同步本断言）').toBeGreaterThan(
+      -1,
+    );
+    const modal = config.slice(start, config.indexOf('}', start));
+    // ① 上限是「刻度派生」而非固定档：--dim-3xl × 2，宽区不再压成窄条
+    expect(modal).toMatch(/max-width:\s*min\(calc\(var\(--dim-3xl\)\s*\*\s*2\)/);
+    // ② 视口兜底必须同处声明（面板可被拖到极窄，固定上限会超出视口）
+    expect(modal).toMatch(/calc\(100vw\s*-\s*var\(--sp-8\)\)/);
+    // ③ 反向断言：退回单档固定封顶（本处历史写法 = 侧栏时代取值）即红
+    expect(modal).not.toMatch(/max-width:\s*var\(--dim-3xl\);/);
+    // ④ 窄区行为不变：width:90% 仍在，max-width 只封顶不撑宽
+    expect(modal).toMatch(/width:\s*90%/);
+  });
 });
 
 /**
