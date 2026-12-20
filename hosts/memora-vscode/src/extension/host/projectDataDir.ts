@@ -1,28 +1,44 @@
 /**
- * 项目数据目录单点 —— `.memora` 目录名的唯一计算点（宿主内 SSOT）
+ * 项目数据目录单点 —— `.memora` 目录名与用户级项目数据目录布局的唯一计算点（宿主内 SSOT）
  *
- * ## 为什么单独成模块
- * 此前该目录名在宿主生产代码里有 6 处各自 `join(path, '.memora', ...)` 字面量拼接
- * （memoryStorage / sessionStore / assemble / workspaceStorage / workspaceRoundStore /
- * extension 兜底根），外加 `scripts/` 三个验证脚本的复刻——memoryStorage 里那句
- * 「唯一计算点」注释只覆盖记忆库一条路径，另几处无判据绑定（台账 HOST-DATA-DIR-1，
- * 真源 = docs/边界-图片采集UI-VSCode能力边界-20261028.md §3 B9）。
- * IMG-2 要在该目录下新增 `attachments/`，第四处拷贝出现前先收口——半截重构比不重构更糟。
+ * ## 两处落点（2026-12-20 定案，ADR-051）
+ * - **项目级配置目录** `<project>/.memora`：只放随项目版本控制的配置与项目资产
+ *   （`config.json`、`skills/`、`role-packs/`），可由用户提交进仓库；
+ * - **项目级运行时数据目录** `<用户目录>/projects/<项目键>/`：会话、轮次、记忆库、附件、
+ *   工具卸载输出等本机私有数据。按项目路径的规范形式派生稳定键，项目之间互不可见。
+ *   根 = `$MEMORA_HOME`（若设置，供测试隔离/多配置隔离）否则 `~/.memora`。
+ *
+ * 为什么迁：运行时数据放工作区内时，只靠仓库自己 `.gitignore` 挡——用户项目一次
+ * `git add -A` 就会把对话、附件、记忆提交上去；项目移动/删除/重新 clone 即丢；
+ * 与 ADR-011 原始三层（项目 `.memora` = 项目配置，用户目录 = 用户数据）相反。
  *
  * ## 守护（声明必须绑判据，否则又是一句空话）
  * - **宿主内**：`src/__tests__/dataDirLiteralGuard.test.ts` 扫生产代码字符串字面量，
  *   `'.memora'` 只允许出现在本文件（防未来再写第二份）；
- * - **跨宿主**（`hosts/memora-mcp` 跨包各自持有同名常量，无法共模块）：
- *   `src/__tests__/crossHostLayout.test.ts` 断言两宿主算出**同一数据目录** + 锚定
- *   `<工作区>/.memora`（防两侧一起改名漂移）。
+ * - **跨宿主**（`hosts/memora-mcp` 跨包各自持有同一算法，无法共模块）：
+ *   `src/__tests__/crossHostLayout.test.ts` 断言两宿主对同一工作区算出**同一数据目录**，
+ *   并锚定「位于用户目录 projects/ 下 + 项目键形态」（防两侧一起改错）。
  *
  * 内核不参与：按 ADR-002 内核只收全长路径，不感知目录布局（见 memoryStorage 文件头「路径语义」）。
  */
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import type { ImageMime } from '../../shared/imageValidation.js';
 
-/** 项目数据目录名（本契约的字面量只许出现在本文件，见文件头「守护」） */
-const DATA_DIR_NAME = '.memora';
+/** 项目级配置目录名（本契约的字面量只许出现在本文件，见文件头「守护」） */
+const PROJECT_CONFIG_DIR_NAME = '.memora';
+/** 用户级数据根目录名（`~/.memora`，`$MEMORA_HOME` 可重定向） */
+const USER_HOME_DIR_NAME = '.memora';
+/** 用户级数据根下的项目数据集合目录名 */
+const PROJECTS_DIR_NAME = 'projects';
+/** 无工作区兜底「伪项目根」目录名（位于用户级数据根下，SecurityGuard 仍只放行它自身） */
+const NO_WORKSPACE_DIR_NAME = 'no-workspace';
+/** 项目键中路径摘要的十六进制位数（48 bit：单机千百个项目规模下碰撞可忽略） */
+const PROJECT_HASH_LEN = 12;
+/** 项目键可读前缀的最大长度（避免过长目录名撞系统路径上限） */
+const PROJECT_SLUG_MAX_LEN = 32;
 /** 图片附件子目录名（同上：字面量唯一容身处本文件；宿主写盘点与 webview 预览 roots 同源） */
 const ATTACHMENTS_DIR_NAME = 'attachments';
 
@@ -47,17 +63,88 @@ export const EXT_BY_MIME: Record<ImageMime, string> = {
 };
 
 /**
- * 解析项目数据目录绝对路径 —— 宿主内 `.memora` 拼接的唯一入口。
+ * 解析用户级数据根目录 —— `~/.memora`（或 `$MEMORA_HOME`）。
  *
- * 所有落盘存储（记忆库 / 会话 / 轮次 / 内核 dataDir）与后续 `attachments/`
- * 一律经此推导，禁在调用方重复拼目录名。
+ * 读取时机是**调用时**（不是模块加载时）：测试可在用例内改 `process.env.MEMORA_HOME`
+ * 把落盘重定向到临时目录，不污染真实用户目录。
+ */
+export function resolveMemoraHome(): string {
+  const override = process.env.MEMORA_HOME?.trim();
+  return override ? resolve(override) : join(homedir(), USER_HOME_DIR_NAME);
+}
+
+/**
+ * 把项目路径规范化为「同一项目的稳定身份串」。
+ *
+ * 规则：`resolve` → 存在则 `realpathSync.native`（消符号链接/短路径/8.3 名）→ 统一 `/`
+ * → Windows 上整体小写（NTFS 大小写不敏感，`F:/Ws` 与 `f:/ws` 必须是同一个项目）。
+ * 项目键在创建时确定后不再变；项目被移动/改名的路径视为新项目（与主流 agent 同口径）。
+ */
+export function canonicalProjectPath(projectPath: string): string {
+  let p = resolve(projectPath);
+  try {
+    p = realpathSync.native(p);
+  } catch {
+    // 路径不存在（首次打开前/测试路径）→ 用 resolve 结果，规则其余部分不变
+  }
+  let normalized = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (process.platform === 'win32') normalized = normalized.toLowerCase();
+  return normalized || '/';
+}
+
+/** 由项目路径生成可读前缀：保留字母/数字/汉字/下划线/连字符，其余折成单个连字符 */
+function projectSlug(canonicalPath: string): string {
+  const base = basename(canonicalPath)
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, PROJECT_SLUG_MAX_LEN)
+    .replace(/-+$/g, '');
+  return base || 'project';
+}
+
+/**
+ * 项目键：`<目录名前缀>-<路径摘要12位>`，如 `memora-3f9a1c2b7d4e`。
+ *
+ * 不能用「把路径分隔符换成连字符」这类有损编码（`a-b/c` 与 `a/b-c` 会撞名）；
+ * 摘要基于规范化后的完整路径，目录名只承担可读性。
+ */
+export function projectKey(projectPath: string): string {
+  const canonical = canonicalProjectPath(projectPath);
+  const digest = createHash('sha256').update(canonical).digest('hex').slice(0, PROJECT_HASH_LEN);
+  return `${projectSlug(canonical)}-${digest}`;
+}
+
+/**
+ * 项目级**配置**目录 —— `<project>/.memora`（留在项目内，可随仓库版本控制）。
+ * 只放 `config.json`、`skills/`、`role-packs/` 等项目资产；运行时数据不走这里。
+ */
+export function resolveProjectConfigDir(projectPath: string): string {
+  return join(projectPath, PROJECT_CONFIG_DIR_NAME);
+}
+
+/**
+ * 项目级**运行时数据**目录 —— `<用户目录>/projects/<项目键>`。
+ *
+ * 所有落盘存储（记忆库 / 会话 / 轮次 / 附件 / 内核 dataDir）一律经此推导；
+ * 内核的 `memoraDir`（输出卸载、工作投影、`.lock`）也由宿主传入本目录。
  *
  * @param projectPath 项目/工作区根（须为绝对路径——相对路径基于进程 cwd，
  *   VS Code 扩展宿主 cwd 不可控，见 extension.ts resolveWorkspacePath）
- * @returns `<projectPath>/.memora`
  */
 export function resolveProjectDataDir(projectPath: string): string {
-  return join(projectPath, DATA_DIR_NAME);
+  return join(resolveMemoraHome(), PROJECTS_DIR_NAME, projectKey(projectPath));
+}
+
+/**
+ * 无工作区打开时的兜底「伪项目根」—— `<用户目录>/no-workspace`。
+ *
+ * 它只承担 SecurityGuard 的信任根角色（读写被限制在这个空目录内，不会把整个 home
+ * 放行成可读写区）；其运行时数据经 `resolveProjectDataDir` 落到 projects/ 下的独立键。
+ */
+export function resolveNoWorkspaceProjectPath(): string {
+  return join(resolveMemoraHome(), NO_WORKSPACE_DIR_NAME);
 }
 
 /**
@@ -67,7 +154,7 @@ export function resolveProjectDataDir(projectPath: string): string {
  * chatPanel 的 `localResourceRoots` 放行这里（悬停预览 `asWebviewUri` 指向它）。
  *
  * @param projectPath 项目/工作区根
- * @returns `<projectPath>/.memora/attachments`
+ * @returns `<项目数据目录>/attachments`
  */
 export function resolveAttachmentsDir(projectPath: string): string {
   return join(resolveProjectDataDir(projectPath), ATTACHMENTS_DIR_NAME);

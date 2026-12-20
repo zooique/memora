@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoraError, ToolErrorCode, type Memory } from '@zooique/memora';
 import { createHostMemoryStorage, type MemoryStorageDeps } from '../memoryStorage.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 /** 临时工作区路径（每用例独立，避免落盘互相污染） */
 let dir: string;
@@ -37,15 +38,15 @@ function makeMemory(overrides: Partial<Memory> & { id: string; content: string }
 
 /** 写入旧 JSON 档（自动建 .memora 目录），返回文件路径 */
 function writeLegacyJson(workspace: string, rows: unknown[]): string {
-  mkdirSync(join(workspace, '.memora'), { recursive: true });
-  const file = join(workspace, '.memora', 'memories.json');
+  mkdirSync(resolveProjectDataDir(workspace), { recursive: true });
+  const file = join(resolveProjectDataDir(workspace), 'memories.json');
   writeFileSync(file, JSON.stringify(rows, null, 2), 'utf8');
   return file;
 }
 
 /** .memora 目录下的文件名清单 */
 function memoraFiles(workspace: string): string[] {
-  return readdirSync(join(workspace, '.memora'));
+  return readdirSync(resolveProjectDataDir(workspace));
 }
 
 /** 构造「SQLite 不可用」探针：抛专属 NOT_AVAILABLE 错误 */
@@ -73,8 +74,8 @@ describe('createHostMemoryStorage · SQLite 可用', () => {
   });
 
   it('旧 JSON 整体损坏：不伪装空迁移、不改名，继续使用现有 SQLite 库', () => {
-    mkdirSync(join(dir, '.memora'), { recursive: true });
-    const legacy = join(dir, '.memora', 'memories.json');
+    mkdirSync(resolveProjectDataDir(dir), { recursive: true });
+    const legacy = join(resolveProjectDataDir(dir), 'memories.json');
     writeFileSync(legacy, '{broken-json', 'utf8');
     const errors: unknown[] = [];
     const logger = {
@@ -154,8 +155,8 @@ describe('createHostMemoryStorage · SQLite 不可用', () => {
   });
 
   it('已迁移（有 .db）：响亮失败（禁数据分叉，不静默空库）', () => {
-    mkdirSync(join(dir, '.memora'), { recursive: true });
-    writeFileSync(join(dir, '.memora', 'memories.db'), '');
+    mkdirSync(resolveProjectDataDir(dir), { recursive: true });
+    writeFileSync(join(resolveProjectDataDir(dir), 'memories.db'), '');
     expect(() => createHostMemoryStorage(dir, undefined, unavailableDeps())).toThrow(MemoraError);
   });
 

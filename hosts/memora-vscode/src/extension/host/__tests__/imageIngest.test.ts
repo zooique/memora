@@ -218,13 +218,19 @@ describe('ingestImage — 拒收（坏字节不写盘）', () => {
 
 describe('ingestImage — IO 故障', () => {
   it('目标目录不可创建 → failed，并带可读原因（不假装成功）', async () => {
-    // 拿一个「文件」当工作区根：<file>/.memora/attachments 的 mkdir 必然 ENOTDIR
+    // 用户级数据根被一个「文件」占住：<file>/projects/<键>/attachments 的 mkdir 必然 ENOTDIR
     const root = makeTempDir('memora-ingest-');
     const blocker = join(root, 'blocker');
     writeFileSync(blocker, 'x');
+    const prevHome = process.env.MEMORA_HOME;
+    process.env.MEMORA_HOME = blocker;
     const results: IngestResult[] = [];
-
-    await ingestImage(blocker, ingestMsg(pngBytes(8, 8)), (r) => results.push(r));
+    try {
+      await ingestImage(root, ingestMsg(pngBytes(8, 8)), (r) => results.push(r));
+    } finally {
+      if (prevHome === undefined) delete process.env.MEMORA_HOME;
+      else process.env.MEMORA_HOME = prevHome;
+    }
 
     expect(results[0]!.status).toBe('failed');
     expect(results[0]!.reason).toContain('Failed to save image');
@@ -394,17 +400,24 @@ describe('warmCache — 落盘后字节缓存预热（真机验收断点A）', (
       undefined,
       (ref) => warm.push(ref),
     );
-    // IO 故障（工作区根本身是个文件：<root>/blocker/.memora/... 必 ENOTDIR）→ failed
+    // IO 故障（用户级数据根被文件占住：<file>/projects/... 必 ENOTDIR）→ failed
     const root = makeTempDir('memora-ingest-');
     const blocker = join(root, 'blocker');
     writeFileSync(blocker, 'x');
-    await ingestImage(
-      blocker,
-      ingestMsg(pngBytes(4, 4)),
-      () => {},
-      undefined,
-      (ref) => warm.push(ref),
-    );
+    const prevHome = process.env.MEMORA_HOME;
+    process.env.MEMORA_HOME = blocker;
+    try {
+      await ingestImage(
+        root,
+        ingestMsg(pngBytes(4, 4)),
+        () => {},
+        undefined,
+        (ref) => warm.push(ref),
+      );
+    } finally {
+      if (prevHome === undefined) delete process.env.MEMORA_HOME;
+      else process.env.MEMORA_HOME = prevHome;
+    }
 
     expect(warm).toEqual([]);
   });

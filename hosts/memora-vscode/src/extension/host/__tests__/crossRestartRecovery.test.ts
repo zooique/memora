@@ -60,6 +60,7 @@ import { WorkspaceStorage } from '../workspaceStorage.js';
 import { salvageInterruptedRounds } from '../interruptedSalvage.js';
 import { deriveNarrateText } from '../../../shared/narrateText.js';
 import { deriveInterruptReason } from '../../../shared/interruptReason.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 /** 宿主根（本文件在 src/extension/host/__tests__ 下） */
 const HOST_ROOT = join(import.meta.dirname, '..', '..', '..', '..');
@@ -149,7 +150,7 @@ describe('跨重启恢复：真杀进程 → 重启打捞 → 升级为正常 st
   beforeAll(() => {
     ws = mkdtempSync(join(tmpdir(), 'memora-cross-restart-'));
     configDir = join(ws, 'config');
-    dataDir = join(ws, '.memora');
+    dataDir = resolveProjectDataDir(ws);
     seedConfig(configDir);
     crash = runCrashingChild(ws, configDir, dataDir);
   });
@@ -321,7 +322,7 @@ describe('提问窗口崩溃 ⇒ 问题文本可恢复（E2E-ASK-LOSS-1）', () 
   beforeAll(() => {
     ws = mkdtempSync(join(tmpdir(), 'memora-ask-gap-'));
     configDir = join(ws, 'config');
-    dataDir = join(ws, '.memora');
+    dataDir = resolveProjectDataDir(ws);
     seedConfig(configDir);
     crash = runCrashingChild(ws, configDir, dataDir, 'ask');
   });
@@ -453,7 +454,7 @@ describe('本地日期口径：凌晨窗口的中断轮按本地日期也能捞�
 
   beforeAll(() => {
     ws = mkdtempSync(join(tmpdir(), 'memora-tz-gap-'));
-    const roundsDir = join(ws, '.memora', 'rounds');
+    const roundsDir = join(resolveProjectDataDir(ws), 'rounds');
     mkdirSync(roundsDir, { recursive: true });
     // 本地 2026-10-30 01:30（UTC+8 下 ⇒ createdAt = 2026-10-29T17:30Z，日期头为前一天）
     const createdAt = new Date('2026-10-30T01:30:00').toISOString();

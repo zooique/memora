@@ -1647,5 +1647,6 @@
   "Reference session (read summary)": "",
   "Round summaries only, read on demand via read_memory_summary; raw dialogue is not included. ({0})": "",
   "Remove referenced session: {0}": "",
-  "The referenced session no longer exists and was not attached: {0}": ""
+  "The referenced session no longer exists and was not attached: {0}": "",
+  "Failed to prepare project data directory. See the Memora output for details.": ""
 }

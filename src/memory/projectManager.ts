@@ -33,7 +33,11 @@ export interface ProjectContext {
   projectPath: string;
   /** 项目名称（显式传入优先，否则取目录名；内核不读任何注册表） */
   projectName: string;
-  /** .memora/ 目录的绝对路径 */
+  /**
+   * 项目运行时数据目录的绝对路径（= 宿主经 `dataDir` 注入的目录）。
+   * 内核**不拼** `<project>/.memora`：目录位置由宿主的布局契约决定（ADR-002 / ADR-051），
+   * 输出卸载 `outputs/`、工作投影 `work-projections.json`、`.lock` 都落在它下面。
+   */
   memoraDir: string;
   /** 记忆存储（经 IMemoryStorage 接口访问） */
   index: IMemoryStorage;
@@ -140,8 +144,8 @@ export class ProjectManager {
     if (this.currentProjectPath) {
       await this.closeProject();
     }
-    // 2) 解析 memoraDir + 获取项目级锁（委托 LockManager）
-    const memoraDir = this.resolveMemoraDir(projectPath);
+    // 2) 取项目数据目录（= 宿主注入的 dataDir，内核不拼项目内路径）+ 获取项目级锁
+    const memoraDir = this.agentDataDir;
     await this.lockManager.acquire(memoraDir);
     this.currentProjectPath = projectPath;
 
@@ -236,10 +240,5 @@ export class ProjectManager {
   /** 当前项目路径 */
   get currentProject(): string | null {
     return this.currentProjectPath;
-  }
-
-  /** 解析项目 .memora/ 目录（项目根目录下，区别于用户级 dataDir） */
-  private resolveMemoraDir(projectPath: string): string {
-    return resolve(projectPath, '.memora');
   }
 }

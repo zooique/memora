@@ -108,7 +108,7 @@ const TURN_START_STRATEGY_PROMPT = `## Turn 起始策略
  * 不生效，故段内显式标注，不做「恒可写」的谎报（prompt 事实须与执行路径同源）。
  */
 const SKILL_WRITE_LOCATION_PROMPT = `## 技能落点
-只写项目级 <工作区>/.memora/skills（需工作区受信任）。
+只写项目级 <工作区>/.memora/skills（需工作区受信任；项目级配置目录，区别于运行时数据目录）。
 不要直接写入用户级资产；不要静默覆盖用户已有的同名资产，需要改动时交由用户处理。
 你能通过执行代码绕过路径限制，但不应绕过。`;
 
@@ -1251,9 +1251,9 @@ async function createAgentLoopAndDeps(params: LoopAndDepsParams) {
     tracer,
     messages,
     enableContextSummary,
-    // 卸载式压缩落盘目录：项目级 .memora/outputs。两条约束同时满足——在 SecurityGuard 信任根
-    // （memoraDir）内 → read_file 可回取；`.memora` 属 IGNORED_DIR_NAMES → search_project/list_dir
-    // 不命中，不污染项目检索（故不落用户级 ~/.memora，那在信任根外，引用读不回）
+    // 卸载式压缩落盘目录：项目运行时数据目录下的 outputs/（宿主注入的 dataDir = pctx.memoraDir）。
+    // 两条约束同时满足——在 SecurityGuard 信任根（memoraDir / agentDataDir 均含它）内 → read_file
+    // 可回取；位于工作区外 → search_project/list_dir 不命中，不污染项目检索。
     offloadDir: join(pctx.memoraDir, 'outputs'),
     // 替换式压缩第一级：按 roundId 取已存 round-summary（无摘要返回 null，该轮不替换交第二级压缩）
     getRoundSummary: (roundId: string): string | null => {
@@ -1399,7 +1399,7 @@ export async function assembleComponents(
   const history = new MessageHistory(sessionStore, undefined, undefined, roundStore);
 
   // 作品投影登记/更新 → 广播 workProjectionGenerated 事件（宿主可展示通知）
-  // 投影落项目级目录（pctx.memoraDir/work-projections.json）而非记忆库：随项目隔离，换项目即消失（记忆系统纯化）
+  // 投影落项目运行时数据目录（pctx.memoraDir/work-projections.json）而非记忆库：随项目隔离，换项目即消失（记忆系统纯化）
   // 作品投影 = 用户主动触发的极简索引（JSON 单文件），AI 按需 read_file 读取原文
   const workProjection = new WorkProjectionManager(
     pctx.memoraDir,

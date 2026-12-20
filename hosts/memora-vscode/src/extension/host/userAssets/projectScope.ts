@@ -20,7 +20,7 @@
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { Agent } from '@zooique/memora';
-import { resolveProjectDataDir } from '../projectDataDir.js';
+import { resolveProjectConfigDir } from '../projectDataDir.js';
 import { USER_ROLE_PACKS_DIR_NAME, USER_SKILLS_DIR_NAME } from '../../../shared/constants.js';
 
 /**
@@ -59,7 +59,8 @@ export interface ProjectAssetContext {
  * 未信任 / 无工作区 ⇒ 返回空对象：目录一并消失（UI 的项目级路径展示也随之关闭），
  * 避免「路径给出去、写入却因信任门失败」的双头语义。
  *
- * 信任后目录路径恒定（与工作区根同源，经 `resolveProjectDataDir` 单点，
+ * 信任后目录路径恒定（与工作区根同源，经 `resolveProjectConfigDir` 单点——
+ * 项目资产属**项目级配置**，留 `<工作区>/.memora`，不随运行时数据迁入用户目录；
  * `.memora` 字面量不在本文件出现——受 `dataDirLiteralGuard` 守卫）。
  *
  * @param ctx 信任状态 + 工作区根（调用方现读，不在本模块自存状态副本）
@@ -67,10 +68,10 @@ export interface ProjectAssetContext {
  */
 export function projectAssetDirsFor(ctx: ProjectAssetContext): ProjectAssetDirs {
   if (!ctx.isTrusted || !ctx.workspaceFolderPath) return {};
-  const dataDir = resolveProjectDataDir(ctx.workspaceFolderPath);
+  const configDir = resolveProjectConfigDir(ctx.workspaceFolderPath);
   return {
-    skills: join(dataDir, USER_SKILLS_DIR_NAME),
-    rolePacks: join(dataDir, USER_ROLE_PACKS_DIR_NAME),
+    skills: join(configDir, USER_SKILLS_DIR_NAME),
+    rolePacks: join(configDir, USER_ROLE_PACKS_DIR_NAME),
   };
 }
 

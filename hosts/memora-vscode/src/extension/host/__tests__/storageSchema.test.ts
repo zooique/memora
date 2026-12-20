@@ -15,6 +15,7 @@ import { WorkspaceStorage } from '../workspaceStorage.js';
 import { WorkspaceRoundStore } from '../workspaceRoundStore.js';
 import { WorkspaceSessionStore } from '../sessionStore.js';
 import { createHostMemoryStorage } from '../memoryStorage.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 import {
   ensureSchemaAnchor,
   isStorageCompatible,
@@ -26,7 +27,7 @@ import {
 
 /** 直接造一个「更新版本写过」的锚点（模拟旧版遇到新版数据） */
 function writeAheadAnchor(workspacePath: string, version = STORAGE_SCHEMA_VERSION + 1): void {
-  mkdirSync(join(workspacePath, '.memora'), { recursive: true });
+  mkdirSync(resolveProjectDataDir(workspacePath), { recursive: true });
   writeFileSync(resolveSchemaFilePath(workspacePath), JSON.stringify({ schemaVersion: version }));
 }
 
@@ -68,7 +69,7 @@ describe('storageSchema — 版本锚点本身', () => {
 describe('三处存储接线 — 锚点比本版新时读写全拒', () => {
   it('记忆库：load 拒读且空库，save 不落盘（既有文件一字不动）', () => {
     const ws = makeTempDir();
-    const memoryFile = join(ws, '.memora', 'memories.json');
+    const memoryFile = join(resolveProjectDataDir(ws), 'memories.json');
     writeAheadAnchor(ws);
 
     const storage = new WorkspaceStorage(ws);
@@ -96,7 +97,7 @@ describe('三处存储接线 — 锚点比本版新时读写全拒', () => {
     expect(store.getStatus('r1')).toBeUndefined();
 
     store.save({ id: 'r1', status: 'complete', createdAt: '2026-12-17T00:00:00Z' } as never);
-    expect(existsSync(join(ws, '.memora', 'rounds', 'r1.json'))).toBe(false);
+    expect(existsSync(join(resolveProjectDataDir(ws), 'rounds', 'r1.json'))).toBe(false);
   });
 
   it('会话存储：load 拒读且不落盘（文件与锚点都保持原样）', () => {
@@ -106,7 +107,7 @@ describe('三处存储接线 — 锚点比本版新时读写全拒', () => {
     store.load();
     expect(store.listSessions()).toEqual([]);
     expect(readSchemaVersion(ws)).toBe(STORAGE_SCHEMA_VERSION + 1);
-    expect(existsSync(join(ws, '.memora', SCHEMA_FILE_NAME))).toBe(true);
+    expect(existsSync(join(resolveProjectDataDir(ws), SCHEMA_FILE_NAME))).toBe(true);
   });
 
   it('会话 journal 追加 / Round 删除 / 记忆库装配：锚点更高时一律不改动文件', () => {
@@ -115,7 +116,9 @@ describe('三处存储接线 — 锚点比本版新时读写全拒', () => {
     const sessionStore = new WorkspaceSessionStore(ws);
     sessionStore.load();
     sessionStore.appendRoundId('2026-12-17-s1', 'r1');
-    expect(existsSync(join(ws, '.memora', 'sessions', '2026-12-17-s1.rounds'))).toBe(false);
+    expect(existsSync(join(resolveProjectDataDir(ws), 'sessions', '2026-12-17-s1.rounds'))).toBe(
+      false,
+    );
 
     const roundStore = new WorkspaceRoundStore(ws);
     roundStore.load();
@@ -130,7 +133,7 @@ describe('三处存储接线 — 锚点比本版新时读写全拒', () => {
       },
     });
     expect(opened).toBe(false);
-    expect(existsSync(join(ws, '.memora', 'memories.db'))).toBe(false);
+    expect(existsSync(join(resolveProjectDataDir(ws), 'memories.db'))).toBe(false);
     expect(storage.listDeleted()).toEqual([]);
   });
 });

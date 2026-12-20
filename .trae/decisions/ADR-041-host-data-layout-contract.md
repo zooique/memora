@@ -5,7 +5,8 @@ description: 宿主数据布局契约——写宿主定义 `<workspace>/.memora/
 
 # ADR-041 · 宿主数据布局契约与只读宿主的跟随规则
 
-> **状态**：✅ 已接受
+> **状态**：✅ 已接受（**2026-12-20 位置条款修订**：记忆库不再固定于 `<工作区>/.memora/memories.db`，
+> 运行时数据迁至用户目录 `projects/<项目键>/`，见 ADR-051；本 ADR 其余条款继续有效）
 > **日期**：2026-10-18（`HOST-ALIGN-1` P0-A/B 修复时定案并落地）
 > **定案真源**：本 ADR + `hosts/memora-vscode/src/__tests__/crossHostLayout.test.ts`（判据）
 > **关联**：ADR-002（存储层抽象 / 内核不感知数据目录）、ADR-MCP-001（MCP 只读宿主）

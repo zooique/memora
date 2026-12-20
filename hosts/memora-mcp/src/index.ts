@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * memora-mcp CLI 入口 —— 把本机 .memora 记忆库以只读方式暴露给其他本地 agent
+ * memora-mcp CLI 入口 —— 把本机 Memora 记忆库（用户目录 projects/<键>/ 下）以只读方式暴露给其他本地 agent
  *
  * 只读切片：只做「检索 + 读取」，不提供写能力。写路径待内核补齐受治理写 API 后再上。
  * 设计参见 `docs/方案-服务端MCP宿主-memora-mcp-20261015.md`。
@@ -12,19 +12,20 @@ import { serve } from './server.js';
 /** ⚠ 须与 package.json#version 同步（无兜底读取机制，改动时两处同改） */
 const VERSION = '0.1.0';
 
-const USAGE = `memora-mcp v${VERSION} — 把本地 .memora 记忆库通过 MCP 协议暴露给其他 agent（只读）
+const USAGE = `memora-mcp v${VERSION} — 把本机 Memora 记忆库通过 MCP 协议暴露给其他 agent（只读）
 
 用法：
   memora-mcp --db <工作区目录>
 
 参数：
-  --db <path>   工作区根目录（其下须含 .memora/memories.db，由 Memora VS Code 插件创建）
+  --db <path>   工作区根目录（记忆库按该项目键位于用户目录
+                <MEMORA_HOME 或 ~/.memora>/projects/<键>/memories.db，由 Memora VS Code 插件创建）
                 默认使用当前工作目录
   -h, --help    显示本帮助
 
 前置条件：
   Node ≥22.13（使用内置 node:sqlite）
-  工作区须先用 Memora VS Code 插件（≥1.101）打开过一次（建库 / 迁移旧 JSON）
+  工作区须先用新版 Memora VS Code 插件（≥1.101）打开过一次（建库 / 迁移旧 JSON / 迁入用户目录）
 
 暴露的工具（全部只读）：
   search_memories         关键词检索记忆摘要

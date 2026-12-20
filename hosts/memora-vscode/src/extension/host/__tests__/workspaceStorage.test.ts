@@ -11,6 +11,7 @@ import type { Memory } from '@zooique/memora';
 // 临时目录统一入口：建目录 + 模块顶层注册清理（禁止裸 mkdtempSync，见 helpers/tmpDir.ts）
 import { makeTempDir } from '../../../__tests__/helpers/tmpDir.js';
 import { WorkspaceStorage } from '../workspaceStorage.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 /** 构造一条最小 Memory（测试数据） */
 function makeMemory(overrides: Partial<Memory> & { id: string; content: string }): Memory {
@@ -109,8 +110,8 @@ describe('WorkspaceStorage.load 数据层清洗（阶段3 score 退役后）', (
 
   beforeEach(() => {
     dir = makeTempDir('memora-ws-load-');
-    mkdirSync(join(dir, '.memora'), { recursive: true });
-    memoryFile = join(dir, '.memora', 'memories.json');
+    mkdirSync(resolveProjectDataDir(dir), { recursive: true });
+    memoryFile = join(resolveProjectDataDir(dir), 'memories.json');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
@@ -230,8 +231,8 @@ describe('WorkspaceStorage.migrateRetiredSettingSources（设定记忆存量清�
 
   beforeEach(() => {
     dir = makeTempDir('memora-ws-migrate-');
-    mkdirSync(join(dir, '.memora'), { recursive: true });
-    memoryFile = join(dir, '.memora', 'memories.json');
+    mkdirSync(resolveProjectDataDir(dir), { recursive: true });
+    memoryFile = join(resolveProjectDataDir(dir), 'memories.json');
     storage = new WorkspaceStorage(dir);
     storage.load();
   });

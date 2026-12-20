@@ -54,7 +54,8 @@ describe('ProjectManager · initProject', () => {
 
     expect(ctx.projectPath).toBe(tmpDir);
     expect(ctx.projectName).toBeDefined();
-    expect(ctx.memoraDir).toBe(join(tmpDir, '.memora'));
+    // memoraDir = 宿主注入的 dataDir（运行时数据目录；内核不再拼 <project>/.memora）
+    expect(ctx.memoraDir).toBe(join(tmpHome, '.memora'));
     expect(ctx.index).toBeDefined();
     expect(ctx.security).toBeDefined();
     expect(ctx.bootstrapMemories).toBeDefined();
@@ -77,8 +78,10 @@ describe('ProjectManager · initProject', () => {
     const pm = new ProjectManager({ dataDir: config.memory.dataDir });
     await pm.initProject(tmpDir);
 
-    const lockPath = join(tmpDir, '.memora', '.lock');
+    // 锁跟随运行时数据目录（dataDir），不再落项目内 .memora
+    const lockPath = join(tmpHome, '.memora', '.lock');
     expect(existsSync(lockPath)).toBe(true);
+    expect(existsSync(join(tmpDir, '.memora', '.lock'))).toBe(false);
 
     // 锁文件应包含 PID
     const lockContent = JSON.parse(readFileSync(lockPath, 'utf-8'));
@@ -230,10 +233,11 @@ describe('ProjectManager · 连续 initProject（旧项目自动关闭）', () =
     expect(ctx2.projectPath).toBe(tmpDir2);
     expect(ctx2.projectName).toBe('project-2');
 
-    // 旧项目的锁文件应被释放
+    // 锁挂在 dataDir 上（多项目共用一个 Agent 级 dataDir 时同址）：
+    // 切换后锁文件存在且属于当前进程，项目内不再产生 .lock
+    expect(existsSync(join(tmpHome, '.memora', '.lock'))).toBe(true);
     expect(existsSync(join(tmpDir1, '.memora', '.lock'))).toBe(false);
-    // 新项目的锁文件应存在
-    expect(existsSync(join(tmpDir2, '.memora', '.lock'))).toBe(true);
+    expect(existsSync(join(tmpDir2, '.memora', '.lock'))).toBe(false);
 
     await pm.shutdown();
   });
@@ -255,7 +259,7 @@ describe('ProjectManager · 锁文件安全', () => {
   });
 
   it('残留锁文件（进程已死）应被自动清理', async () => {
-    const memoraDir = join(tmpDir, '.memora');
+    const memoraDir = join(tmpHome, '.memora');
     mkdirSync(memoraDir, { recursive: true });
 
     // 写入一个不存在的 PID 的锁文件
@@ -275,7 +279,7 @@ describe('ProjectManager · 锁文件安全', () => {
   });
 
   it('损坏的锁文件应被清理', async () => {
-    const memoraDir = join(tmpDir, '.memora');
+    const memoraDir = join(tmpHome, '.memora');
     mkdirSync(memoraDir, { recursive: true });
 
     // 写入损坏的锁文件

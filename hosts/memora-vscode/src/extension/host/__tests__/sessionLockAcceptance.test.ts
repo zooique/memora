@@ -27,6 +27,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WorkspaceSessionStore } from '../sessionStore.js';
 import { makeTempDir } from '../../../__tests__/helpers/tmpDir.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 /** 宿主根（本文件位于 src/extension/host/__tests__ 下） */
 const HOST_ROOT = join(import.meta.dirname, '..', '..', '..', '..');
@@ -39,7 +40,7 @@ const CHILD_FIXTURE = join(import.meta.dirname, 'fixtures', 'lockChild.ts');
 
 /** `.memora` 数据目录 */
 function memoraDir(ws: string): string {
-  return join(ws, '.memora');
+  return resolveProjectDataDir(ws);
 }
 
 /** 单会话文件路径（与实现同口径：encodeURIComponent(sessionId)） */

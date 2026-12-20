@@ -1647,5 +1647,6 @@
   "Reference session (read summary)": "引用会话（读摘要）",
   "Round summaries only, read on demand via read_memory_summary; raw dialogue is not included. ({0})": "只读取该会话的轮次摘要（模型按需调用 read_memory_summary），不包含原始对话。（{0}）",
   "Remove referenced session: {0}": "移除引用的会话：{0}",
-  "The referenced session no longer exists and was not attached: {0}": "引用的会话已不存在，未附加：{0}"
+  "The referenced session no longer exists and was not attached: {0}": "引用的会话已不存在，未附加：{0}",
+  "Failed to prepare project data directory. See the Memora output for details.": "项目数据目录准备失败，详情见 Memora 输出面板。"
 }

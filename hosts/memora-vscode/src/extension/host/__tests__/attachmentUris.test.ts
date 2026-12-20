@@ -7,6 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { ImageRef } from '@zooique/memora';
 import type { RoundView } from '../../../shared/protocol.js';
+import { resolveAttachmentFilePath } from '../projectDataDir.js';
 import {
   attachmentPayload,
   attachmentUrisOf,
@@ -24,11 +25,16 @@ function fakeToUri(file: string): string | undefined {
   return `memora-resource://${file.replace(/\\/g, '/')}`;
 }
 
+/** 期望地址：经同一单点函数推导后再过 fakeToUri（数据目录已迁用户目录，不再写字面量路径） */
+function uriOf(sha: string): string {
+  return fakeToUri(resolveAttachmentFilePath(PROJECT, sha, 'image/png')!)!;
+}
+
 describe('attachmentUrisOf：sha256 → 预览 URL', () => {
   it('正常路径：按 {sha}.{ext} 解析并逐条建表', () => {
     const table = attachmentUrisOf([ref('a1b2c3d4')], PROJECT, fakeToUri);
     expect(table).toEqual({
-      a1b2c3d4: 'memora-resource:///proj/.memora/attachments/a1b2c3d4.png',
+      a1b2c3d4: uriOf('a1b2c3d4'),
     });
   });
 
@@ -68,7 +74,7 @@ describe('attachmentPayload：user 回声消息的字段挂载', () => {
     const payload = attachmentPayload([ref('a1b2c3d4')], PROJECT, fakeToUri);
     expect(payload.attachments).toHaveLength(1);
     expect(payload.attachmentUris).toEqual({
-      a1b2c3d4: 'memora-resource:///proj/.memora/attachments/a1b2c3d4.png',
+      a1b2c3d4: uriOf('a1b2c3d4'),
     });
   });
 
@@ -108,7 +114,7 @@ describe('stampRoundAttachmentUris：投影盖章', () => {
     expect(out[0]).toBe(plain); // 未变更的轮沿用原引用，不产生新对象
     expect('attachmentUris' in out[0]!).toBe(false);
     expect(out[1]!.attachmentUris).toEqual({
-      a1b2c3d4: 'memora-resource:///proj/.memora/attachments/a1b2c3d4.png',
+      a1b2c3d4: uriOf('a1b2c3d4'),
     });
   });
 

@@ -20,6 +20,7 @@ import { WorkspaceSessionStore } from '../sessionStore.js';
 import { DEFAULT_SWEEP_MIN_AGE_MS, WorkspaceRoundStore } from '../workspaceRoundStore.js';
 // 临时目录统一入口：建目录 + 模块顶层注册清理（禁止裸 mkdtempSync，见 helpers/tmpDir.ts）
 import { makeTempDir } from '../../../__tests__/helpers/tmpDir.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 /** 播种一轮问答闭环（round-based：user/assistant 成对写入 RoundStore 并登记 roundId）
  *
@@ -479,13 +480,13 @@ describe('WorkspaceSessionStore ISessionStore 契约', () => {
 
   it('会话文件损坏 → load 降级为空不抛错', () => {
     // 旧单文件（迁移源）损坏：跳过迁移但保留文件（可人工修复），本次启动只见已有会话文件（空）
-    mkdirSync(join(dir, '.memora'), { recursive: true });
-    writeFileSync(join(dir, '.memora', 'sessions.json'), '{invalid json', 'utf8');
+    mkdirSync(resolveProjectDataDir(dir), { recursive: true });
+    writeFileSync(join(resolveProjectDataDir(dir), 'sessions.json'), '{invalid json', 'utf8');
     const s = new WorkspaceSessionStore(dir);
     expect(() => s.load()).not.toThrow();
     expect(s.listSessions()).toEqual([]);
     // 未迁走（坏档不删），下次启动仍会尝试（人修好后可续摊）
-    expect(existsSync(join(dir, '.memora', 'sessions.json'))).toBe(true);
+    expect(existsSync(join(resolveProjectDataDir(dir), 'sessions.json'))).toBe(true);
   });
 });
 
@@ -727,7 +728,7 @@ describe('WorkspaceRoundStore processEvents 落盘透传与生命周期随动（
     expect(roundStore.delete('round-e3')).toBe(true);
     expect(roundStore.getById('round-e3')).toBeNull();
     // 物理文件未抹除：进入 rounds/.trash（保留 7 天）
-    const trashDir = join(dir, '.memora', 'rounds', '.trash');
+    const trashDir = join(resolveProjectDataDir(dir), 'rounds', '.trash');
     expect(existsSync(trashDir)).toBe(true);
     expect(readdirSync(trashDir).some((n) => n.startsWith('round-e3.'))).toBe(true);
   });
@@ -851,7 +852,7 @@ describe('WorkspaceSessionStore · 留存区分组标签', () => {
 
   /** Round 物理文件路径（断言「文件还在」用，是留存价值的最小证据） */
   const roundFileOf = (roundId: string): string =>
-    join(dir, '.memora', 'rounds', `${roundId}.json`);
+    join(resolveProjectDataDir(dir), 'rounds', `${roundId}.json`);
 
   it('① 移入留存是纯改位：会话内容 / Round 文件 / 引用集合一律不变', () => {
     seedThreeTurns(store, roundStore);
@@ -913,8 +914,8 @@ describe('WorkspaceSessionStore · 留存区分组标签', () => {
   });
 
   it('④ 旧档兼容：无 archivedIds 字段的会话文件 → 空集，其余数据照常读取', () => {
-    const sessionsPath = join(dir, '.memora', 'sessions.json');
-    mkdirSync(join(dir, '.memora'), { recursive: true });
+    const sessionsPath = join(resolveProjectDataDir(dir), 'sessions.json');
+    mkdirSync(resolveProjectDataDir(dir), { recursive: true });
     writeFileSync(
       sessionsPath,
       JSON.stringify({
@@ -1047,7 +1048,11 @@ describe('WorkspaceSessionStore · 导航指针（SESSION-RESUME-1）', () => {
     // 直接读磁盘形态（该会话自己的文件），证明是持久化而非内存巧合
     const raw = JSON.parse(
       readFileSync(
-        join(dir, '.memora', 'sessions', `${encodeURIComponent('2026-08-01-old')}.json`),
+        join(
+          resolveProjectDataDir(dir),
+          'sessions',
+          `${encodeURIComponent('2026-08-01-old')}.json`,
+        ),
         'utf8',
       ),
     ) as {
@@ -1055,7 +1060,7 @@ describe('WorkspaceSessionStore · 导航指针（SESSION-RESUME-1）', () => {
     };
     expect(typeof raw.lastActiveAt).toBe('string');
     // 不再有全局共享文件（归档 / 停留都随会话文件走）
-    expect(existsSync(join(dir, '.memora', 'sessions', '_global.json'))).toBe(false);
+    expect(existsSync(join(resolveProjectDataDir(dir), 'sessions', '_global.json'))).toBe(false);
     expect(reopen().getInitialSessionId()).toBe('2026-08-01-old');
   });
 
@@ -1070,9 +1075,9 @@ describe('WorkspaceSessionStore · 导航指针（SESSION-RESUME-1）', () => {
     // 模拟加字段前的旧 workspace（3.x 形态：metas/roundIdsStore 全写在一份 sessions.json，
     // 且没有 lastActiveSessionId）。本用例同时覆盖「旧档迁移后语义不回退」：
     // 迁移只搬会话内容/roundIds，全局态缺字段 ⇒ 空指针 ⇒ 必须退回 updatedAt [0]。
-    mkdirSync(join(dir, '.memora'), { recursive: true });
+    mkdirSync(resolveProjectDataDir(dir), { recursive: true });
     writeFileSync(
-      join(dir, '.memora', 'sessions.json'),
+      join(resolveProjectDataDir(dir), 'sessions.json'),
       JSON.stringify({
         metas: {
           '2026-08-01-old': {
@@ -1135,7 +1140,7 @@ describe('WorkspaceRoundStore.load 索引校正（轮文件在、索引缺）', 
 
   beforeEach(() => {
     dir = makeTempDir('memora-round-index-');
-    roundsDir = join(dir, '.memora', 'rounds');
+    roundsDir = join(resolveProjectDataDir(dir), 'rounds');
     indexPath = join(roundsDir, 'index.json');
   });
 
@@ -1300,7 +1305,7 @@ describe('历史只读闸（save 唯一写通道 / delete 引用即禁删）', (
     // GC / 同步 / 分叉共用 delete：只要仍被引用就拒绝（不靠调用方声明 origin）
     expect(roundStore.delete(r1)).toBe(false);
     expect(roundStore.delete(r2)).toBe(false);
-    expect(existsSync(join(dir, '.memora', 'rounds', `${r1}.json`))).toBe(true);
+    expect(existsSync(join(resolveProjectDataDir(dir), 'rounds', `${r1}.json`))).toBe(true);
     // GC 的候选面同源：全被引用 ⇒ 无可回收
     expect(roundStore.listOrphaned(0)).toEqual([]);
 
@@ -1308,7 +1313,7 @@ describe('历史只读闸（save 唯一写通道 / delete 引用即禁删）', (
     const result = store.truncateFrom('2026-11-06', 'del', r1);
     expect(result.ok).toBe(true);
     expect(result.removedIds).toEqual([r1, r2]);
-    expect(existsSync(join(dir, '.memora', 'rounds', `${r1}.json`))).toBe(false);
+    expect(existsSync(join(resolveProjectDataDir(dir), 'rounds', `${r1}.json`))).toBe(false);
   });
 
   it('④ B 口径边界：共享轮只在其中一个会话是末位 ⇒ 从非末位会话视角改写被拒', () => {
@@ -1376,8 +1381,8 @@ describe('历史只读闸（save 唯一写通道 / delete 引用即禁删）', (
     expect(swept).toEqual([orphanId]);
     expect(roundStore.getById(orphanId)).toBeNull();
     // 盘面：活轮文件消失，回收站出现 {roundId}.{trashAtMs}.json
-    expect(existsSync(join(dir, '.memora', 'rounds', `${orphanId}.json`))).toBe(false);
-    const trashFiles = readdirSync(join(dir, '.memora', 'rounds', '.trash'));
+    expect(existsSync(join(resolveProjectDataDir(dir), 'rounds', `${orphanId}.json`))).toBe(false);
+    const trashFiles = readdirSync(join(resolveProjectDataDir(dir), 'rounds', '.trash'));
     expect(trashFiles.some((name) => name.startsWith(`${orphanId}.`))).toBe(true);
   });
 
@@ -1394,7 +1399,7 @@ describe('历史只读闸（save 唯一写通道 / delete 引用即禁删）', (
     expect(roundStore.getById(r1)?.assistantMessage?.content).toBe('旧正文');
 
     // 另一窗口直接改盘上正文（等价于 appendAssistant 在别进程先落盘）
-    const filePath = join(dir, '.memora', 'rounds', `${r1}.json`);
+    const filePath = join(resolveProjectDataDir(dir), 'rounds', `${r1}.json`);
     const onDisk = roundStore.getById(r1)!;
     writeFileSync(
       filePath,

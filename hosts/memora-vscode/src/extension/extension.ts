@@ -13,7 +13,6 @@
  *   - shared/     extension ↔ webview 消息协议
  */
 import * as vscode from 'vscode';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import type { Agent, ArchiveMode, IRoundStore, IMemoryStorage } from '@zooique/memora';
@@ -21,7 +20,8 @@ import type { Agent, ArchiveMode, IRoundStore, IMemoryStorage } from '@zooique/m
 import { AGENT_CONSTANTS } from '@zooique/memora';
 import { assembleAgent, createVscodeLogger, type AssembleOptions } from './host/assemble.js';
 import { createHostMemoryStorage } from './host/memoryStorage.js';
-import { resolveProjectDataDir } from './host/projectDataDir.js';
+import { resolveNoWorkspaceProjectPath } from './host/projectDataDir.js';
+import { ensureProjectDataDir } from './host/projectDataMigration.js';
 import { WorkspaceSessionStore } from './host/sessionStore.js';
 import { SessionModeStore } from './host/sessionModeStore.js';
 import { readSessionRolePackName } from './host/sessionRolePack.js';
@@ -142,13 +142,14 @@ import type { CustomSearchEngineConfig } from '../shared/protocol.js';
 /**
  * 解析工作区持久化根路径（SSOT，extension 与 assemble 共用同一来源）
  *
- * 取当前工作区文件夹路径；未打开工作区时回退用户主目录（绝对路径），
- * 避免 `join('', '.memora', ...)` 生成相对路径 `.memora/...` 写到错误位置
- * （相对路径基于进程 cwd，VS Code 扩展宿主 cwd 不可控，会导致会话文件写丢）。
+ * 取当前工作区文件夹路径；未打开工作区时回退到用户数据根下的专用空目录 `~/.memora/no-workspace`
+ * （绝对路径；只作伪项目根与 SecurityGuard 信任根——不把整个 home 放行成读写区），
+ * 避免 `join('', ...)` 生成相对路径写到错误位置（相对路径基于进程 cwd，
+ * VS Code 扩展宿主 cwd 不可控，会导致会话文件写丢）。
  */
 function resolveWorkspacePath(): string {
-  // 兜底根同样经数据目录单点取（字面量只许在 projectDataDir.ts；此处行为与旧 join 逐字节相同）
-  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? resolveProjectDataDir(homedir());
+  // 兜底根经 projectDataDir 单点取（字面量只许在 projectDataDir.ts）
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? resolveNoWorkspaceProjectPath();
 }
 
 /**
@@ -562,8 +563,22 @@ export function activate(context: vscode.ExtensionContext): void {
   // 未信任可见提示（状态栏）：文案与显隐判据外置到 host/windowNotices.ts（窗口面 l10n 单点）
   const syncTrustNotice = createTrustNotice(context);
 
-  // 侧边栏视图：对话面板（sessionStore 与 assemble 同路径 .memora/sessions/）
+  // 侧边栏视图：对话面板（sessionStore 与 assemble 共用 projectDataDir 单点 → 用户目录 projects/<键>/）
   const workspacePath = resolveWorkspacePath();
+
+  // 项目运行时数据目录就绪（含旧 `<工作区>/.memora` 运行时条目一次性迁入用户目录）：
+  // 必须在任何存储 load 之前；迁移失败时宁可不激活，也不能带着空的新库继续跑（会遮蔽旧数据）
+  try {
+    ensureProjectDataDir(workspacePath, createVscodeLogger(memoraOutput));
+  } catch (err) {
+    memoraOutput.appendLine(
+      `[Memora] 项目数据目录初始化失败（已中止激活，未改动旧数据）：${err instanceof Error ? err.message : String(err)}`,
+    );
+    void vscode.window.showErrorMessage(
+      vscode.l10n.t('Failed to prepare project data directory. See the Memora output for details.'),
+    );
+    return;
+  }
 
   /**
    * 统一取 Agent 入口（**唯一调用面**，E4 批 2）
@@ -1311,7 +1326,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // 都调同一个 handler——确认形态、清理顺序、reload 时机只有一处定义（实现与说明见
   // `commands/userDataReset.ts`），杜绝两条路径漂移（按钮能清、命令漏 reload 之类）。
   //
-  // 清空范围 = 全部用户级存储；项目级数据（.memora/ 记忆与会话、工作区 settings）一字节不碰。
+  // 清空范围 = 全部用户级存储；项目数据（用户目录 projects/<键>/ 的运行时数据、工作区 .memora/ 配置、工作区 settings）一字节不碰。
   const performUserDataReset = createUserDataResetHandler(
     {
       globalState: context.globalState,

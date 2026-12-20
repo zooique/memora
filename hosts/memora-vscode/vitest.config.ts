@@ -15,6 +15,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/**/__tests__/**/*.test.ts'],
+    setupFiles: ['src/testSetup/memoraHomeIsolation.ts'],
     // 强制颜色，避免跨终端差异（只设 FORCE_COLOR：它与 NO_COLOR 同设时 Node 会为每个 worker
     // 打印一行「NO_COLOR is ignored due to FORCE_COLOR」告警 → 每文件一行重复噪音、淹没真实
     // 告警；且 Node 既定语义就是 FORCE_COLOR 优先，再给 NO_COLOR 属冗余。

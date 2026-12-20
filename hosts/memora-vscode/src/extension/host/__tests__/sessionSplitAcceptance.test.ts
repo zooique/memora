@@ -22,6 +22,7 @@ import { WorkspaceSessionStore } from '../sessionStore.js';
 import { WorkspaceRoundStore } from '../workspaceRoundStore.js';
 // 临时目录统一入口：建目录 + 模块顶层注册清理（禁止裸 mkdtempSync，见 helpers/tmpDir.ts）
 import { makeTempDir } from '../../../__tests__/helpers/tmpDir.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 /** 宿主根（本文件位于 src/extension/host/__tests__ 下） */
 const HOST_ROOT = join(import.meta.dirname, '..', '..', '..', '..');
@@ -39,7 +40,7 @@ function sleep(ms: number): Promise<void> {
 
 /** `.memora` 数据目录（落盘布局的单点推导在 sessionStore 内部，测试只做定位断言） */
 function memoraDir(ws: string): string {
-  return join(ws, '.memora');
+  return resolveProjectDataDir(ws);
 }
 
 /** 单会话文件路径（文件名 = encodeURIComponent(sessionId)，与实现同口径） */

@@ -1,5 +1,9 @@
 /**
- * 只读记忆库 —— 直接只读打开工作区 `.memora/memories.db`（SQLite），检索语义全权委托内核
+ * 只读记忆库 —— 直接只读打开项目运行时数据目录的记忆库（SQLite），检索语义全权委托内核
+ *
+ * 数据目录自 2026-12-20 起是**用户目录下按项目键隔离**的 `<用户数据根>/projects/<键>/`
+ * （ADR-051，与写宿主同一算法，见本包 `projectDataDir.ts`）；旧版位于
+ * `<工作区>/.memora/memories.db`，由新版写宿主在该项目首次打开时迁走。
  *
  * ## SSOT 边界（刻意设计，勿改）
  *
@@ -34,6 +38,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveProjectDataDir } from './projectDataDir.js';
 import {
   createNodeSqliteStorage,
   hasActiveSuperseder,
@@ -43,12 +48,12 @@ import {
   type ReadOnlyMemoryStorage,
 } from '@zooique/memora';
 
-/** 数据目录名（与写宿主同一布局契约：`<工作区>/.memora/`） */
-const DATA_DIR_NAME = '.memora';
 /** 记忆库文件名（写宿主 `memoryStorage.ts` 的同一契约） */
 const MEMORY_DB_FILENAME = 'memories.db';
 /** 旧 JSON 档名（迁移后会被改名为 `memories.json.migrated-<date>`） */
 const LEGACY_JSON_FILENAME = 'memories.json';
+/** 旧版（≤ 宿主 0.16.0）项目内数据目录名——只用于缺失诊断，不参与正常路径 */
+const LEGACY_PROJECT_DIR_NAME = '.memora';
 
 /**
  * 探测结果（诊断用：让「为什么这条记忆查不到」可解释，而非黑箱）。
@@ -80,12 +85,12 @@ export class ReadOnlyFileStore {
   private readonly dbPath: string;
 
   /**
-   * @param workspacePath 工作区根目录（记忆库位于 `<workspacePath>/.memora/memories.db`，
-   *                      由 Memora VS Code 插件创建；本 Store 不建库、不迁移）
+   * @param workspacePath 工作区根目录（记忆库位于用户目录 `projects/<项目键>/memories.db`，
+   *                      由 Memora VS Code 插件创建并维护；本 Store 不建库、不迁移）
    */
   constructor(workspacePath: string) {
     this.workspacePath = workspacePath;
-    this.dbPath = join(workspacePath, DATA_DIR_NAME, MEMORY_DB_FILENAME);
+    this.dbPath = join(resolveProjectDataDir(workspacePath), MEMORY_DB_FILENAME);
   }
 
   /** 记忆库绝对路径（诊断输出用；**勿据此写盘**——本 Store 只读） */
@@ -198,19 +203,38 @@ export class ReadOnlyFileStore {
   }
 
   /**
-   * 把「库不存在」翻译成三态成因——三种情况的用户动作完全不同，混成一句就是废话：
-   *   ① 目录里只有 `memories.json` → 插件仍是旧 JSON 版（未升级 / 未触发迁移）
-   *   ② 目录里有 `memories.json.migrated-*` → 迁移发生过但 db 不在，两侧布局已漂移
-   *   ③ 两者都没有 → 工作区从未被插件打开过
+   * 把「库不存在」翻译成四态成因——四种情况的用户动作完全不同，混成一句就是废话：
+   *   ① 旧版项目内布局里还有库（`<工作区>/.memora/memories.db`）→ 尚未用新版插件打开该项目完成迁移
+   *   ② 数据目录里只有 `memories.json` → 插件仍是旧 JSON 版（未升级 / 未触发迁移）
+   *   ③ 数据目录里有 `memories.json.migrated-*` → 迁移发生过但 db 不在，两侧布局已漂移
+   *   ④ 都没有 → 该工作区从未被新版插件打开过
    * 保留内核的 `FILE_NOT_FOUND` 错误码，只换文案（判据不变，解释更具体）。
    */
   private explainMissing(cause: MemoraError): MemoraError {
-    const dir = join(this.workspacePath, DATA_DIR_NAME);
+    const dir = resolveProjectDataDir(this.workspacePath);
     let entries: string[] = [];
     try {
       entries = existsSync(dir) ? readdirSync(dir) : [];
     } catch {
       // 目录不可读：不外抛——真正的成因仍是「库不存在」，读目录失败只让文案退化为通用版
+    }
+
+    // ① 旧版项目内布局仍有库：新版写宿主首次打开该项目会自动迁移
+    const legacyDir = join(this.workspacePath, LEGACY_PROJECT_DIR_NAME);
+    if (existsSync(join(legacyDir, MEMORY_DB_FILENAME))) {
+      return new MemoraError({
+        title: '记忆库仍在旧版项目内布局，尚未迁移',
+        detail:
+          `在旧位置 ${join(legacyDir, MEMORY_DB_FILENAME)} 找到了记忆库，` +
+          `但新版布局位置 ${this.dbPath} 还不存在。`,
+        suggestions: [
+          '用新版 Memora VS Code 插件打开该工作区一次，插件会自动把运行时数据迁到用户目录',
+          '迁移后旧位置只保留 config.json / skills/ / role-packs/ 等项目级配置',
+        ],
+        category: 'config',
+        errorCode: ToolErrorCode.FILE_NOT_FOUND,
+        cause,
+      });
     }
 
     const hasLegacyJson = entries.includes(LEGACY_JSON_FILENAME);
@@ -226,7 +250,7 @@ export class ReadOnlyFileStore {
           '这通常意味着两侧对数据布局的约定已经漂移（改过目录名或文件名）。',
         suggestions: [
           '确认 Memora VS Code 插件与 memora-mcp 为同一版本线',
-          '检查 .memora/ 下实际存在的库文件名，并向维护者报告该差异',
+          '检查该项目在用户目录 projects/<键>/ 下实际存在的库文件名，并向维护者报告该差异',
         ],
         category: 'config',
         errorCode: ToolErrorCode.FILE_NOT_FOUND,

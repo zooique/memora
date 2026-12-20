@@ -47,6 +47,7 @@ import type { AnswerLanguageInput } from './responseLanguage.js';
 import { createVscodeProjectSearchProvider } from './projectSearchProvider.js';
 import { createHostMemoryStorage } from './memoryStorage.js';
 import { resolveProjectDataDir } from './projectDataDir.js';
+import { ensureProjectDataDir } from './projectDataMigration.js';
 import { WorkspaceSessionStore } from './sessionStore.js';
 import { vscodeTracer } from './tracer.js';
 import { startMcpServers } from './mcp/runtime.js';
@@ -547,6 +548,11 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
   // 同一 logger 同时交给记忆存储接线（迁移摘要等经它上报，避免迁移结果无痕）
   const logger = outputChannel ? createVscodeLogger(outputChannel) : undefined;
   if (logger) setLogger(logger);
+
+  // 0. 项目运行时数据目录就绪（含旧 `<工作区>/.memora` 运行时条目迁入用户目录，幂等）：
+  //    必须先于任何存储构造——独立装配（演示区 / 测试）不经 extension 激活也能完成迁移；
+  //    失败直接抛出（宁可不装配，也不带着空的新库遮蔽旧数据）
+  ensureProjectDataDir(projectPath, logger);
 
   // 1. 创建 LLM Provider（宿主注入；优先配置面板的激活 Provider，回退环境变量）
   //    图片解析器随 Provider 注入：内核 formatMessages 同步查表，宿主零 IO 暴露给内核

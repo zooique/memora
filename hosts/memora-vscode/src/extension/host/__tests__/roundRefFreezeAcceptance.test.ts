@@ -34,6 +34,7 @@ import {
 } from '@zooique/memora';
 import { WorkspaceSessionStore } from '../sessionStore.js';
 import { WorkspaceRoundStore } from '../workspaceRoundStore.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 // 宿主持久层间接依赖 vscode；本用例只走文件落盘链路，不需要真实 VS Code 运行时
 vi.mock('vscode', () => ({
@@ -122,7 +123,7 @@ describe('验收：轮次文件不含引用状态 / 引用真源 = 会话 roundI
 
   /** rounds 目录快照：文件名 → sha256（含 index.json；`.trash/` 是目录，不在 *.json 文件清单内） */
   function snapshotRounds(): Map<string, string> {
-    const roundsDir = join(ws, '.memora', 'rounds');
+    const roundsDir = join(resolveProjectDataDir(ws), 'rounds');
     const names = readdirSync(roundsDir)
       .filter((n) => n.endsWith('.json') && statSync(join(roundsDir, n)).isFile())
       .sort();
@@ -241,7 +242,7 @@ describe('验收：轮次文件不含引用状态 / 引用真源 = 会话 roundI
     // 本用例是「删字段不会读挂」的**实测证据**（不是对注释的转述）。
     const legacyWs = mkdtempSync(join(tmpdir(), 'memora-legacy-refcount-'));
     try {
-      const roundsDir = join(legacyWs, '.memora', 'rounds');
+      const roundsDir = join(resolveProjectDataDir(legacyWs), 'rounds');
       mkdirSync(roundsDir, { recursive: true });
       const ts = '2026-11-01T00:00:00.000Z';
       // 旧档轮文件：refCount 是被删字段，旧数据里真实存在
@@ -321,7 +322,7 @@ describe('验收：轮次文件不含引用状态 / 引用真源 = 会话 roundI
     // 若写侧不剥未知键，旧档里的 refCount 会被原样带回盘上（文件头「不回写」承诺落空）。
     const ws3 = mkdtempSync(join(tmpdir(), 'memora-legacy-rewrite-'));
     try {
-      const roundsDir = join(ws3, '.memora', 'rounds');
+      const roundsDir = join(resolveProjectDataDir(ws3), 'rounds');
       mkdirSync(roundsDir, { recursive: true });
       const ts = '2026-11-01T00:00:00.000Z';
       writeFileSync(

@@ -57,6 +57,7 @@ description: Memora 关键决策年轮
 | [ADR-048](./ADR-048-stop-is-absolute.md) | 停止是唯一硬出口：按 controller 判定（不信任 streaming 标记）+ 无相位不静默（归位 + 明确告知）+ 3s 看门狗强制收场 + 强制收场后流尾去重；用户中断不再误报超时 | ✅ 已落地 | 前端 |
 | [ADR-049](./ADR-049-status-entry-on-context-ring.md) | 状态入口迁到上下文占用环：环可见时它是唯一入口（透明命中面 + 角标 +N/未读点），chip 退为兜底；hover=占用明细、click=状态抽屉分工写进 hover 卡片提示行；角标不染环色；折叠轴与判据不变 | ✅ 已落地 | 前端 |
 | [ADR-050](./ADR-050-ask-dock-inline-with-composer.md) | 提问区与输入卡同体：`#askDock` 进 `#inputWrap` 内部（无自有盒子，一条分隔线）、提交只走输入框发送键、选项=预填（消掉 chosenOption 平行状态）、× 按题退场、多题才有极窄的「提交已答」收尾 | ✅ 已落地 | 前端 |
+| [ADR-051](./ADR-051-runtime-data-in-user-dir.md) | 运行时数据迁至用户目录 `<根>/projects/<项目键>/`：项目 `.memora` 只留配置与资产；项目键 = 规范路径摘要；旧数据 staging→改名→meta→删旧一次性迁移；内核 `memoraDir` = 注入的 `dataDir`；MCP 同算法跟随 | ✅ 已落地 | 架构/宿主 |
 
 ### 插件宿主（VC 系列）
 

@@ -19,6 +19,7 @@ import type { Round } from '@zooique/memora';
 import { makeTempDir } from '../../../__tests__/helpers/tmpDir.js';
 import { WorkspaceSessionStore } from '../sessionStore.js';
 import { WorkspaceRoundStore } from '../workspaceRoundStore.js';
+import { resolveProjectDataDir } from '../projectDataDir.js';
 
 /** 造一轮最小可用的问答闭环 */
 function makeRound(id: string, at: string): Round {
@@ -34,7 +35,7 @@ function makeRound(id: string, at: string): Round {
 
 /** 会话目录（`.memora/sessions`）——与 store 内部同一推导（唯一计算点 = projectDataDir） */
 function sessionsDirOf(workspacePath: string): string {
-  return join(workspacePath, '.memora', 'sessions');
+  return join(resolveProjectDataDir(workspacePath), 'sessions');
 }
 
 describe('referencedIds 现场扫盘（跨进程）', () => {
