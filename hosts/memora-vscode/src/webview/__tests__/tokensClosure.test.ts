@@ -767,7 +767,14 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     //             padding-top 同源）+1 ⇒ 27；机械实测 count-token-refs.mjs 同步，不造新令牌。
     //             2026-11-27 远程控制页连接串块 max-height 引 var(--dim-lg)（同「长输入折叠」
     //             既有语义位）+1 ⇒ 28；不新造尺寸令牌，机械实测同步。
-    'dim-': 28,
+    //             2026-12-20 SETTINGS-WIDE-1：配置弹窗宽度上限改引新令牌 --settings-col-w
+    //             （其定义在 tokens.ts 内由 --dim-3xl 派生，定义层不计入本族消费）⇒ -1 ⇒ 27；
+    //             弹窗与页面内容列从此同源，改列宽只动令牌一处。机械实测同步。
+    'dim-': 27,
+    // 新族登记（SETTINGS-WIDE-1）：设置面板内容列宽的唯一令牌，两个消费点——
+    // settingsStyles 的 .tab-panel（max-width）+ configStyles 的 .modal（min 的封顶项）。
+    // 页面列宽与弹窗上限同源是本条的判据（不许各自写一份 720）。
+    'settings-': 2,
   } as const;
 
   for (const family of Object.keys(EXPECTED) as (keyof typeof EXPECTED)[]) {

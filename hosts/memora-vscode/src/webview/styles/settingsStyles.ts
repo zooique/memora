@@ -33,6 +33,13 @@ export const settingsStyles = `
     background: var(--surface-page, #1e1e1e);
   }
 
+  /* 设置页内容列（SETTINGS-WIDE-1 · 2026-12-20）：设置面板改驻编辑器标签页后宽度富裕，
+   * 但「拉满」在宽区是反向的伤——卡片/输入横跨 1500px、标签与它的输入隔半个屏幕、长帮助
+   * 文案一行 60+ 字。故整页收一条阅读列宽并居中；列宽与配置弹窗同引一个令牌（弹窗与内容列
+   * 等宽）。max-width 只封顶不撑宽：面板被拖到极窄时自然回落 100%，不设 min-width ⇒
+   * 永不产生横向滚动（narrowWidthGuard 的判据同源）。 */
+  .tab-panel { max-width: var(--settings-col-w); margin-inline: auto; }
+
   /* ============ Components：全局通知 toast（settingsPanel→notice · UI-TOAST-1 三面收口） ============ */
   .settings-toast {
     position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
@@ -52,15 +59,20 @@ export const settingsStyles = `
   .settings-toast.error { background: var(--feedback-error-toast-bg); color: var(--text-error, #f14c4c); border-color: var(--feedback-error-toast-border); }
 
   /* ============ Components：选项卡栏 ============ */
+  /* 页签贴内容宽（SETTINGS-WIDE-1）：flex:1 是侧栏时代的「挤得下就均分」，在编辑器区会把
+   * 9 个页签拉成 9 个 ~170px 大按钮、离内容列左右不一。改贴内容 + 允许换行（面板拖窄时折行
+   * 而不是横向溢出），并以居中与下方内容列对齐。 */
   .tabs {
     display: flex;
     gap: var(--sp-1, 4px);
     padding: var(--sp-2, 6px) var(--sp-3, 8px);
     border-bottom: var(--line-solid);
     background: var(--surface-sidebar);
+    flex-wrap: wrap;
+    justify-content: center;
   }
   .tab-btn {
-    flex: 1;
+    flex: 0 0 auto;
     padding: var(--sp-2, 6px) var(--sp-3, 8px);
     font-size: var(--font-md, 12px);
     color: var(--text-secondary, #9aa0a6);

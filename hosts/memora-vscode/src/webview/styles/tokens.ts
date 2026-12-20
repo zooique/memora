@@ -390,6 +390,16 @@ export const tokens = `
     --history-menu-max-w: 400px;
     --history-menu-max-h: 480px;
 
+    /* 设置面板内容列宽（SETTINGS-WIDE-1 · 2026-12-20）：设置自 L3 起驻留编辑器标签页
+     * （WebviewPanel，settingsPanel.open()），可视宽不再是侧栏 sash 的 280~380，而是
+     * 900~2000 的编辑器区。侧栏时代的两类写法在宽区都会变形：固定单档封顶把 11 字段
+     * 弹窗挤成窄条，width:100% 则让卡片/输入横跨整屏。故「页面内容列」与「弹窗上限」
+     * 同引本值 —— 弹窗与内容列等宽，只需改这一处。
+     * 取值 = --dim-3xl(360) × 2 ⇒ 720（不造并列裸值 / 新刻度）；窄区兜底由消费处承担
+     * （弹窗 min(…, calc(100vw - --sp-8))；.tab-panel 的 max-width 只封顶不撑宽），
+     * 不设 min-width ⇒ 面板拖到极窄也不产生横向滚动。 */
+    --settings-col-w: calc(var(--dim-3xl) * 2);
+
     /* === L1 基础令牌：动画/过渡时长刻度（全库唯一动画时长源，chatStyles 引用） === */
     --dur-fast: 120ms;        /* 快速过渡（hover / 瞬时反馈） */
     --dur-base: 150ms;       /* 常规过渡（颜色 / 边框 / 位移） */

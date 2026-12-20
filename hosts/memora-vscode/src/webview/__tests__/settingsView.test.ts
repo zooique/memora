@@ -679,21 +679,44 @@ describe('settingsView 全局通知 toast（settingsPanel→notice 断链补全�
     expect(html).toMatch(/<form id="cfgForm">[\s\S]*<div class="modal-actions">/);
   });
 
-  it('SETTINGS-WIDE-1：弹窗上限不再锁侧栏时代的 360，且必须带视口兜底', () => {
+  it('SETTINGS-WIDE-1：弹窗上限与页面内容列同引一令牌，且必须带视口兜底', () => {
     const config = readFileSync(join(__dirname, '..', 'styles', 'configStyles.ts'), 'utf8');
     const start = config.indexOf('#config-root .modal {');
     expect(start, '样式块 #config-root .modal 未找到（选择器改名？同步本断言）').toBeGreaterThan(
       -1,
     );
     const modal = config.slice(start, config.indexOf('}', start));
-    // ① 上限是「刻度派生」而非固定档：--dim-3xl × 2，宽区不再压成窄条
-    expect(modal).toMatch(/max-width:\s*min\(calc\(var\(--dim-3xl\)\s*\*\s*2\)/);
-    // ② 视口兜底必须同处声明（面板可被拖到极窄，固定上限会超出视口）
-    expect(modal).toMatch(/calc\(100vw\s*-\s*var\(--sp-8\)\)/);
-    // ③ 反向断言：退回单档固定封顶（本处历史写法 = 侧栏时代取值）即红
+    // ① 上限引共享令牌（与页面内容列同值 ⇒ 改一处即同步，不会出现「弹窗比内容列宽」）
+    expect(modal).toMatch(
+      /max-width:\s*min\(var\(--settings-col-w\),\s*calc\(100vw\s*-\s*var\(--sp-8\)\)\)/,
+    );
+    // ② 反向断言：退回单档固定封顶（本处历史写法 = 侧栏时代取值）或无兜底的单令牌即红
     expect(modal).not.toMatch(/max-width:\s*var\(--dim-3xl\);/);
-    // ④ 窄区行为不变：width:90% 仍在，max-width 只封顶不撑宽
+    expect(modal).not.toMatch(/max-width:\s*var\(--settings-col-w\);/);
+    // ③ 窄区行为不变：width:90% 仍在，max-width 只封顶不撑宽
     expect(modal).toMatch(/width:\s*90%/);
+  });
+
+  it('SETTINGS-WIDE-1：页面内容列收列宽并居中，页签不再等宽拉满', () => {
+    const styles = readFileSync(join(__dirname, '..', 'styles', 'settingsStyles.ts'), 'utf8');
+    const rule = (selector: string): string => {
+      const at = styles.indexOf(`${selector} {`);
+      expect(at, `样式块 ${selector} 未找到（选择器改名？同步本断言）`).toBeGreaterThan(-1);
+      return styles.slice(at, styles.indexOf('}', at));
+    };
+    // ① 内容列：max-width 引共享令牌 + 居中；不设 min-width（拖极窄时回落 100%，不溢出）
+    const panel = rule('.tab-panel');
+    expect(panel).toContain('max-width: var(--settings-col-w)');
+    expect(panel).toContain('margin-inline: auto');
+    expect(panel).not.toContain('min-width');
+    // ② 页签贴内容（侧栏时代的 flex:1 会在宽区拉成 9 个 ~170px 大按钮）
+    const btn = rule('.tab-btn');
+    expect(btn).toContain('flex: 0 0 auto');
+    expect(btn).not.toMatch(/flex:\s*1;/);
+    // ③ 页签行允许换行（拖窄时折行而非横向溢出），并居中与内容列对齐
+    const tabs = rule('.tabs');
+    expect(tabs).toContain('flex-wrap: wrap');
+    expect(tabs).toContain('justify-content: center');
   });
 });
 
