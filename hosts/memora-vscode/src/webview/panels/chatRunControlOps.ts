@@ -249,22 +249,31 @@ function armStopWatchdog(
   deps: ChatRunControlOpsDeps,
 ): void {
   if (runtime.stopWatchdog) clearTimeout(runtime.stopWatchdog);
+  // 只认「武装时那一条流」：停止后 3s 内用户可能已经起了新的一轮（排队 auto-drain 就会），
+  // 只判 streaming 会把新流当成卡死的老流强杀——那是比卡住更坏的伤
+  const armed = runtime.abortController;
   const timer = setTimeout(() => {
     runtime.stopWatchdog = undefined;
-    if (!runtime.streaming) return; // 已自行收场：不留痕、不重复收
-    // 强制收场：可见面归位 + 运行态复位（实现口径单点 = stuckFlowSettle，本处只给投递端口）
-    settleStuckFlow(
-      runtime,
-      {
-        interrupted: (roundId) => deps.post({ type: 'interrupted', roundId }, targetId),
-        done: () => deps.post({ type: 'status', state: 'done' }, targetId),
-        turnUpdate: () => deps.postTurnUpdate(targetId),
-        refreshActivity: () => deps.refreshActivity?.(),
-        notice: (message) => deps.post({ type: 'notice', level: 'error', message }, targetId),
-      },
-      vscode.l10n.t('Force-stopped: the model did not respond to the stop request'),
-      targetId,
-    );
+    if (!runtime.streaming || runtime.abortController !== armed) return;
+    // 待答提问必须先放弃，再收场：否则宿主侧 pending 镜像不清，用户下一条输入会被路由成
+    // 「回答一个已死的提问」（ADR-044 决策 3 记过的坑），这是强制收场最容易留下的暗伤
+    const abandon = (): void => {
+      settleStuckFlow(
+        runtime,
+        {
+          interrupted: (roundId) => deps.post({ type: 'interrupted', roundId }, targetId),
+          done: () => deps.post({ type: 'status', state: 'done' }, targetId),
+          turnUpdate: () => deps.postTurnUpdate(targetId),
+          refreshActivity: () => deps.refreshActivity?.(),
+          notice: (message) => deps.post({ type: 'notice', level: 'error', message }, targetId),
+        },
+        vscode.l10n.t('Force-stopped: the model did not respond to the stop request'),
+        targetId,
+      );
+    };
+    void Promise.resolve(deps.askFor(targetId).abandonOnStop())
+      .catch((err: unknown) => logger.warn({ targetId, err }, 'stop watchdog: abandon failed'))
+      .finally(abandon);
   }, STOP_WATCHDOG_MS);
   // 宿主进程不该被看门狗吊住退出（Node Timers；无 unref 的环境忽略）
   (timer as unknown as { unref?: () => void }).unref?.();
@@ -382,9 +391,30 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
           pauseSettled = true;
           return true;
         }
-        // ③ 既没有活流、也不是 paused：过去这里 `return false` 且零投递——界面一个像素
-        //    都不动，用户只能反复点。「霸道停止」的语义是：无论有没有活可停，点下去都必须
-        //    得到确定的回执。这里先归位（帧幂等：相位真源重算 + 骨架回 done），再如实告知。
+        // ③ 既没有活流、也不是 paused。两种子情形，都必须给确定回执：
+        //    a) 还挂着待答提问（强制收场后、或相位标记异常）——先弃题再收场，否则宿主 pending
+        //       镜像不清，下一条输入会被当成「回答一个已死的提问」（ADR-044 决策 3 的坑）；
+        //    b) 真的什么都没有——归位（帧幂等）+ 如实告知，不允许零投递。
+        const pendingAsk = ask.pendingQuestions().length;
+        if (pendingAsk > 0) {
+          const roundId = deps.getAgent(targetId)?.currentRoundId();
+          const checkpointDiscarded = await ask.abandonOnStop();
+          if (roundId) deps.post({ type: 'interrupted', roundId }, targetId);
+          deps.post({ type: 'status', state: 'done' }, targetId);
+          deps.postTurnUpdate(targetId);
+          if (!checkpointDiscarded) {
+            deps.post(
+              {
+                type: 'notice',
+                level: 'info',
+                message: vscode.l10n.t('Stopped; pending questions were abandoned'),
+              },
+              targetId,
+            );
+          }
+          logger.info({ targetId, pendingAsk }, 'handleStop no phase: abandoned pending ask');
+          return true;
+        }
         deps.post({ type: 'status', state: 'done' }, targetId);
         deps.postTurnUpdate(targetId);
         deps.post(

@@ -1155,6 +1155,7 @@
   "Mark this memory as useless and move it to the recycle bin? You can restore it at any time in memory management.": "",
   "Stopped; the pause checkpoint has been cleared": "",
   "Nothing is running now; nothing to stop": "",
+  "Stopped; pending questions were abandoned": "",
   "Force-stopped: the model did not respond to the stop request": "",
   "Pause request canceled; the run continues": "",
   "Pause requested; it takes effect after the current step": "",

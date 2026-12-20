@@ -20,9 +20,10 @@
 1. **入口判据放宽到"界面认为在跑"**（webview）：`!is-asking && (loading ∨ (thinking|paused ∧ 空输入))` → 发 `stop`。保留两条既有能力：作答期按钮仍是「记录/提交」；有文字时点击仍是插话 / 带补充续跑（宿主按相位路由）。
 2. **宿主按 controller 判定，不按标记**：controller 存在就 abort（同时武装看门狗）；标记在而 controller 丢 → 直接交看门狗。paused 分支不变（abandon 检查点）。
 3. **无相位不静默**：先投幂等归位帧（`status:done` + `turn_update`），再投一条 info「当前没有正在运行的任务」，`handleStop` 仍返回 false（不谎报停到了活，远程桥语义不变）。
-4. **看门狗**：abort 后 3s（`STOP_WATCHDOG_MS`）内核仍未收场 → 面板 `forceSettleStuckFlow` 强制收场：清 `streaming / abortController / liveBuffer`、投 `interrupted`（有轮则带 roundId）+ `status:done` + `turn_update`，再投一条 error「强制停止：模型没有响应停止请求」。
-5. **不重复收场**：被强制收场的 controller 记入 `_forceSettled`（WeakSet）。真流之后才退出时，流尾认出身份，只补数据面（checkpoint / 托管收场），跳过 `finishFlowPresentation` —— 同一轮不会出现两条「已停止」，也不会二次 finalize。
+4. **看门狗**：abort 后 3s（`STOP_WATCHDOG_MS`）内核仍未收场 → 强制收场：清 `streaming / abortController / liveBuffer`、投 `interrupted`（有轮则带 roundId）+ `status:done` + `turn_update`，再投一条 error「强制停止：模型没有响应停止请求」。两条前置判据：①**只认武装时那一条 controller**（停止后 3s 内用户可能已起新的一轮，只判 `streaming` 会把新流当老流强杀）；②**先放弃待答提问再收场**（否则宿主 pending 镜像不清，下一条输入会被路由成「回答一个已死的提问」，ADR-044 决策 3 记过的坑）。
+5. **不重复收场**：被强制收场的 controller 记在 `runtime.forceSettledController`（身份比对，只写不清——新一轮身份不同自然不命中）。真流之后才退出时，流尾认出身份，只补数据面（checkpoint / 托管收场），跳过 `finishFlowPresentation` —— 同一轮不会出现两条「已停止」，也不会二次 finalize。
 6. **错误归因修正**（内核）：`isAbortError(e) && opts.signal?.aborted` 先于超时分支判掉，报「LLM 请求已停止」，不再把用户的操作报成「LLM 请求超时」。
+7. **无相位但挂题也算停到**：既没有活流、也不是 paused，但宿主侧还有待答提问时，走「弃题 + interrupted + done」，返回 true——这种状态本身就是强制收场或半收场留下的残相，不能回一句「没有在运行」。真正什么都没有才返回 false，并给一条 info 回执。
 
 ## 理由
 
@@ -46,7 +47,17 @@
 - `sessionRuntime.ts` 新增 `stopWatchdog`；`chatPanel.ts` 新增 `_forceSettled` / `forceSettleStuckFlow`，`consumeFlow` 的 finally 拆看门狗、流尾跳过重复展示。
 - `chatView.ts` send 点击判据放宽（保留作答期与"有文字"两条既有语义）。
 - 内核 `openaiCompatible.ts`：用户中断不再报成超时。
-- 测试：`chatRunControlOps.test.ts` 新增看门狗 2 例 + 无相位回执断言；`chatView.test.ts` 566/566 不改一条用例。
+- 测试：`chatRunControlOps.test.ts` 新增看门狗 3 例（到点收场 / 已自行收场不误收 / 新流不被误杀）+ 无相位两例（普通回执 / 挂题弃题）；`chatView.test.ts` 566/566 不改一条用例。
+
+## 自查补漏（同一轮，SSOT 与不带伤复核）
+
+落地后按「SSOT 自然生长 + 不带伤」复查，实找到三处自伤，已修并各补一例：
+
+| 缺陷 | 伤在哪 | 修法 |
+| --- | --- | --- |
+| 看门狗只判 `streaming` | 停止后 3s 内起新的一轮（排队 auto-drain 就会），旧定时器会把新流强杀 | 记下武装时的 controller，触发时要求身份相同 |
+| 强制收场不清宿主侧提问镜像 | 下一条输入被路由成「回答已死的提问」，且 dock 留在屏上 | 收场前 `abandonOnStop()`，再发收场帧 |
+| 无相位分支不看待答提问 | 强制收场残留的挂题状态只回一句「没有在运行」，题还挂着 | 挂题时走「弃题 + interrupted + done」，返回 true |
 
 ## 仍未覆盖（如实记）
 

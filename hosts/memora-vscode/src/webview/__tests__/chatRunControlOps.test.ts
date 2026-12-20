@@ -167,6 +167,19 @@ describe('handleStop — 指定会话', () => {
     expect(calls.stopped).toHaveBeenCalledWith(expect.anything(), 'round-2', CURRENT);
   });
 
+  it('没有流但挂着待答提问 → 弃题收场（不留「回答死提问」的相位）', async () => {
+    const abandon = vi.fn(async () => true);
+    const { ops, calls } = makeOps({
+      askFor: () => ({ pendingQuestions: () => [{}], abandonOnStop: abandon }),
+      getAgent: () => fakeAgent('done', 'round-9'),
+    });
+    await expect(ops.handleStop(CURRENT)).resolves.toBe(true);
+    expect(abandon).toHaveBeenCalledTimes(1);
+    expect(calls.post).toHaveBeenCalledWith({ type: 'interrupted', roundId: 'round-9' }, CURRENT);
+    expect(calls.post).toHaveBeenCalledWith({ type: 'status', state: 'done' }, CURRENT);
+    expect(calls.turnUpdate).toHaveBeenCalledWith(CURRENT);
+  });
+
   it('没有流、也不是暂停 → stopped=false，但必须给出可见回执（STOP-HARD-1）', async () => {
     const { ops, calls } = makeOps({ getAgent: () => fakeAgent('done') });
     await expect(ops.handleStop(BACKGROUND)).resolves.toBe(false);
@@ -199,6 +212,9 @@ describe('handleStop — 看门狗（STOP-HARD-1）', () => {
       vi.advanceTimersByTime(STOP_WATCHDOG_MS - 1);
       expect(runtime.streaming).toBe(true);
       vi.advanceTimersByTime(1);
+      // 到点：先弃题（异步）再收场，等微任务链跑完
+      await Promise.resolve();
+      await Promise.resolve();
       // 到点：运行态复位 + 可见面归位（interrupted 缺轮 id 时不发）+ 留痕
       expect(runtime.streaming).toBe(false);
       expect(runtime.abortController).toBeUndefined();
@@ -228,6 +244,28 @@ describe('handleStop — 看门狗（STOP-HARD-1）', () => {
       runtime.streaming = false;
       vi.advanceTimersByTime(STOP_WATCHDOG_MS);
       expect(calls.refreshActivity).not.toHaveBeenCalled();
+      expect(calls.post).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('停止后 3s 内起了新的一轮：看门狗不得误杀新流', async () => {
+    vi.useFakeTimers();
+    try {
+      const stoppedFlow = new AbortController();
+      const runtime = {
+        streaming: true,
+        abortController: stoppedFlow as AbortController | undefined,
+      };
+      const { ops, calls } = makeOps({ runtimeFor: () => runtime });
+      await ops.handleStop();
+      // 用户在 3s 内发了下一条：新的一轮接管 controller（排队 auto-drain 同样走这条）
+      const newFlow = new AbortController();
+      runtime.abortController = newFlow;
+      vi.advanceTimersByTime(STOP_WATCHDOG_MS);
+      expect(runtime.streaming).toBe(true);
+      expect(runtime.abortController).toBe(newFlow);
       expect(calls.post).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
