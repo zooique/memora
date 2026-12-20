@@ -7198,6 +7198,23 @@ describe('chatView 提问区（ASK-DOCK-2 同体卡：与输入框同一张卡�
     expect(composer().placeholder).toBe('Pick an option above, or write your own answer');
   });
 
+  it('ASK-PLACEHOLDER-TONE-1：只能点选的题，占位是引导口吻、且仍锁输入', () => {
+    mountChatView();
+    meta();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '选哪个？', options: ['A', 'B'], allowCustom: false }],
+    });
+    // 引导（该做什么）而不是限制（你不能做什么）：同一句在两处说话对象不同，
+    // 占位不得回流到拒收提示那条 key
+    expect(composer().placeholder).toBe('Pick one of the options above to answer');
+    expect(composer().placeholder).not.toContain('This question is answered by');
+    // 语气改了，闸不能松：仍只读、仍锁 0 字上限
+    expect(composer().readOnly).toBe(true);
+    expect(composer().maxLength).toBe(0);
+  });
+
   it('多问：页签切换时草稿随人走，逐题提交按提问顺序回传', () => {
     const { postMessage } = mountChatView();
     meta();

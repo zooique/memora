@@ -65,7 +65,11 @@ export function createComposerStateView(deps: ComposerStateViewDeps): ComposerSt
   function placeholderText(): string {
     if (ask) {
       // 占位说的是「在这写什么」，不是「这个 UI 怎么用」——动词与真实手势（回车提交）一致
-      if (!ask.allowsCustom) return l10n.t('This question is answered by picking an option above');
+      // 只能点选的题：占位是**引导**（告诉人该做什么），不是**限制**（宣告你不能做什么）。
+      // 故意不复用 `This question is answered by picking an option above`——那句是
+      // chatView 拒收提示的口吻（解释「你打的字为什么没进去」），同一句在两处说话对象不同，
+      // 合并会让占位又变成一句「你不能打字」的免责声明。
+      if (!ask.allowsCustom) return l10n.t('Pick one of the options above to answer');
       // 有选项时先说明「上面那些点一下即可」：不写这句，用户会把输入框读成唯一作答入口，
       // 点完选项还会以为「它把字塞进来了、是不是我得再确认一次」。
       if (ask.hasOptions)
