@@ -16,6 +16,7 @@ import {
 import { toError } from '@/utils/toError.js';
 import { logger } from '@/logging/logger.js';
 import { mergeAbortSignals } from '@/llm/abortSignal.js';
+import { resolveLlmFetch } from '@/llm/hostFetch.js';
 
 export interface OpenAICompatibleConfig {
   baseUrl: string;
@@ -138,7 +139,9 @@ export class OpenAICompatibleProvider extends LlmProvider {
 
     let response: Response;
     try {
-      response = await fetch(url, {
+      // 不直接用全局 fetch：扩展宿主会把它换成代理感知的补丁版，该补丁实测会永久挂住
+      // （见 hostFetch.ts / ADR-048）。宿主暴露了原始实现就直连原始实现。
+      response = await resolveLlmFetch()(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

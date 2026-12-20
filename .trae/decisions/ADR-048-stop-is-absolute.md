@@ -46,7 +46,7 @@
 - `chatRunControlOps.ts`：`handleStop` 分支①判定改 controller、新增看门狗武装、无相位分支改为归位 + 告知；导出 `STOP_WATCHDOG_MS`；deps 新增 `forceSettleStuckFlow`。
 - `sessionRuntime.ts` 新增 `stopWatchdog`；`chatPanel.ts` 新增 `_forceSettled` / `forceSettleStuckFlow`，`consumeFlow` 的 finally 拆看门狗、流尾跳过重复展示。
 - `chatView.ts` send 点击判据放宽（保留作答期与"有文字"两条既有语义）。
-- 内核 `openaiCompatible.ts`：用户中断不再报成超时。
+- 内核 `openaiCompatible.ts`：用户中断不再报成超时；发请求改经 `resolveLlmFetch()`（`src/llm/hostFetch.ts`），宿主替换过全局 fetch 时直连原始实现。
 - 测试：`chatRunControlOps.test.ts` 新增看门狗 3 例（到点收场 / 已自行收场不误收 / 新流不被误杀）+ 无相位两例（普通回执 / 挂题弃题）；`chatView.test.ts` 566/566 不改一条用例。
 
 ## 自查补漏（同一轮，SSOT 与不带伤复核）
@@ -59,10 +59,24 @@
 | 强制收场不清宿主侧提问镜像 | 下一条输入被路由成「回答已死的提问」，且 dock 留在屏上 | 收场前 `abandonOnStop()`，再发收场帧 |
 | 无相位分支不看待答提问 | 强制收场残留的挂题状态只回一句「没有在运行」，题还挂着 | 挂题时走「弃题 + interrupted + done」，返回 true |
 
+## 追加：传输层不能信任宿主全局 fetch（同日真机取证）
+
+停止能"一锤定音"的前提是 **abort 真的能落到一次请求上**。2026-12-20 的真机卡死证明这个前提会被传输层偷走：
+
+- VS Code 在扩展宿主启动时把 `globalThis.fetch` 替换为代理感知的补丁版（`extensionHostProcess.js`：`__vscodePatchedFetch`，原实现留在 `globalThis.__vscodeOriginalFetch`），是否走 electron 网络由 `http.electronFetch` 决定。
+- 在 EDH（扩展开发宿主）那条运行路径上，该补丁**永久挂住**：同一进程裸探针 `fetch("http://127.0.0.1:8792/v1/models")` 6s 不返回，`__vscodeOriginalFetch` 25ms 返回 401；`AbortController` 4–6s 也不生效。
+- 后果链条：界面停在「调用模型中…」→ 120s 内核超时不触发（没有异常可抛）→ 用户点停止，宿主确实 abort 了，但内核停在不可中断的 await 里 → 只有 180s 的 `chat()` 锁超时能放锁，生成器仍挂着，紧接着输入撞「对话繁忙」。
+- 伪解已排除：`http.electronFetch` 只在 `extensionHostProcess.js` 里被**读取**，`out/` 全树没有它的 schema 注册；`http.proxySupport: "off"` 亦无效。11:53 一次"改了就通"是巧合，12:05 换 exthost 后同配置又挂。
+
+**决策**：内核取 fetch 实现时优先用宿主保留的原始实现，否则回落全局（`src/llm/hostFetch.ts` 的 `resolveLlmFetch()`；`openaiCompatible.ts` 用它发请求）。理由：补丁版是宿主的策略层，不是数据面的必需品；原始 undici 直连在本机实测可用。
+
+**仍未解释**：同一 VS Code（1.151.1 / `5333c1dd67`）下，普通窗口的 exthost 能用补丁版 fetch 跑完整轮、EDH 窗口全挂。`resolveLlmFetch()` 绕开的是现象，不是差异机制——需另行取证（候选：EDH 的宿主启动参数下 `mainThreadHttp` 代理解析 RPC 不应答）。
+
 ## 仍未覆盖（如实记）
 
 - **宿主进程本身失联**（扩展崩溃 / webview 与宿主断链）：点停止连消息都发不出去，任何宿主侧兜底都无效。属连接层问题，不在本 ADR 内。
 - **暂停按钮**（描边方块）语义未改：仍是"当前步骤完成后暂停"，等待首字节期间无边界，只在活动条提示。要不要也改成硬暂停，需另拍板。
+- **同步/不可中断的阻塞**：内核若停在真正的同步长任务上，abort 与看门狗都只能收场界面，唤不回线程。本轮只解决了 fetch 这一条可复现的阻塞路径。
 
 ## 何时回顾
 
