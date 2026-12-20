@@ -1081,6 +1081,8 @@
   "This question is answered by picking an option above": "本题只能点选上方选项作答",
   "Answer question {0} of {1} — Enter to send": "正在答第 {0} / {1} 题——回车提交",
   "Type your answer, Enter to send": "输入你的回答，回车提交",
+  "Pick an option above, or write your own answer": "点选上方选项，或直接写你自己的答案",
+  "Answer question {0} of {1} — pick an option above, or write your own": "正在答第 {0} / {1} 题——点选上方选项，或直接写你自己的答案",
   "Skip and stop": "跳过并停止",
   "Submit answered": "提交已答",
   "Submit the answers you have and mark the rest unanswered": "先交已答的题，其余记为未回答",

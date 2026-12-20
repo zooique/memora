@@ -15,6 +15,7 @@
  *    本域**不建提交按钮**——同一动作两个入口，用户会问「点哪个」。
  * 3. 选项 = 预填：点选项把标签写进输入框（可改再发），不是平行的「已选中」状态。
  *    单源：答案真源永远是输入框里的文本，本域只按题暂存草稿（多题切页签用）。
+ *    再点同一条 = 撤销（draft 清空）；「这是选的、不是你打的」由 `isPicked()` 交给调用方上标记。
  * 4. 按题退场：`×` 关的是这道题（tooltip 明写「跳过并停止本轮」）——同一时刻只有一题时，
  *    两者同义；多题批次下它仍等于放弃整批（内核按位回填，不做部分提交）。
  *
@@ -42,6 +43,8 @@ export interface AskFocusState {
   question: string;
   /** 当前题是否接受自由输入（无选项恒可；有选项须 allowCustom === true） */
   allowsCustom: boolean;
+  /** 当前题是否带选项（占位文字据此区分「点选或自写」与「只能自写」） */
+  hasOptions: boolean;
 }
 
 /** 提问区依赖（DOM 槽 + 五个回流回调） */
@@ -79,6 +82,14 @@ export interface AskDockView {
   isActive(): boolean;
   /** 当前题是否接受自由输入（composer 可编辑判据） */
   acceptsCustom(): boolean;
+  /**
+   * 当前答案是否就是某条选项（= 预填进来的，不是用户手打的）
+   *
+   * 调用方据此给输入框加「来自选项」标记：预填进来的整段文字与手写文字同色时，
+   * 用户读到的是「框里怎么有一段陌生的字」，而不是「我已经选了第 2 条」。
+   * 判据与选中态同源（草稿逐字等于某条选项），所以手改即自动脱落。
+   */
+  isPicked(): boolean;
   /**
    * 收下输入框里的草稿（每次 input 事件）
    *
@@ -144,6 +155,7 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
       total: items.length,
       question: it.question,
       allowsCustom: acceptsCustom(it),
+      hasOptions: it.options.length > 0,
     };
   }
 
@@ -279,11 +291,14 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
         label.className = 'ask-dock__opt-label';
         label.textContent = opt; // textContent 防注入
         b.append(num, label);
-        // 点选 = 预填进输入框（可改再发），**不提交**：提交手势只有一个（输入框发送键）
+        // 点选 = 预填进输入框（可改再发），**不提交**：提交手势只有一个（输入框发送键）。
+        // 再点同一条 = 撤销本题选择（toggle，与手机端 ChoiceChip 的再次点击同义）：
+        // 没有 toggle 时，想撤掉已选项只能手动删字——一条 30 字的选项，删字比点一下贵得多。
         b.addEventListener('click', () => {
           if (!active || index !== current) return;
-          items[index].draft = opt;
-          onPrefill(opt);
+          const picked = items[index].draft === opt;
+          items[index].draft = picked ? '' : opt;
+          onPrefill(picked ? '' : opt);
           syncChrome();
           // 预填完把手上交给输入框：否则焦点留在选项上，用户回车 = 再点一次选项
           focusInput();
@@ -397,6 +412,11 @@ export function createAskDockView(deps: AskDockViewDeps): AskDockView {
     acceptsCustom: () => {
       const it = items[current];
       return active && Boolean(it) && acceptsCustom(it);
+    },
+    isPicked: () => {
+      const it = items[current];
+      if (!active || !it) return false;
+      return it.draft.length > 0 && it.options.includes(it.draft);
     },
     noteDraft,
     submitDraft,

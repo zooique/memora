@@ -681,6 +681,10 @@ export const chatStyles = `
   body.is-asking #skillChips,
   body.is-asking #refChips { display: none; }
   body.is-asking #input { cursor: default; }
+  /* 预填进来的答案（草稿逐字等于某条选项）：用弱化字色标明「这不是你打的字」，
+   * 手改一个字就脱落（判据在 askDockView.isPicked，chatView 只贴 class）。
+   * 不加背景/边框/引号——输入框里再套盒子，就等于「同一张卡」又长出第二个容器。 */
+  #input.is-picked { color: var(--text-secondary, #9aa0a6); }
   /* 确认审批卡：命令/脚本执行确认或 guest 写入时浮现于消息区底部（写文件默认不再确认）。
    * 浅底卡片 + 头部（工具/路径）+ 描述 + 可折叠 diff + 确认/拒绝按钮；
    * 确认用语义令牌 --status-pass、拒绝用 --status-fail —— 与工具执行状态色同源，不造新色。 */

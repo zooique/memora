@@ -2247,6 +2247,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       autoResize();
       composer.syncInput();
       reportComposerState();
+      syncPickedMark();
     },
     // 点选项后的手感交接：焦点与光标落回输入框末尾，回车才落到发送键（单一手势不被打断）
     focusInput: () => {
@@ -2265,6 +2266,19 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
    */
   function applyAskComposerState(state: AskFocusState | null): void {
     composer.setAskFocus(state);
+    // 作答态进出都要重算「框里这段字是不是选的」——退出时若不清，普通打字会带着引用色
+    syncPickedMark();
+  }
+
+  /**
+   * 「这段字来自选项」的可见标记（纯视觉，答案真源仍是输入框文本）
+   *
+   * 判据由 askDockView 单点给出（草稿逐字等于某条选项），本函数只负责把 class 贴到输入框上：
+   * 点完选项立刻看见「已选定第 N 条」，手打一个字它就变回正常文字色——用户不需要猜
+   * 「框里怎么冒出一段陌生的字」。
+   */
+  function syncPickedMark(): void {
+    input.classList.toggle('is-picked', askDock.isPicked());
   }
 
   /**
@@ -4012,6 +4026,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     autoResize();
     // 作答期：输入框就是当前题的草稿（点选项预填后手改也走这里，选项的「已选」态随之脱落）
     if (askDock.isActive()) askDock.noteDraft(input.value);
+    // 手改一个字符 ⇒ 与选项标签不再逐字相同 ⇒ 「来自选项」标记自动脱落
+    syncPickedMark();
     // 输入内容变化时，按钮语义（classList 图标）和 disabled 态都要重算
     syncComposer();
     reportComposerState();

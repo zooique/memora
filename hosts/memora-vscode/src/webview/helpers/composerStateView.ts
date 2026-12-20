@@ -25,6 +25,8 @@ export interface ComposerAskFocus {
   index: number;
   total: number;
   allowsCustom: boolean;
+  /** 当前题是否带选项（占位据此说明「点选也行」，而不是把选项当不存在） */
+  hasOptions: boolean;
 }
 
 /** 输入区呈现层依赖（DOM 节点 + 两个读数/绘制回调） */
@@ -64,6 +66,16 @@ export function createComposerStateView(deps: ComposerStateViewDeps): ComposerSt
     if (ask) {
       // 占位说的是「在这写什么」，不是「这个 UI 怎么用」——动词与真实手势（回车提交）一致
       if (!ask.allowsCustom) return l10n.t('This question is answered by picking an option above');
+      // 有选项时先说明「上面那些点一下即可」：不写这句，用户会把输入框读成唯一作答入口，
+      // 点完选项还会以为「它把字塞进来了、是不是我得再确认一次」。
+      if (ask.hasOptions)
+        return ask.total > 1
+          ? l10n.t(
+              'Answer question {0} of {1} — pick an option above, or write your own',
+              String(ask.index + 1),
+              String(ask.total),
+            )
+          : l10n.t('Pick an option above, or write your own answer');
       return ask.total > 1
         ? l10n.t(
             'Answer question {0} of {1} — Enter to send',

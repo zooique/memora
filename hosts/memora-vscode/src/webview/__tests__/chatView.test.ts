@@ -7136,6 +7136,68 @@ describe('chatView 提问区（ASK-DOCK-2 同体卡：与输入框同一张卡�
     expect(box.hidden).toBe(true);
   });
 
+  it('再点同一条选项 = 撤销本题选择（不必手动删掉一长串字）', () => {
+    mountChatView();
+    meta();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [
+        { slot: 'task', question: '选哪个？', options: ['方案A', '方案B'], allowCustom: true },
+      ],
+    });
+    const opts = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
+    opts[0].click();
+    expect(composer().value).toBe('方案A');
+    expect(opts[0].classList.contains('is-selected')).toBe(true);
+    // 再点同一条：草稿清空、选中态脱落、发送键回到禁用（空答案不可提交）
+    opts[0].click();
+    expect(composer().value).toBe('');
+    expect(opts[0].classList.contains('is-selected')).toBe(false);
+    expect(opts[0].getAttribute('aria-pressed')).toBe('false');
+    expect(send().disabled).toBe(true);
+    // toggle 不是一次性的：换一条点回来仍然成立
+    opts[1].click();
+    expect(composer().value).toBe('方案B');
+    expect(opts[1].classList.contains('is-selected')).toBe(true);
+  });
+
+  it('预填态可见：输入框标出「这段是选的」，手改一字即脱落', () => {
+    mountChatView();
+    meta();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '选哪个？', options: ['方案A'], allowCustom: true }],
+    });
+    const opts = dock().querySelectorAll<HTMLButtonElement>('.ask-dock__opt');
+    expect(composer().classList.contains('is-picked')).toBe(false);
+    opts[0].click();
+    expect(composer().classList.contains('is-picked')).toBe(true);
+    // 手改：与标签不再逐字相同 ⇒ 标记与选项选中态一起脱落（同一个判据，不是两套状态）
+    composer().value = '方案A（先只做前半）';
+    composer().dispatchEvent(new Event('input', { bubbles: true }));
+    expect(composer().classList.contains('is-picked')).toBe(false);
+    expect(opts[0].classList.contains('is-selected')).toBe(false);
+    // 作答期结束不留标记：否则这轮之后普通打字都会带着弱化字色
+    composer().value = '方案A';
+    composer().dispatchEvent(new Event('input', { bubbles: true }));
+    expect(composer().classList.contains('is-picked')).toBe(true);
+    send().click();
+    expect(composer().classList.contains('is-picked')).toBe(false);
+  });
+
+  it('有选项的题：占位先说「点选也行」，不把输入框写成唯一作答口', () => {
+    mountChatView();
+    meta();
+    dispatchTurn({
+      phase: 'waiting',
+      reason: 'ask',
+      questions: [{ slot: 'task', question: '选哪个？', options: ['A', 'B'], allowCustom: true }],
+    });
+    expect(composer().placeholder).toBe('Pick an option above, or write your own answer');
+  });
+
   it('多问：页签切换时草稿随人走，逐题提交按提问顺序回传', () => {
     const { postMessage } = mountChatView();
     meta();
