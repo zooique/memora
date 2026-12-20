@@ -235,6 +235,49 @@ describe('rolesView 渲染（2026-08-17 独立角色管理视图）', () => {
     expect(cards[0]?.querySelectorAll('.cap-chip:not(.cap-chip--state)')).toHaveLength(0);
   });
 
+  it('SETTINGS-CHIP-DUP-1：能力面 all + 策略 full 时「全部工具」只说一次；readonly 与能力面不同维度仍保留', () => {
+    mountRolesView();
+    dispatchLoaded(
+      [
+        {
+          name: 'plain',
+          displayName: '全开角色',
+          capabilityState: { kind: 'all' },
+          strategyHint: { toolReadonly: 'full', tempGroup: 'mid' },
+        },
+        {
+          name: 'locked',
+          displayName: '只读角色',
+          capabilityState: { kind: 'all' },
+          strategyHint: { toolReadonly: 'readonly' },
+        },
+        {
+          name: 'allowlist',
+          displayName: '白名单角色',
+          capabilityState: { kind: 'residentOnly' },
+          strategyHint: { toolReadonly: 'full' },
+        },
+      ],
+      'plain',
+    );
+    const cards = document.querySelectorAll('.card');
+    const allToolsText = (card: Element | undefined): string[] =>
+      Array.from(card?.querySelectorAll('.cap-chip, .strategy-chip') ?? [])
+        .map((c) => c.textContent ?? '')
+        .filter((t) => t === 'All tools');
+
+    // 默认态：能力面 chip 已陈述，策略 chip 不再重复（真机读成「叠字」的那一枚）
+    expect(allToolsText(cards[0])).toEqual(['All tools']);
+    // 策略行其余维度不受影响
+    expect(cards[0]?.querySelector('.strategy-chip.temp-mid')).not.toBeNull();
+    // readonly 是另一维度的陈述：「全部工具」仍只有能力面那一枚
+    expect(allToolsText(cards[1])).toEqual(['All tools']);
+    expect(cards[1]?.querySelector('.strategy-chip.readonly')?.textContent).toBe('Read-only mode');
+    // 能力面不是 all（residentOnly）时，策略 full 仍是唯一的「全部工具」陈述 ⇒ 保留
+    expect(allToolsText(cards[2])).toEqual(['All tools']);
+    expect(cards[2]?.querySelector('.cap-chip--state')?.textContent).toBe('Basic tools only');
+  });
+
   it('G29 健康区：roles_loaded issues 渲染徽章 + 问题列表（error/warning 分色）', () => {
     mountRolesView();
     dispatchLoaded(

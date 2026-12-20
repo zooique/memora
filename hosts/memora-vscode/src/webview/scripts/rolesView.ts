@@ -809,7 +809,12 @@ export function createRolesView({ vscode, window, root }: RolesViewDeps): void {
       strategy.className = 'role-strategy';
       const hint = p.strategyHint;
 
-      if (hint?.toolReadonly) {
+      // 「全部工具」只陈述一次（SETTINGS-CHIP-DUP-1）：能力面 chip（上方 .cap-chips，与输入区
+      // 能力徽章同源）在 kind=all 时给出的正是同一句「全部工具」。角色包未声明白名单时
+      // toolReadonly 必为 full，两枚同文案 chip 并排 = 同一件事说两遍（真机读成「叠字」）。
+      // ⇒ 默认态（full 且能力面 all）不渲染；readonly 与能力面**不同**维度，照常保留。
+      const redundantFull = hint?.toolReadonly === 'full' && p.capabilityState.kind === 'all';
+      if (hint?.toolReadonly && !redundantFull) {
         const chip = document.createElement('span');
         chip.className =
           'strategy-chip ' + (hint.toolReadonly === 'readonly' ? 'readonly' : 'full');
