@@ -1520,7 +1520,13 @@ export class AgentLoop {
    *  SSOT：LLM 调用 abort 点（_callAndRoute）与工具执行 abort 点（handleToolCalls）统一过此判定，
    *  消除「pause 优先于 abort」在两处各复制 if 的漂移风险。
    *  注：step 边界（_handleInterrupt）的气口消费是另一机制——那里 pause 在 abort 之前被优先消费，
-   *  不属 abort 路由，故不经本方法。返回 paused chunk 或 null。 */
+   *  不属 abort 路由，故不经本方法。返回 paused chunk 或 null。
+   *
+   *  **不要再给这里加「二次校验暂停是否仍在途」**（PAUSE-RACE-1，2026-12-20 判）：本方法的读点在
+   *  超时发生的**那一刻**，此刻若队列里还有 pause 条目，那就是用户当时确实在申请暂停——再读一次
+   *  同一个队列得到同一答案，是假修复。真正的窗口是「用户随后取消」与「本判定已返回」的因果先后，
+   *  内核无从得知取消意图。竞态结果的可解释性由宿主 `chatRunControlOps.handlePause` 按状态机
+   *  真源分派文案承担（「已挂起，点继续即可续跑」而不是「任务已结束」）。 */
   private _routePausedIfTimeoutAndPause(signal: AbortSignal | undefined): AgentChunk | null {
     // 突变验证靶标：删除 `&& this.hasPendingPause()` → 负例测试（超时无暂停应 aborted）转红
     if (isTimeoutAbortSignal(signal) && this.hasPendingPause()) {

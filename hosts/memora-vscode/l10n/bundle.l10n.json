@@ -1159,6 +1159,7 @@
   "Pause request canceled; the run continues": "",
   "Pause requested; it takes effect after the current step": "",
   "The current task has ended; the pause request had no effect": "",
+  "This round is paused — the pause request took effect just before your cancel. Resume to continue": "",
   "Too many text files in the workspace; script changes are not tracked automatically. Use git to review the changes.": "",
   "The session you were on is in use by another window; opened another session instead.": "",
   "The session you were on is in use by another window; created a new empty session.": "",

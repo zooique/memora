@@ -1159,6 +1159,7 @@
   "Pause request canceled; the run continues": "已取消暂停申请（将继续运行）",
   "Pause requested; it takes effect after the current step": "暂停申请已发送，将在当前步骤完成后暂停",
   "The current task has ended; the pause request had no effect": "当前任务已结束，暂停申请未生效",
+  "This round is paused — the pause request took effect just before your cancel. Resume to continue": "本轮已挂起：暂停申请赶在取消之前生效了。点继续即可续跑",
   "Too many text files in the workspace; script changes are not tracked automatically. Use git to review the changes.": "工作区文本文件过多，脚本改动未自动追踪——请用 git 核对改动",
   "The session you were on is in use by another window; opened another session instead.": "上次停留的会话正在另一个窗口中使用，已为你打开另一个会话。",
   "The session you were on is in use by another window; created a new empty session.": "上次停留的会话正在另一个窗口中使用，已为你新建一个空会话。",

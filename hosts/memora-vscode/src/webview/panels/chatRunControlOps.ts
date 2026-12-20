@@ -501,11 +501,20 @@ export function createChatRunControlOps(deps: ChatRunControlOpsDeps): ChatRunCon
         // （空闲不翻状态机，任务结束的暂停申请直接作废）
         // 作废同样补推 turn_update（骨架保持运行中，按钮不动）
         deps.postTurnUpdate(targetId);
+        // PAUSE-RACE-1：超时与「暂停 → 取消」撞在同一毫秒窗口时，申请可能已在取消到达前
+        // 被超时路由消费掉（内核 `_routePausedIfTimeoutAndPause`）⇒ 本轮其实**已经挂起**，
+        // 而按钮按旧 turn_update 还显示着「暂停」。此时说「任务已结束」是假事实：用户会
+        // 以为可以走了，屏上却是一个可续跑的挂起态。按状态机真源分派文案，不猜、也不吞。
+        const paused = agent.sessionManager?.status === 'paused';
         deps.post(
           {
             type: 'notice',
             level: 'info',
-            message: vscode.l10n.t('The current task has ended; the pause request had no effect'),
+            message: paused
+              ? vscode.l10n.t(
+                  'This round is paused — the pause request took effect just before your cancel. Resume to continue',
+                )
+              : vscode.l10n.t('The current task has ended; the pause request had no effect'),
           },
           targetId,
         );

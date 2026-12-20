@@ -329,6 +329,43 @@ function fakeRunControlAgent(options: {
   };
 }
 
+/**
+ * PAUSE-RACE-1：超时与「暂停 → 取消」撞在同一毫秒窗口时的文案分派
+ *
+ * 竞态窗口本身不消除（因果先后，内核读不到「取消意图」）——这里钉的是**结果不许说谎**：
+ * 申请已被超时路由消费、本轮其实挂着的时候，不能告诉用户「任务已结束」。
+ */
+describe('handlePause — 取消撞上已生效的暂停（PAUSE-RACE-1）', () => {
+  function pauseStub(status: 'thinking' | 'paused' | 'done'): Agent {
+    return {
+      sessionManager: { status },
+      // 申请在途？false ⇒ handlePause 走 requestPause（再被空闲/幂等守卫作废）
+      isPausePending: () => false,
+      requestPause: () => false,
+      cancelPauseRequest: () => undefined,
+    } as unknown as Agent;
+  }
+
+  it('本轮已挂起：告知「已挂起，点继续即可续跑」，不说「任务已结束」', () => {
+    const { ops, calls } = makeOps({ getAgent: () => pauseStub('paused') });
+    ops.handlePause();
+    const notices = calls.post.mock.calls.map((c) => (c[0] as { message: string }).message);
+    expect(notices).toEqual([expect.stringContaining('This round is paused')]);
+    // 文案真源是状态机读数，不是猜：同一判据下不许出现「task has ended」
+    expect(notices.join(' ')).not.toContain('task has ended');
+    // 骨架仍要补推（按钮状态以 turn_update 为准）
+    expect(calls.turnUpdate).toHaveBeenCalled();
+  });
+
+  it('对照：任务确实结束了（done）⇒ 维持原文案', () => {
+    const { ops, calls } = makeOps({ getAgent: () => pauseStub('done') });
+    ops.handlePause();
+    const notices = calls.post.mock.calls.map((c) => (c[0] as { message: string }).message);
+    expect(notices.join(' ')).toContain('task has ended');
+    expect(notices.join(' ')).not.toContain('This round is paused');
+  });
+});
+
 describe('pauseHostedSession — 主控暂停入口', () => {
   it('后台会话在跑：调目标实例已有的 requestPause，不投界面消息', async () => {
     const { agent, requestPause } = fakeRunControlAgent({ status: 'running' });
