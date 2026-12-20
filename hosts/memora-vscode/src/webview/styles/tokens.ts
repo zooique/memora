@@ -339,7 +339,9 @@ export const tokens = `
      * --surface-hover、选中用途（会话标签 .is-active）迁 --surface-checked、静态徽章迁
      * --surface-inset ⇒ 选中态由此真正区别于 hover。 */
     --radius-md: var(--radius, 6px);
-    --radius-full: var(--radius-pill, 999px);
+    /* --radius-full 已退役（2026-12-20）：定义于 57fc88a4，其后唯一消费者（ASK-DOCK-1 独立条的
+     * 胶囊壳）随同体卡改造删除 ⇒ 消费者扫空成僵尸。胶囊/圆底一律直引 --radius-pill，
+     * 不再保留这层「与 --radius-pill 同链」的别名（并列即腐化）。 */
     --warn: var(--vscode-charts-yellow, #d7ba7d);
     --text-error: var(--vscode-errorForeground, #f14c4c);
 

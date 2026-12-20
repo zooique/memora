@@ -598,7 +598,8 @@ export const chatStyles = `
   /* 退场：一个安静的 ×（低频动作不进主视线，但不能没有——ADR-037 出口纪律） */
   .ask-dock__close {
     flex: 0 0 auto;
-    width: 18px; height: 18px;
+    /* 方形图标按钮尺寸复用控件方块刻度（--sq-sm 18px），不另造并列值 */
+    width: var(--sq-sm, 18px); height: var(--sq-sm, 18px);
     display: inline-flex; align-items: center; justify-content: center;
     padding: 0;
     font-size: var(--font-md, 12px);
@@ -612,7 +613,7 @@ export const chatStyles = `
   .ask-dock__tabs { display: flex; gap: var(--sp-2, 6px); }
   /* 页签退成一排数字（多题才出）：当前题实心字重，已答打品牌色，不再画成胶囊按钮 */
   .ask-dock__tab {
-    min-width: 16px; padding: 0;
+    min-width: var(--sq-xs, 16px); padding: 0;
     font-size: var(--font-sm, 11px);
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary, #9aa0a6);
@@ -624,7 +625,7 @@ export const chatStyles = `
     color: var(--text-primary, #cccccc);
     font-weight: 600;
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: 3px; /* C 类一次性维度：下划线偏移无刻度档，且不进间距体系 */
   }
   .ask-dock__tab:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
   /* 收尾键（仅多题 + 已答部分时出现）：与题号同一行、同字号，靠位置与字重区分——
@@ -643,7 +644,7 @@ export const chatStyles = `
   .ask-dock__item[hidden] { display: none; }
   /* 选项 = 编号行（1 现在就该），不是一个字一个胶囊：行首编号给键盘/口头指代一个名字，
    * 行是有面积的点击目标，文字能长、能换行——这才是「接着问题往下说」的形态 */
-  .ask-dock__opts { display: flex; flex-direction: column; gap: 1px; margin: 0 calc(var(--sp-2, 6px) * -1); }
+  .ask-dock__opts { display: flex; flex-direction: column; gap: var(--sp-hair, 1px); margin: 0 calc(var(--sp-2, 6px) * -1); }
   .ask-dock__opt {
     display: flex; align-items: baseline; gap: var(--sp-3, 8px);
     width: 100%;
@@ -653,11 +654,11 @@ export const chatStyles = `
     cursor: pointer;
     user-select: none;
   }
-  .ask-dock__opt:hover { background: var(--surface-hover, rgba(128, 128, 128, 0.16)); }
+  .ask-dock__opt:hover { background: var(--surface-hover, rgba(128, 128, 128, 0.2)); }
   .ask-dock__opt:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: -1px; }
   .ask-dock__opt-num {
     flex: 0 0 auto;
-    min-width: 12px;
+    min-width: 12px; /* C 类一次性维度：单字符数字槽，不属控件方块刻度（--sq-* 下界 16px 会把行首撑宽） */
     font-size: var(--font-sm, 11px);
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary, #9aa0a6);

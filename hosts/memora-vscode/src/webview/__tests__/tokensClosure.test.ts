@@ -225,6 +225,12 @@ const EXEMPT_PROPS = new Set([
  *       padding 7px / min-height 33px 一类既有 C 类一次性维度）⇒ 属既有账实漂移。
  *       按「基线随 mechanical 实测同步、非放水」纪律记到 29，并在台账登记这 2 处待回源。
  *       （随后回源：两处均为无对应刻度档的 C 类一次性维度，合法例外，故基线停在 29。）
+ *   29（2026-12-20 ASK-DOCK-2 / ASK-PICK-1 回源）：**总数不变，构成换了 2 处**——提问区
+ *       同体卡删掉旧条形态（.ask-strip 的 `min-width: 22px` / `height: 20px` −2），
+ *       新增两处 C 类一次性维度（.ask-dock__tab.is-active 的 text-underline-offset: 3px —
+ *       下划线偏移无刻度档；.ask-dock__opt-num 的 min-width: 12px — 单字符数字槽，
+ *       --sq-* 下界 16px 会把行首撑宽）。同批 4 处可令牌化的裸值已收口
+ *       （18/18→--sq-sm、16→--sq-xs、gap 1px→--sp-hair），故净值仍 29，不是放水。
  */
 const FROZEN_VALUE_BASELINE = 29;
 
@@ -639,7 +645,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 65：状态入口迁到占用环角标（ENTRY-ON-RING-1，2026-12-20）——.context-ring__badge
     // line-height: var(--lh-flat) +1（与 chip 徽章同款行高档，角标不引入新行高）；
     // 实数经 scripts/count-token-refs.mjs 实锤同步。
-    'lh-': 65, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
+    // 67：提问区同体卡（ASK-DOCK-2 / ASK-PICK-1，2026-12-20）——.ask-dock__q 与
+    // .ask-dock__opt-label 各引 var(--lh-normal) +2（沿用正文行高档，不造新档）；
+    // 实数经 scripts/count-token-refs.mjs 实锤同步。
+    'lh-': 67, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
     //             MCP 页级说明段落改 var(--lh-relaxed) +1（2026-10-24）
     //             MCP 隐藏条目解释行 var(--lh-relaxed) +1（2026-10-24）
     // 18：回到原值。中途曾 +2（🔒 未钉态 / ✕ 弱化态各用 opacity: var(--op-6)），后经真机
@@ -655,7 +664,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 20：POLISH-EMPTY-1 润色按钮空态禁用 opacity: var(--op-3) +1（与发送键同一弱化档位，
     // 不造新令牌；实数经 scripts/count-token-refs.mjs 实锤同步）。
     // 21：默认档排队区条目文本 var(--op-8) +1（与 pending 区文本同款弱化档，2026-12-14）。
-    'op-': 21, // 输入区控件去边框（2026-11-02）：.ctl[aria-disabled] 承接上传按钮置灰 opacity +1，
+    // 20：提问区同体卡（ASK-DOCK-2，2026-12-20）——独立提交按钮 .ask-dock__submit 退役，
+    // 其 :disabled 的 opacity: var(--op-2) 随按钮删除 −1（提交手势只剩输入框发送键，
+    // 不再有「按钮置灰」这一态）；实数经 scripts/count-token-refs.mjs 实锤同步。
+    'op-': 20, // 输入区控件去边框（2026-11-02）：.ctl[aria-disabled] 承接上传按钮置灰 opacity +1，
     //            .image-attach-btn.is-vision-off 自写 opacity 退役 -1 ⇒ 净不变（19，机械实测同步）。
     'icon-': 17,
     // 24：助手形态状态签（chatStyles）左侧 accent 圆点宽/高各引 var(--dot-sm) +2
@@ -707,7 +719,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 104：状态入口迁到占用环角标（ENTRY-ON-RING-1，2026-12-20）——.context-ring__badge
     // 描边 var(--line-solid) +1（与 chip 徽章同源：深底彩字靠描边立形，不新造颜色）；
     // 实数经 scripts/count-token-refs.mjs 实锤同步。
-    'line-': 104, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
+    // 103：提问区同体卡（ASK-DOCK-2，2026-12-20）——.ask-dock 原先四边描边（两处
+    // border: var(--line-solid)）收成一条 border-bottom（同体卡视觉盒只有 #inputWrap 一个，
+    // 提问段只留分隔线）⇒ −1；实数经 scripts/count-token-refs.mjs 实锤同步。
+    'line-': 103, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
     //             var(--line-solid) +1 ⇒ 79→80（UI-STATUS-DIVIDE-1，与
     //             `.context-ring__injection` 同一既有令牌，未新造颜色）；
     //             实数经 scripts/count-token-refs.mjs 实锤同步。
@@ -725,7 +740,7 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     //             作品页提示行 + 清单行（worksStyles）各引 var(--line-solid) +2（2026-11-09）；
     //             同日 UI 反馈订正再补页头 / 页尾两处 +2 ⇒ 84；
     //             同日第三批存量收口补 skillsStyles 页尾脚注一处 +1 ⇒ 85
-    'sq-': 59, // 输入区控件去边框（2026-11-02）：.ctl 基类的 min-width/min-height 各引
+    'sq-': 62, // 输入区控件去边框（2026-11-02）：.ctl 基类的 min-width/min-height 各引
     //           var(--sq-xl)/var(--sq-lg) +2 ⇒ 49→51（机械实测同步）。
     //           COMPOSER-PLUS-1（2026-11-26）：`+` 门触发器方形化 width 引 var(--sq-xl) +1
     //           ⇒ 51→52（实数经 scripts/count-token-refs.mjs 实锤同步）。
@@ -737,6 +752,11 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     //           ⇒ 净 -1；实数经 scripts/count-token-refs.mjs 实锤同步。
     //           IMG-2 Q3：上传按钮 .image-attach-btn 尺寸 var(--sq-xl)/var(--sq-lg) +2
     //           （2026-10-28，实数经 scripts/count-token-refs.mjs 实锤同步）
+    //           62：提问区同体卡（ASK-DOCK-2 / ASK-PICK-1，2026-12-20）——.ask-dock__close
+    //           宽/高各引 var(--sq-sm) +2（18px 方形图标按钮 = 控件方块刻度）、
+    //           .ask-dock__tab 的 min-width 引 var(--sq-xs) +1（题号最小点击宽度）；
+    //           均为复用既有方寸档、零视觉变化（裸值 18/18/16 原样等值），
+    //           实数经 scripts/count-token-refs.mjs 实锤同步。
     // 27→26：IMG-11 把 `.image-chip-tip__img` 的 max-width 由 var(--dim-2xl) 改为 100%
     //        （固定 320 会撑破已收窄的浮层容器，改「相对内容区收缩」）⇒ -1（2026-10-29，实数经
     //        scripts/count-token-refs.mjs 实锤同步）。容器侧仍保留 min(var(--dim-2xl), …) 未减。
