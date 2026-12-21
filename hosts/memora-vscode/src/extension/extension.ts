@@ -786,7 +786,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // 存活保护必须显式带上：刚失去引用的轮给 24h 后悔窗口，无保护会立即移入回收站。
   const sweptIds = roundStore.sweepOrphans(DEFAULT_SWEEP_MIN_AGE_MS);
   if (sweptIds.length > 0) {
-    console.info(`Memora 启动清扫无引用问答闭环 ${sweptIds.length} 条`); // 对称的另一半：被清扫轮的 round-summary 摘要暂存，
+    console.info(`Memora 启动清扫无引用问答闭环 ${sweptIds.length} 条`);
+    // 对称的另一半：被清扫轮的 round-summary 摘要暂存，
     // 待 Agent 装配后延迟联动软删——清扫发生在启动时 Agent 尚未装配，无法直接访问记忆库。
     // 详见 setAgentFactory 处的消费逻辑。
     pendingSweptRoundIds.push(...sweptIds);
