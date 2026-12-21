@@ -835,6 +835,22 @@ describe('OpenAICompatibleProvider · 超时机制', () => {
     }).rejects.toThrow('LLM 请求超时');
   });
 
+  it('用户主动中断应报「已停止」而非「请求超时」', async () => {
+    // 回归靶点（2026-12-20 真机取证）：外部 signal 与超时同为 AbortError，
+    // 共用「请求超时」会把人的操作归因给 provider。
+    const controller = new AbortController();
+    controller.abort();
+    const provider = makeProvider();
+
+    await expect(async () => {
+      for await (const chunk of provider.chat([{ role: 'user', content: 'hi' }], {
+        signal: controller.signal,
+      })) {
+        void chunk;
+      }
+    }).rejects.toThrow('LLM 请求已停止');
+  });
+
   it('SSE 阶段停摆超时必须抛真超时（不得被 reader.cancel 伪造成流正常结束）', async () => {
     // 回归靶点（真机实证，round-1789462982489）：上游 reasoning
     // 结束后流式停摆 305s 零事件，用户只能手动取消。实测口径（Node 22 / undici，与 WHATWG 一致）：
