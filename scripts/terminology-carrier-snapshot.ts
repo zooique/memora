@@ -575,8 +575,11 @@ const BASELINE_TEXT: readonly string[] = [
   // 台账 IMG-2 第 4 子块④ 点名引用的改名前旧词（「ImageRejectStep 撞车 → ImageRejectStage」的历史
   // 事实陈述），属 text 层「引用历史」非误用，2026-10-28 补基线
   'ImageRejectStep',
-  'MAX_STEP_BUDGET',
-  'MIN_STEP_BUDGET',
+  // 2026-12-21 本层移出四个载体（同批：`MAX_STEP_BUDGET` / `MIN_STEP_BUDGET` / `meetingSteps` /
+  // `stepGroup`）：唯一引用它们的文档是 `.trae/documents/评估-memora设计质量-20260910.md` 与
+  // `qa-折叠块收敛-设计.md`，已在文档瘦身第二批（`1c81362c`）整篇裁走。语义确认：前两个是
+  // `src/role-pack/strategyKeys.ts` 的现行常量（code 层仍在册），后两个是已退役的会话步骤词，
+  // 属「文档不再引用」而非「符号消失」。
   // 现行 TS 类型名（src/role-pack/strategyResolver.ts）：text 层命中的是文档对现行类型的合法引用，
   // 非退役旧词、长期在册（词边界改造方案已于 2026-10-07 证伪销项，无迁移预期），2026-10-07 补基线
   'MultiStepReasoning',
@@ -628,7 +631,6 @@ const BASELINE_TEXT: readonly string[] = [
   'iterationBoundary',
   'iteration_boundary',
   'maxIterations',
-  'meetingSteps',
   'multiStepReasoning',
   'nextStep',
   // 台账 IMG-2 第 13 子块收据里的粘贴夹具默认名（text 层引用既有测试标识符，非误用），2026-10-28 补基线
@@ -669,7 +671,6 @@ const BASELINE_TEXT: readonly string[] = [
   'stepBucket',
   'stepBudget',
   'stepContainerFor',
-  'stepGroup',
   'stepIndex',
   // 2026-12-18 补基线（step_limit 专用文案批）：手机侧函数名，台账 DELIVERY-COMPLETE-1 引用
   'stepLimitNotice',
