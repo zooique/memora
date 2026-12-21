@@ -8,6 +8,25 @@
 >
 > 本文件 2026-10-19 起按 `CHLOG-TRIM-1` 精简：只记「改了什么 + 为什么 + 对消费者的影响」；逐批拍板过程、变异验证收据、台账叙事的 SSOT 在仓库台账 `tasks/待完成任务.md` 对应 ID 条目（npm 包不含），此处只留 ID 锚保交叉引用。
 
+## [9.0.0] · 2026-12-21
+
+> **版本号判定：major**——依据（SEMVER-GATE 形态 2「合法输入语义反转」· B 类受众静默变化）：`ProjectManager.initProject()` 产出的 `ProjectContext.memoraDir` 不再是 `<projectPath>/.memora`，改为宿主注入的 `dataDir`；锁文件 `.lock`、上下文卸载 `outputs/`、作品投影 `work-projections.json` 随迁至该目录（`resolveMemoraDir` 删除）。同区间其余改动为兼容扩张（新增导出 + 可选参数）与缺陷修复。区间（`v8.0.0..HEAD`）导出面零删。**对消费者**：直接 import 内核且依赖「`memoraDir` = 项目内 `.memora`」的调用方，请把项目运行时数据目录传给 `dataDir`（项目内 `.memora/` 只留配置与资产）；内建宿主（`hosts/memora-vscode`）已同代适配（ADR-051：运行时数据迁至用户目录 `projects/<项目键>/`）。
+
+### Breaking（内核）
+
+- **`ProjectContext.memoraDir` 改指宿主注入的 `dataDir`，锁 / 输出卸载 / 作品投影随迁**（`RUNTIME-DATA-USERDIR-1` · **消费者可感知 · 无编译错误**）：此前 `initProject()` 把 `memoraDir` 拼成 `<projectPath>/.memora` 并在此落 `.lock` / `outputs/` / `work-projections.json`；现删除 `resolveMemoraDir`，`memoraDir = this.agentDataDir`（构造时传入的 `dataDir`）。**对消费者**：若宿主依赖内核往 `<projectPath>/.memora` 写锁或卸载产物，把该路径作为 `dataDir` 传入即可保持原布局；若把 `dataDir` 指向用户目录（如第一宿主 `projects/<项目键>/`），项目内 `.memora/` 只剩配置与资产。升级动作：检查 `new Agent({ dataDir })` / `ProjectManager` 的 `dataDir` 与后续读 `ctx.memoraDir` 的位置。
+
+### Added（内核）
+
+- **`sweepStalePendingRounds` 从包根导出**（`PENDING-ROUND-SWEEP-GAP-1` · **消费者可感知 · 入口扩张**）：启动期把「被会话引用、但没有任何进程在写」的 `pending` / `error` 轮收场为 `interrupted`，解决崩溃残留轮在不再打开的会话里永久停在「执行中」的问题。跳过三条判据：无会话引用（孤儿归 GC）/ 本次启动之后创建（可能是另一窗口的新轮）/ 轮文件 mtime 距今不足静默阈值（缺省 120s）；收场复用 `MessageHistory.appendInterrupted`，不自造第二份终态；依赖与结果类型不进包根（按参数结构传对象、按返回值取字段）。**对消费者**：不调用它的既有行为逐字不变；宿主可在激活期紧邻孤儿清扫挂一次。
+- **`IRoundStore.save(round, opts?)` 与 `MessageHistory.appendInterrupted(roundId, opts?)` 增可选参数 `requireUnsettled`**（收场幂等闸）：为真且盘上已是终态（`complete` / `interrupted`）时拒绝写入，防双窗口同时清扫 / 打捞把第二份终态叠上去；不传 = 既有「历史只读」闸原样（`checkpoint` 读改写不受影响）。**对消费者**：接口扩张为可选参数，旧实现不改也能编译运行；自定义 `IRoundStore` 若要参与幂等语义需自行实现该参数。
+
+### Fixed（内核）
+
+- **出站 HTTP 不再直连宿主补丁版 `fetch`**（`ADR-048`）：VS Code 扩展宿主把 `globalThis.fetch` 换成代理感知的补丁版，该补丁在部分宿主进程会永久挂住且 `AbortSignal` 不生效；新增 `resolveHostFetch()`（`src/utils/hostFetch.ts`，不进包根）——宿主暴露 `__vscodeOriginalFetch` 时直连原始实现，否则回落全局。LLM 请求（`openaiCompatible.ts`）与 `web_fetch` / `web_search` 的 `fetchWithDeadline` 共用这一份解析。**对消费者**：在 VS Code 宿主内不再受代理补丁挂死影响；Node / 其他宿主行为不变。
+- **用户主动中断不再被报成「LLM 请求超时」**：外部 `signal` 已 abort 时先于超时分支判掉，改抛「LLM 请求已停止」（同为 `AbortError` 的两种来源不再混归因）。
+- **随包文档与源码注释对齐运行时数据目录布局**：`memora-api-reference.md` 与 `memora-接入指南.md` 里「锁固定落 `<projectPath>/.memora/.lock`」「`memoraDir` = `.memora/`」「项目数据隔离在项目自己的 `.memora/` 下」等旧陈述按现行实现订正；`projectManager` / `lockManager` / `workProjection` / `inMemoryRoundStore` 四处注释同步。
+
 ## [0.16.0] · 2026-12-19 · 宿主
 
 > **随包内核代次 = `8.0.0`**（同批先发；esbuild 内联 `dist`，宿主打包时内联当期内核）。**版本号判定：minor**——输入归属双轨新增「补到本轮」显式入口与排队轨道、远程协议扩张 `queuedInputs` 下行 / `draft_set` 上行 / 队列编辑命令，属 SEMVER-GATE 形态「入口 / 协议扩张」；不启用远程控制时本地路径既有行为不变。本区收 `vscode@0.15.1..HEAD` 区间内**用户/消费者可感知**的宿主改动：区间 225 笔（`git log vscode@0.15.1..HEAD --oneline`，2026-12-18 实测），触及宿主 src 47 笔（触及 `hosts/` 目录 49 笔），归并为下述 13 条；纯测试、纯注释、纯台账、纯门禁/CI、纯文档的提交一律不收。部分条目同时改内核，内核侧行为见对应内核版本区。
