@@ -210,10 +210,13 @@ export const settingsStyles = `
     padding: var(--sp-6, 16px);
     font-size: var(--font-md, 12px);
   }
-  /* FooterHint：列表底部说明脚注（roles/memory 共用） */
+  /* FooterHint：列表底部说明脚注（roles/memory 共用）
+   * 字号取 --font-sm（11px）：这两条是最长的说明句（roles 那条尤其），10px 读不动。
+   * 只动本规则，不改 --font-xs 令牌本身——令牌另有 129 处消费（时间戳/徽章/diff 行），
+   * 抬令牌等于同时重排整个信息层级。 */
   #roles-root .footer-hint, #memory-root .footer-hint {
     padding: var(--sp-3, 8px) var(--sp-5, 12px);
-    font-size: var(--font-xs, 10px);
+    font-size: var(--font-sm, 11px);
     color: var(--text-secondary, #9aa0a6);
     border-top: var(--line-solid);
     text-align: center;

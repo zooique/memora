@@ -53,7 +53,7 @@ export const worksStyles = `
     margin: var(--sp-3, 8px) 0 0;
     padding: var(--sp-3, 8px) var(--sp-5, 12px);
     border-top: var(--line-solid);
-    color: var(--text-secondary, #9aa0a6); font-size: var(--font-xs, 10px);
+    color: var(--text-secondary, #9aa0a6); font-size: var(--font-sm, 11px);
     line-height: var(--lh-relaxed);
   }
 

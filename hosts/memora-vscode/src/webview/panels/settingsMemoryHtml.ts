@@ -61,7 +61,9 @@ export function buildMemoryBodyHtml(l10n: {
         </div>
       </div>
       <div class="governance-actions">
-        <button id="btnCleanup" class="btn btn-danger" title="${l10n.t('Permanently delete memories soft-deleted more than {0} days ago (cannot be undone)', MEMORY_RECYCLE_RETENTION_DAYS)}">${l10n.t('Clean up expired')}</button>
+        <!-- 常态描边按钮：真正的破坏性确认在宿主 confirmModal 里（modal 唯一入口），
+             这里再用满宽实心红只会让整块治理区看起来像警报。 -->
+        <button id="btnCleanup" class="btn btn-secondary" title="${l10n.t('Permanently delete memories soft-deleted more than {0} days ago (cannot be undone)', MEMORY_RECYCLE_RETENTION_DAYS)}">${l10n.t('Clean up expired')}</button>
       </div>
       <p id="govDetail" class="governance-detail" hidden></p>
     </div>

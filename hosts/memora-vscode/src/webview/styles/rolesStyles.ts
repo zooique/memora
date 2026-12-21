@@ -376,6 +376,12 @@ export const rolesStyles = `
   #roles-root .role-detail-readonly-hint { margin-right: auto; margin: 0; }
   /* 卡片可点击光标（点卡片空白区打开配置详情） */
   #roles-root .roles-card-clickable { cursor: pointer; }
+  /* 键盘焦点可见（ROLES-KEYBOARD-A11Y-1）：与设置页 pager-btn / toggle 同一范式
+     （2px 焦点色 + outline-offset），只对 :focus-visible 生效，鼠标点击不留框。 */
+  #roles-root .roles-card-clickable:focus-visible {
+    outline: 2px solid var(--border-focus, #0e639c);
+    outline-offset: 2px;
+  }
 
   /* ============ Components：版本号 ============ */
   #roles-root .card-version {

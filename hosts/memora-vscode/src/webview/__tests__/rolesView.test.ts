@@ -679,6 +679,19 @@ describe('角色配置详情弹窗（RP-EDIT-1：键面查看与编辑）', () =
     card.click();
     expect(postMessage).toHaveBeenCalledWith({ type: 'roles_detail', name: 'builtin-a' });
 
+    // 键盘可达（ROLES-KEYBOARD-A11Y-1）：卡片在 Tab 序列内，Enter 等价点空白区
+    expect(card.tabIndex).toBe(0);
+    postMessage.mockClear();
+    card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(postMessage).toHaveBeenCalledWith({ type: 'roles_detail', name: 'builtin-a' });
+    // 内部折叠区不受影响：焦点在 <summary> 上的 Enter 归原生折叠行为，不冒发 roles_detail
+    const cardSummary = card.querySelector('summary');
+    if (cardSummary) {
+      postMessage.mockClear();
+      cardSummary.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      expect(postMessage).not.toHaveBeenCalled();
+    }
+
     // 行为契约：弹窗未开时收到应答必须首挂查看态——这是详情/编辑功能的入口，
     // 缺失即整体不可达（点卡片 → roles_detail → roles_detail_data 是唯一挂载触发链）
     dispatchDetail('builtin-a', 'builtin', { global: { stepBudget: 100 } });

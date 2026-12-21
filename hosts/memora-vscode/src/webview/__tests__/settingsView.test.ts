@@ -54,7 +54,7 @@ const HTML = `
     <div class="header"><h2>记忆</h2><span id="statBar" class="stat-bar" hidden></span></div>
     <div class="search-wrap"><input id="searchInput" class="search-input" type="text" placeholder="搜索记忆…" /></div>
     <div id="list"><p class="hint">加载中…</p></div>
-    <p class="footer-hint">记忆按重要度排序，点击条目查看全文。</p>
+    <p class="footer-hint">记忆按最近更新时间排序（最近写入或被想起的在前），点击条目查看全文。</p>
   </div>
   <div id="roles-root" hidden>
     <div class="header"><h2>角色</h2><span id="statBar" class="stat-bar" hidden></span></div>

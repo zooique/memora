@@ -39,7 +39,7 @@ const HTML = `
       </div>
       <p id="govDetail" class="governance-detail" hidden></p>
     </div>
-    <p class="footer-hint">记忆按重要度排序，点击条目查看全文。</p>
+    <p class="footer-hint">记忆按最近更新时间排序（最近写入或被想起的在前），点击条目查看全文。</p>
     <details id="recycle" class="recycle" role="region" aria-label="回收站">
       <summary>回收站</summary>
       <div id="recycleList"><p class="hint">回收站为空。</p></div>

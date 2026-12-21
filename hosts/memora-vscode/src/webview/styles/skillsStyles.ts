@@ -82,7 +82,7 @@ export const skillsStyles = `
     padding: var(--sp-3, 8px) 0 0;
     border-top: var(--line-solid);
     color: var(--text-secondary, #9aa0a6);
-    font-size: var(--font-xs, 10px);
+    font-size: var(--font-sm, 11px);
   }
 
   #skills-root .skill-item {

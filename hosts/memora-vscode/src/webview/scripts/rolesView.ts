@@ -952,6 +952,15 @@ export function createRolesView({ vscode, window, root }: RolesViewDeps): void {
       if (t.closest('button, input, select, textarea, label, a, summary')) return;
       vscode.postMessage({ type: 'roles_detail', name: p.name });
     });
+    // 键盘可达（ROLES-KEYBOARD-A11Y-1）：卡片进 Tab 序列，Enter 等价于点空白区。
+    // 不设 role="button"——卡内含 <details>/按钮，button 内嵌可交互元素属非法规 ARIA；
+    // 只响应源自卡片自身的事件：焦点落在内部 summary/按钮上时，Enter 归它们（原生行为）。
+    card.tabIndex = 0;
+    card.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' || ev.target !== card) return;
+      ev.preventDefault();
+      vscode.postMessage({ type: 'roles_detail', name: p.name });
+    });
 
     return card;
   }
