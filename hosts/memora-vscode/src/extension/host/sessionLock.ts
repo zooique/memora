@@ -18,16 +18,31 @@
  *     取锁会让两个工作区互相误挡；
  *   - 不直接用 sessionId：会话名可能含分隔符 / 超长，且管道名有长度上限；
  *   - win32 路径转小写：同一目录的大小写拼写差异不能产生两把锁。
+ *
+ * 锁地址：Windows = `\\.\pipe\memora-lock-<digest>`；POSIX = `<tmpdir>/ml-<uid>/l-<digest>.sock`
+ * （短路径，见 `POSIX_LOCK_DIR_PREFIX` 注释——不得放回数据目录下）。
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, unlinkSync } from 'node:fs';
 import { connect, createServer, type Server } from 'node:net';
-import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 
 /** Windows 命名管道前缀（`\\.\pipe\`） */
 const WINDOWS_PIPE_PREFIX = '\\\\.\\pipe\\';
-/** POSIX socket 文件所在子目录（与 `.memora/sessions` 并列，不污染会话目录） */
-const POSIX_LOCK_DIR_NAME = 'locks';
+/**
+ * POSIX 锁 socket 所在短目录前缀（`<tmpdir>/ml-<uid>/`）
+ *
+ * ⚠️ **不得放回数据目录下**：POSIX `sun_path` 只有 104（macOS）/ 108（Linux）字节，
+ * 且 libuv 对超长路径**静默截断**（`uv_pipe_bind2` 文档行为）——socket 实际落在截断名上，
+ * 而崩溃残留回收按完整路径 `unlink` 会 ENOENT，重试 listen 又撞同一个截断名 EADDRINUSE
+ * ⇒ 强杀后新窗口永久拿不到锁（2026-12-21 ubuntu CI `sessionLockAcceptance` ② 实测：
+ * ADR-051 把数据目录迁到 `~/.memora/projects/<项目键>/` 后路径 141 字节被截断）。
+ * 隔离性不受影响：digest 已含数据目录绝对路径 + sessionId。
+ */
+const POSIX_LOCK_DIR_PREFIX = 'ml-';
+/** POSIX 锁 socket 文件名前缀（`l-<digest>.sock`） */
+const POSIX_LOCK_FILE_PREFIX = 'l-';
 
 /**
  * 单进程内持有的锁集合（sessionId → 正在监听的 server）
@@ -48,7 +63,7 @@ export class CrossProcessSessionLock {
   private readonly degraded = new Set<string>();
 
   /**
-   * @param dataDir 会话落盘的 `.memora` 数据目录（锁名哈希与 POSIX socket 位置都取它）
+   * @param dataDir 项目运行时数据目录（只参与锁名哈希；POSIX socket 落短临时目录，见 `addressFor`）
    */
   constructor(private readonly dataDir: string) {}
 
@@ -131,7 +146,8 @@ export class CrossProcessSessionLock {
       .digest('hex')
       .slice(0, 32);
     if (process.platform === 'win32') return `${WINDOWS_PIPE_PREFIX}memora-lock-${digest}`;
-    return join(this.dataDir, POSIX_LOCK_DIR_NAME, `memora-lock-${digest}.sock`);
+    const lockDir = join(tmpdir(), `${POSIX_LOCK_DIR_PREFIX}${process.getuid?.() ?? 0}`);
+    return join(lockDir, `${POSIX_LOCK_FILE_PREFIX}${digest}.sock`);
   }
 
   /**
@@ -149,7 +165,7 @@ export class CrossProcessSessionLock {
       // POSIX 需要先保证 socket 文件所在目录存在（目录缺失的错误与「被占」不同，直接失败）
       if (process.platform !== 'win32') {
         try {
-          mkdirSync(join(this.dataDir, POSIX_LOCK_DIR_NAME), { recursive: true });
+          mkdirSync(dirname(address), { recursive: true });
         } catch {
           // 建目录失败会在 listen 时以 error 事件暴露，这里不提前返回
         }
