@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const db = join(tmpdir(), `memora-smoke-${Date.now()}`);
-mkdirSync(join(db, '.memora'), { recursive: true });
+mkdirSync(db, { recursive: true });
 
 const now = new Date().toISOString();
 const iso = (s) => new Date(Date.parse(now) + s * 1000).toISOString();
@@ -50,7 +50,14 @@ const memories = [
 ];
 // 用**内核写实现**建 fixture（不再手写 JSON）：与真实写宿主同一套 parseMemory 校验，
 // 顺带验证「内核写 → MCP 只读」这条跨进程链路的存储格式兼容性。
-const storage = createNodeSqliteStorage(join(db, '.memora', 'memories.db'));
+// ⚠️ 落点必须是 ADR-051 的新布局 `<用户数据根>/projects/<项目键>/`：写旧的项目内
+// `<工作区>/.memora/` 会被 MCP 判成「尚未迁移」并按成因①退出（子进程关闭 ⇒ Connection closed）。
+// `MEMORA_HOME` 指到临时目录，冒烟不碰真实用户数据根。
+process.env.MEMORA_HOME = join(db, '.memora-home');
+const { resolveProjectDataDir } = await import('../dist/projectDataDir.js');
+const projectDir = resolveProjectDataDir(db);
+mkdirSync(projectDir, { recursive: true });
+const storage = createNodeSqliteStorage(join(projectDir, 'memories.db'));
 for (const memory of memories) storage.upsert(memory);
 storage.close();
 
@@ -58,6 +65,7 @@ const transport = new StdioClientTransport({
   command: process.execPath,
   args: ['dist/index.js', '--db', db],
   cwd: process.cwd(),
+  env: { ...process.env, MEMORA_HOME: process.env.MEMORA_HOME },
 });
 const client = new Client({ name: 'memora-smoke', version: '1.0.0' });
 
