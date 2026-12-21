@@ -2483,9 +2483,15 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
     // 那样恢复出来的助手正文是两段被粘成一句的文本，且与 webview「复制整链」的 `\n` 口径分叉。
     expect(appendInterrupted).toHaveBeenCalledTimes(2);
     expect(appendInterrupted.mock.calls[0]?.[0]).toBe('round-a');
-    expect(appendInterrupted.mock.calls[0]?.[1]).toEqual({ content: '第一段\n第二段' });
+    expect(appendInterrupted.mock.calls[0]?.[1]).toEqual({
+      content: '第一段\n第二段',
+      requireUnsettled: true,
+    });
     expect(appendInterrupted.mock.calls[1]?.[0]).toBe('round-b');
-    expect(appendInterrupted.mock.calls[1]?.[1]).toEqual({ content: 'B段' });
+    expect(appendInterrupted.mock.calls[1]?.[1]).toEqual({
+      content: 'B段',
+      requireUnsettled: true,
+    });
   });
 
   it('工具阶段崩溃（无 narrate）→ content 传空串，交由内核按 stop 语义收场（§一·五）', async () => {
@@ -2502,7 +2508,7 @@ describe('chatPanel · 崩溃残留轮打捞升级为正常 stop turn（T1，202
     await upgrade(provider);
 
     expect(appendInterrupted).toHaveBeenCalledTimes(1);
-    expect(appendInterrupted.mock.calls[0]?.[1]).toEqual({ content: '' });
+    expect(appendInterrupted.mock.calls[0]?.[1]).toEqual({ content: '', requireUnsettled: true });
   });
 
   it('once-guard：第二次调用不再重复升级（T3 不双重复放底座）', async () => {
