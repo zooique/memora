@@ -132,25 +132,6 @@ export function buildRoundGroupFooter(opts: RoundFooterOptions): void {
     });
     actions.appendChild(quoteBtn);
   }
-  // 失败重试（RECOVERY-RETRY-1）：助手形态按微信心智不露工程操作，但「重发」是聊天级动作
-  // （对应气泡旁的红色叹号重发）。按钮恒建、默认隐藏，由收场点按终态显形；
-  // 执行复用轮级真源表 regenerate（删本轮及之后 + 重发原文），不新造重试协议。
-  // 已完成轮不露——regenerate 有破坏性，脱手窗里误点的代价是丢后续轮。
-  if (form === 'assistant') {
-    const retry = findRoundAction('regenerate');
-    if (retry) {
-      const btn = createIcon(retry.icon, retry.title(), BTN_CLASS[retry.id]);
-      btn.dataset.roundAction = 'retry';
-      btn.hidden = true;
-      btn.addEventListener('click', () => {
-        // 点击时重读锚点：骨架期建栏尚无 roundId
-        const live = roundActionCtx(group);
-        if (!live.roundId) return;
-        retry.run(live, { post });
-      });
-      actions.appendChild(btn);
-    }
-  }
   // 轮级动作：文案 / 图标 / 判据 / 执行全部取自真源，本面只负责图标按钮形态。
   // 助手形态只留复制整链（微信心智：脱手对话窗不露工程操作）；self 形态逐字走全集。
   // 真源表 ROUND_ACTIONS 本身不改——右键菜单与 self 底栏仍消费全集，避免改判据带伤。
@@ -189,14 +170,11 @@ export function buildRoundGroupFooter(opts: RoundFooterOptions): void {
  * 在 chatView 里重新 `querySelector('.msg.assistant')` 属平行判据）。
  *
  * @param group 容器（无 footer 时什么也不做：诚实的「未建栏」由调用方自己决策）
- * @param failed 本轮终态是否为失败/中断：助手形态据此显形重试按钮，其余形态无副作用
  */
-export function settleRoundGroupFooter(group: HTMLElement, failed = false): void {
+export function settleRoundGroupFooter(group: HTMLElement): void {
   const footer = group.querySelector<HTMLElement>('.round-group__footer');
   if (!footer) return;
   footer.classList.remove('is-pending');
-  const retry = footer.querySelector<HTMLElement>('[data-round-action="retry"]');
-  if (retry) retry.hidden = !failed;
   const time = fmtTime(roundActionCtx(group).startedAt);
   if (time && !footer.querySelector('.msg-time')) {
     const timeEl = document.createElement('span');

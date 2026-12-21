@@ -2353,13 +2353,6 @@ export const chatStyles = `
     opacity: 1;
     transform: translateY(0);
   }
-  /* 失败/中断轮的重发常驻可见（RECOVERY-RETRY-1）：底栏默认 opacity:0 靠 hover 显形，
-   * 但失败时要求用户先学会「把鼠标移上去」才找得到出口，等于没给出口。
-   * :has 只在重发真正显形（hidden 已摘）的那一轮解开隐藏，成功轮逐字不动。 */
-  body[data-form='assistant'] .round-group__footer:has([data-round-action='retry']:not([hidden])) {
-    opacity: 1;
-    transform: translateY(0);
-  }
   /* 取消 auto margin：否则 flex-end 仍被 auto 吸走余量、把时间重推成两端分布（单边不成立）。
    * 限定 footer 与助手作用域，自助消息操作栏的同类样式不受影响。 */
   body[data-form='assistant'] .round-group__footer .msg-time { margin-left: 0; }

@@ -2217,7 +2217,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       pending,
       locked: sessionControlsLocked,
       // 形态是挂载常量（body[data-form] 由 buildHtml 写死）；ASSISTANT-WECHAT-UX-1：
-      // 助手形态底栏 = 复制 + 失败重试（RECOVERY-RETRY-1，默认隐藏、按终态显形），
+      // 助手形态底栏只留复制（2026-12-21 用户明确拍板：失败轮也不加重发按钮），
       // self 形态逐字走全集。
       form: document.body.dataset.form === 'assistant' ? 'assistant' : 'self',
       post: (m) => vscode.postMessage(m),
@@ -2582,11 +2582,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
    *
    * 调用顺序契约：须在 commitTurnTs 之后（时间戳补建读首段 dataset.ts，先回填再建栏）。
    */
-  function settleRoundFooter(
-    roundId: string | undefined,
-    hostEl: HTMLElement | null,
-    failed = false,
-  ): void {
+  function settleRoundFooter(roundId: string | undefined, hostEl: HTMLElement | null): void {
     if (!roundId) return;
     // 属性比对而非选择器直拼（roundId 进 CSS 选择器需转义；循环量级 = 可视轮数，可接受）
     const existing = Array.from(messages.querySelectorAll<HTMLElement>('.round-group')).find(
@@ -2594,14 +2590,12 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
     );
     if (existing) {
       // 显形 + 时间戳补建 = roundFooterView.settleRoundGroupFooter 单点（同一 roundActionCtx 读锚）
-      settleRoundGroupFooter(existing, failed);
+      settleRoundGroupFooter(existing);
       return;
     }
     if (hostEl?.isConnected) {
       hostEl.dataset.roundId = roundId;
-      const g = ensureRoundGroup(roundId, hostEl, false);
-      // 早相位建栏走 build 分支：按钮已建但默认隐藏，显形判据仍归 settle 单点
-      if (g) settleRoundGroupFooter(g, failed);
+      ensureRoundGroup(roundId, hostEl, false);
     }
   }
 
@@ -2617,13 +2611,9 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
    * @see settleRoundFooter 具体显形逻辑
    * @see roundFooterView.roundActionCtx 轮级动作锚点（首段 ts / 容器 roundId）的单一读取点
    */
-  function settleRoundWithFooter(
-    roundId: string | undefined,
-    hostEl: HTMLElement | null,
-    failed = false,
-  ): void {
+  function settleRoundWithFooter(roundId: string | undefined, hostEl: HTMLElement | null): void {
     commitTurnTs();
-    settleRoundFooter(roundId, hostEl, failed);
+    settleRoundFooter(roundId, hostEl);
   }
 
   // ── 活动状态区（三合一：P0 错误 / P1 低扰 / P2 指标）已整体外置：活动条/时间线/未读位
@@ -3411,7 +3401,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       );
       // 回填底栏时间戳 + 容器 footer 显形收口（commitTurnTs 前置契约已内嵌于
       // settleRoundWithFooter，无需调用方记顺序——时间戳补建读首段 ts）
-      settleRoundWithFooter(msg.roundId, activeAssistantEl, Boolean(notCompleted));
+      settleRoundWithFooter(msg.roundId, activeAssistantEl);
       // 正文不完整 → 正文尾一行标记（判据 = 轮证据，见 replyTruncation）：这类轮仍以 complete
       // 收场、终态仍是「已完成」，不标就只剩「半截正文 + 已完成」。投影入口与重放同一份实现。
       projectIncompleteReplyMark(document, messages, msg.roundId, msg.evidence);
@@ -3444,7 +3434,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       // 打断也可能产生部分回答：同样回填 roundId，允许从该轮分叉
       // 容器 footer 显形收口（commitTurnTs 前置契约已内嵌）：正文流中断走「容器已建」分支，
       // 早相位中断（骨架未归位）走「建容器」分支——两相位都保证中断轮有底部栏
-      settleRoundWithFooter(msg.roundId, interruptedHost, true);
+      settleRoundWithFooter(msg.roundId, interruptedHost);
       activityDrawerView.showActivity('info', l10n.t('Stopped generating'));
     } else if (msg.type === 'prefill_input') {
       if (msg.append) {
