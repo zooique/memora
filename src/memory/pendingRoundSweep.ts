@@ -31,8 +31,7 @@ import { logger } from '@/logging/logger.js';
 export const DEFAULT_PENDING_SWEEP_MIN_SILENCE_MS = 120_000;
 
 /** 跳过原因（日志与测试判据共用；不参与任何持久化） */
-export type PendingSweepSkipReason =
-  'settled' | 'unreferenced' | 'active' | 'created-after-start' | 'fresh';
+export type PendingSweepSkipReason = 'settled' | 'unreferenced' | 'created-after-start' | 'fresh';
 
 /** 清扫依赖 */
 export interface PendingRoundSweepDeps {
@@ -42,8 +41,6 @@ export interface PendingRoundSweepDeps {
   readonly referencedIds: readonly string[];
   /** 本次宿主启动时刻（ms）；该时刻之后创建的轮一律不碰 */
   readonly startedAt: number;
-  /** 本进程已知活跃的轮（运行中 / 排队中）；跨进程不可见，只挡自己 */
-  readonly activeRoundIds?: readonly string[];
   /** 当前时刻（ms，缺省 `Date.now()`；测试注入） */
   readonly now?: number;
   /** 静默阈值（ms，缺省 `DEFAULT_PENDING_SWEEP_MIN_SILENCE_MS`） */
@@ -90,7 +87,6 @@ export async function sweepStalePendingRounds(
   const now = deps.now ?? Date.now();
   const minSilenceMs = deps.minSilenceMs ?? DEFAULT_PENDING_SWEEP_MIN_SILENCE_MS;
   const referenced = new Set(deps.referencedIds);
-  const active = new Set(deps.activeRoundIds ?? []);
   const seen = new Set<string>();
   const settled: string[] = [];
   const skipped: { roundId: string; reason: PendingSweepSkipReason }[] = [];
@@ -107,10 +103,6 @@ export async function sweepStalePendingRounds(
       // 孤儿轮交给 sweepOrphans：这里收场会让「无引用轮」变成「已收场但仍无引用」，
       // 既不解决磁盘膨胀，又让 GC 判据多一种特例
       skipped.push({ roundId: round.id, reason: 'unreferenced' });
-      continue;
-    }
-    if (active.has(round.id)) {
-      skipped.push({ roundId: round.id, reason: 'active' });
       continue;
     }
     const createdAt = Date.parse(round.createdAt);

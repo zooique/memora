@@ -5,7 +5,7 @@
  * 覆盖四类判据：
  *   ① 收场幂等闸：`requireUnsettled` 在盘上已终态时拒写，不传则放行（checkpoint 路径不受影响）
  *   ② 清扫正向：被引用 + 启动前创建 + 静默超阈值的 pending 轮 ⇒ 收场 interrupted，正文取 narrate
- *   ③ 清扫跳过：启动后创建 / 刚写过 / 无引用 / 本进程活跃，四条各一次
+ *   ③ 清扫跳过：启动后创建 / 刚写过 / 无引用，三条各一次
  *   ④ 并发双写：两个清扫同时收场同一轮 ⇒ unanswered 转化不叠份
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -128,8 +128,8 @@ describe('② 清扫正向', () => {
   });
 });
 
-describe('③ 清扫跳过四条', () => {
-  it('启动后创建 / 刚写过 / 无引用 / 本进程活跃', async () => {
+describe('③ 清扫跳过三条', () => {
+  it('启动后创建 / 刚写过 / 无引用', async () => {
     const store = new WorkspaceRoundStore(ws);
     store.load();
     const startedAt = Date.now();
@@ -140,14 +140,11 @@ describe('③ 清扫跳过四条', () => {
     store.save(makeRound('skip-fresh', 'pending'));
     // 无引用（归 GC）
     store.save(makeRound('skip-orphan', 'pending'));
-    // 本进程活跃
-    store.save(makeRound('skip-active', 'pending'));
-    for (const id of ['skip-new', 'skip-orphan', 'skip-active']) ageFile(store, id, 3_600_000);
+    for (const id of ['skip-new', 'skip-orphan']) ageFile(store, id, 3_600_000);
 
     const result = await sweepStalePendingRounds({
       roundStore: store,
-      referencedIds: ['skip-new', 'skip-fresh', 'skip-active'],
-      activeRoundIds: ['skip-active'],
+      referencedIds: ['skip-new', 'skip-fresh'],
       startedAt,
       minSilenceMs: SILENCE_MS,
       // 只有 skip-fresh 的轮文件「刚刚被写过」，其余都静默了一小时
@@ -159,7 +156,6 @@ describe('③ 清扫跳过四条', () => {
     expect(reasons['skip-new']).toBe('created-after-start');
     expect(reasons['skip-fresh']).toBe('fresh');
     expect(reasons['skip-orphan']).toBe('unreferenced');
-    expect(reasons['skip-active']).toBe('active');
     for (const id of Object.keys(reasons)) {
       expect(readRound(store, id).status).toBe('pending');
     }
