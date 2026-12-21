@@ -861,8 +861,14 @@ export interface IRoundStore {
    * 原子性保证：
    * - pending → complete 的状态转换必须是原子操作
    * - 写入失败时不部分更新
+   *
+   * `opts.requireUnsettled`（可选，**只给收场入口**）：盘上已是终态即拒绝落盘。收场是
+   * 幂等动作——两个窗口同时清扫 / 打捞同一残留轮时，后到的那份不得覆盖先到的（否则
+   * `interactiveInputs` 的 `unanswered` 转化会叠两条、正文被第二份时间戳改写）。
+   * ⚠️ `checkpoint` / 过程事件增量**不得**传：那些路径对已收场旧轮的「fresh 读 → 改 →
+   * save」是设计内行为（`roundEventCheckpoint` 实证）。
    */
-  save(round: Round): void;
+  save(round: Round, opts?: { readonly requireUnsettled?: boolean }): void;
 
   /**
    * 按 ID 获取问答闭环

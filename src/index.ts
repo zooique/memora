@@ -244,6 +244,11 @@ export {
   isRoundDeliveryComplete,
 } from '@/memory/roundStore.js';
 export type { RoundDeliveryVerdict } from '@/memory/roundStore.js';
+// 启动期残留轮清扫：宿主启动时把「被引用但没人写」的 pending/error 轮收场为 interrupted。
+// 收场动作内部复用 MessageHistory.appendInterrupted（不另写一份终态）。
+// 依赖 / 结果类型与阈值常量**不进包根**（PUBLIC-API-SURFACE-1「向 A」：每个导出须有真实
+// 消费方）——宿主按参数结构传对象、按返回值推导字段，签名漂移仍由宿主 typecheck 抓住。
+export { sweepStalePendingRounds } from '@/memory/pendingRoundSweep.js';
 
 // ─── 会话视图加载器导出 ─────────────────────────────────────
 // SessionViewLoader：将 Round ID 列表展开为完整对话视图

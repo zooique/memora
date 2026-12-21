@@ -8,6 +8,7 @@
  */
 
 import type { Round, RoundStatus, IRoundStore } from '@/memory/roundStore.js';
+import { isRoundSettled } from '@/memory/roundStore.js';
 import { isWithinLocalDay } from '@/utils/time.js';
 
 /**
@@ -44,8 +45,12 @@ export class InMemoryRoundStore implements IRoundStore {
    * 存储问答闭环（新增或更新）
    *
    * @param round - 问答闭环对象
+   * @param opts.requireUnsettled - 要求盘上未收场才写（收场幂等；见 `RoundSaveOptions`）
    */
-  save(round: Round): void {
+  save(round: Round, opts?: { readonly requireUnsettled?: boolean }): void {
+    const stored = this.rounds.get(round.id);
+    // 收场幂等闸：内存实现与宿主实现同一语义，否则内核测试会放过双写
+    if (opts?.requireUnsettled && stored && isRoundSettled(stored.status)) return;
     // 浅拷贝，防止外部修改影响内部状态
     this.rounds.set(round.id, { ...round });
   }

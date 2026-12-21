@@ -450,6 +450,14 @@ export class WorkspaceRoundStore implements IRoundStore {
   }
 
   /**
+   * 获取 Round 文件路径（公开只读视图：启动期清扫要 stat 它判「是否仍在写」，
+   * 路径约定只由本类持有，调用方不得自己拼 `rounds/<id>.json`）
+   */
+  roundFilePath(roundId: string): string {
+    return this.getRoundFilePath(roundId);
+  }
+
+  /**
    * 获取 Round 文件路径
    */
   private getRoundFilePath(roundId: string): string {
@@ -484,8 +492,12 @@ export class WorkspaceRoundStore implements IRoundStore {
    * 共享轮只要在**任一**引用会话里不是末位，即视为该会话的历史，禁止借道改写。
    * 不用 `updatedAt` 比大小、不另存「当前轮」字段。
    * 未注入 provider = 单进程 / 测试模式，闸关闭（生产装配点唯一：sessionStore 构造函数）。
+   *
+   * 🔴 第二道判据（只在同一个 if 里，不另开通道）：`opts.requireUnsettled` 为真时，
+   *   盘上已是终态即拒绝——收场动作幂等，双窗口同时清扫不得把后到的那份叠上去。
+   *   **仅收场入口传此参数**；checkpoint / 过程事件增量对已收场旧轮的读改写在设计内。
    */
-  save(round: Round): void {
+  save(round: Round, opts?: { readonly requireUnsettled?: boolean }): void {
     if (!isStorageCompatible(this.workspacePath)) {
       logger.warn({ roundId: round.id }, '数据目录版本高于本版，拒绝写入 Round');
       return;
@@ -494,6 +506,15 @@ export class WorkspaceRoundStore implements IRoundStore {
     // 读盘上现值判「是否已收场」：不能读内存缓存（缓存可能是旧快照）
     const stored = this.loadRoundFromFile(round.id);
     if (stored && isRoundSettled(stored.status)) {
+      // 收场幂等闸：调用方声明「只允许未收场时写」⇒ 盘上已终态一律拒，不看末位豁免
+      // （末位豁免是给「续跑过程事件」的，不是给「第二份收场」的）
+      if (opts?.requireUnsettled) {
+        logger.warn(
+          { roundId: round.id, storedStatus: stored.status },
+          '拒绝写入：收场要求「盘上未收场」，实际已是终态（重复收场）',
+        );
+        return;
+      }
       const continuableRoundIds = this.continuableRoundIdsProvider?.();
       // provider 已注入（生产模式）但不含该轮 ⇒ 拒绝；未注入（测试模式）⇒ 放行
       if (continuableRoundIds && !continuableRoundIds.has(round.id)) {

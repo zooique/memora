@@ -356,6 +356,10 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'SkillManager',
   'SourceValidationSeverity',
   'StrategyKeyFace',
+  // 启动期残留轮清扫（2026-12-21 · PENDING-ROUND-SWEEP-GAP-1，非 Breaking）：
+  // 消费面 = 宿主 `extension.ts` 启动挂点（在 `sweepOrphans` 之后，处理「有引用但没人收场」的另一半）。
+  // 收场内部复用 `MessageHistory.appendInterrupted`，不新增第二份终态实现；依赖/结果类型不进包根。
+  'sweepStalePendingRounds',
   'TRACE_SPANS',
   'ThinkingPhase',
   'ToolContext',

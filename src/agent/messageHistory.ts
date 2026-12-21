@@ -683,10 +683,12 @@ export class MessageHistory {
    *        从 processEvents 的 narrate 内容拼接派生）。缺省/空则**不写** assistantMessage，
    *        仍按 stop 语义收场
    * @param opts.interruptedMark 中断标记（缺省用 LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK）
+   * @param opts.requireUnsettled 收场幂等闸：盘上已终态即拒绝落盘（启动期清扫 / 并发打捞用；
+   *        运行期单次收场不需要，缺省 false）
    */
   async appendInterrupted(
     roundId: string,
-    opts?: { content?: string; interruptedMark?: string },
+    opts?: { content?: string; interruptedMark?: string; requireUnsettled?: boolean },
   ): Promise<void> {
     if (!roundId || !this.roundStore) return;
     try {
@@ -756,7 +758,7 @@ export class MessageHistory {
       };
       this.pendingRounds.delete(roundId);
       // 🔴 ADR-044：归属已在建轮时登记，收场只改状态；旧档引用字段不判不改不回写。
-      this.roundStore.save(completed);
+      this.roundStore.save(completed, { requireUnsettled: opts?.requireUnsettled === true });
       const sessionId = this.currentSessionName;
       logger.info(
         { roundId, sessionId, hasAssistant: content.length > 0 },

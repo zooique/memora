@@ -15,9 +15,11 @@
 import * as vscode from 'vscode';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import type { Agent, ArchiveMode, IRoundStore, IMemoryStorage } from '@zooique/memora';
 // GC 周期单点驱动取内核常量（不复制 24h 字面量）
-import { AGENT_CONSTANTS } from '@zooique/memora';
+import { AGENT_CONSTANTS, sweepStalePendingRounds } from '@zooique/memora';
+import { deriveNarrateText } from '../shared/narrateText.js';
 import { assembleAgent, createVscodeLogger, type AssembleOptions } from './host/assemble.js';
 import { createHostMemoryStorage } from './host/memoryStorage.js';
 import { resolveNoWorkspaceProjectPath } from './host/projectDataDir.js';
@@ -486,6 +488,8 @@ async function assembleAgentForSession(
 
 /** 插件激活入口 */
 export function activate(context: vscode.ExtensionContext): void {
+  // 本次宿主启动时刻：启动期清扫据此排除「启动之后才出现的轮」（可能是另一窗口正在跑的新轮）
+  const hostStartedAt = Date.now();
   // 扩展版本（MCP clientInfo 遥测用）：取扩展清单，版本号唯一真源 = package.json
   extensionVersion = context.extension.packageJSON.version;
   // 创建日志输出通道 —— 内核日志将导向此通道，用户可在 VS Code 输出面板查看
@@ -782,12 +786,38 @@ export function activate(context: vscode.ExtensionContext): void {
   // 存活保护必须显式带上：刚失去引用的轮给 24h 后悔窗口，无保护会立即移入回收站。
   const sweptIds = roundStore.sweepOrphans(DEFAULT_SWEEP_MIN_AGE_MS);
   if (sweptIds.length > 0) {
-    console.info(`Memora 启动清扫无引用问答闭环 ${sweptIds.length} 条`);
-    // 对称的另一半：被清扫轮的 round-summary 摘要暂存，
+    console.info(`Memora 启动清扫无引用问答闭环 ${sweptIds.length} 条`); // 对称的另一半：被清扫轮的 round-summary 摘要暂存，
     // 待 Agent 装配后延迟联动软删——清扫发生在启动时 Agent 尚未装配，无法直接访问记忆库。
     // 详见 setAgentFactory 处的消费逻辑。
     pendingSweptRoundIds.push(...sweptIds);
   }
+
+  // 残留轮清扫（与孤儿清扫同一挂点，判据互补不重叠）：孤儿 = 无会话引用（物理回收），
+  // 残留 = 有引用但没人收场（改状态）。只碰「启动前创建 + 轮文件静默超阈值」的 pending/error 轮，
+  // 判据全文见 `pendingRoundSweep` 头注；收场走内核 `MessageHistory.appendInterrupted` 同一份实现。
+  // 不 await：activate 是同步函数；收场面本身是同步 fs，微任务内即落盘。
+  void sweepStalePendingRounds({
+    roundStore,
+    referencedIds: sessionStore.referencedIds(),
+    startedAt: hostStartedAt,
+    fileMtimeMs: (roundId) => {
+      try {
+        return statSync(roundStore.roundFilePath(roundId)).mtimeMs;
+      } catch {
+        return null;
+      }
+    },
+    // 与「打开会话打捞」同一份正文派生：同一轮不该因为收场路径不同而一个有正文一个没有
+    deriveContent: (round) => deriveNarrateText(round.processEvents),
+  })
+    .then((result) => {
+      if (result.settled.length > 0) {
+        console.info(`Memora 启动收场残留问答轮 ${result.settled.length} 条`);
+      }
+    })
+    .catch((err: unknown) => {
+      console.warn('Memora 启动期残留轮清扫失败（不影响对话）', err);
+    });
 
   // 视图加载器：将 Session（Round ID 列表）+ RoundStore 组合为完整视图
   const viewLoader = new WorkspaceSessionViewLoader(roundStore, sessionStore);
