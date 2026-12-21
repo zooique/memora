@@ -45,7 +45,7 @@ export class InMemoryRoundStore implements IRoundStore {
    * 存储问答闭环（新增或更新）
    *
    * @param round - 问答闭环对象
-   * @param opts.requireUnsettled - 要求盘上未收场才写（收场幂等；见 `RoundSaveOptions`）
+   * @param opts.requireUnsettled - 要求盘上未收场才写（收场幂等；语义同 `IRoundStore.save` 的可选参数）
    */
   save(round: Round, opts?: { readonly requireUnsettled?: boolean }): void {
     const stored = this.rounds.get(round.id);

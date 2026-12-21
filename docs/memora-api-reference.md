@@ -88,7 +88,7 @@ configDir/
 | 内核怎么用它 | 调方法：`upsert` / `getById` / `search` / `getAllSources`… | 记忆库落哪、叫什么名，由宿主自定，内核不参与（`dataDir` 只是 Agent 级资源目录，内核不假设其下文件形态） |
 | 管什么 | "怎么存取记忆"（逻辑），内核不关心内部是 SQLite 还是内存 | "记忆库与项目注册表放哪个目录"（物理位置） |
 | 谁实现 | 宿主实现（如 SqliteMemoryStorage） | 宿主传路径 |
-| 关系 | `dataDir` 指向目录；宿主按自己的持久化形态构造 storage（JSON 文件 / SQLite 皆可） | 内核用 `dataDir` 推导注册表路径；**项目锁文件不由 `dataDir` 推导**，它固定落 `<projectPath>/.memora/.lock` |
+| 关系 | `dataDir` 指向目录；宿主按自己的持久化形态构造 storage（JSON 文件 / SQLite 皆可） | `dataDir` 即项目运行时数据目录（`ProjectContext.memoraDir`）：锁文件 `.lock`、输出卸载 `outputs/`、作品投影 `work-projections.json` 都落其下；内核不拼 `<projectPath>/.memora` |
 | 缺省 | 不传 → 内置内存实现（仅内存，不挂公共面） | **必填，无默认值**（目录位置与层级语义是宿主的产品决策，内核不假设） |
 
 一句话：`storage` 是宿主**怎么**存取的实现，`dataDir` 是存取内容**落在哪个目录**的配置——一个管"如何"，一个管"何处"。
@@ -285,7 +285,7 @@ Agent 通过一组 getter 暴露专职 Manager 与组件。详见后续章节。
 |------|------|------|
 | `projectPath` | `string` | 项目根目录的绝对路径（构造时钉死，不可改绑） |
 | `projectName` | `string` | 项目名称（显式传入优先，否则取目录名；内核不读任何注册表） |
-| `memoraDir` | `string` | `.memora/` 目录的绝对路径 |
+| `memoraDir` | `string` | 项目运行时数据目录的绝对路径（= 宿主传入的 `dataDir`；`outputs/`、`work-projections.json`、`.lock` 落其下） |
 | `index` | `IMemoryStorage` | 记忆存储接口 |
 | `security` | `SecurityGuard \| null` | 安全守卫（未注入 `createSecurityGuard` 工厂时为 `null`） |
 | `bootstrapMemories` | `Memory[]` | 启动必召记忆——**恒为空数组**（设定记忆归角色包内容层，ADR-025） |
@@ -638,8 +638,9 @@ interface ISessionStore {
 ### 6.2 多项目怎么办（形态定案）
 
 **一个 Agent 绑定一个项目**——内核不提供项目切换，也不维护跨项目名单。多项目的正确做法是
-**宿主为每个项目各创建一个 Agent 实例**（项目数据本就隔离在项目自己的 `.memora/` 下：
-`dataDir = <projectPath>/.memora`，记忆 / 会话 / round 三家 store 同目录）。
+**宿主为每个项目各创建一个 Agent 实例**（项目运行时数据隔离在各实例传入的 `dataDir` 下：
+记忆 / 会话 / round 三家 store 同目录；第一宿主 memora-vscode 把它放在用户目录
+`projects/<项目键>/`，项目内 `.memora/` 只留配置与资产）。
 
 需要「最近项目列表」时由宿主自持（VS Code 用 `recent folders`、扫 `.memora` 等），比内核管
 项目名单更合边界——内核不假设多项目目录的位置与形态。
@@ -1003,7 +1004,7 @@ interface BackgroundTask {
 
 > 注：`WorkProjectionManager` 自 4.0.0 起为**内部类型**（不可具名 import），此处仅作 `agent.works` 的签名描述；可具名 import 的公开面以 §十六 为准。
 
-作品投影是**项目文件的「极简指针索引」**：一张清单，记录项目关键文件的 `name`（文件名）+ `description`（一句话说明）+ `source`（源文件路径），存储在**项目级文件** `<memoraDir>/work-projections.json`（JSON 数组，不进入记忆库）。**只存指针不存内容**——AI 按 `description` 自主判断相关性，再按需 `read_file` 读取 `source` 原文（设计详述见 [architecture/work-projection.md](architecture/work-projection.md)）。
+作品投影是**项目文件的「极简指针索引」**：一张清单，记录项目关键文件的 `name`（文件名）+ `description`（一句话说明）+ `source`（源文件路径），存储在**项目运行时数据目录下的文件** `<memoraDir>/work-projections.json`（JSON 数组，不进入记忆库）。**只存指针不存内容**——AI 按 `description` 自主判断相关性，再按需 `read_file` 读取 `source` 原文（设计详述见 [architecture/work-projection.md](architecture/work-projection.md)）。
 
 > **与记忆系统的边界**：作品投影是"作品感知"而非"对话记忆"（对话记忆唯一为 round-summary，沉淀在记忆库）。它**不参与记忆召回、不参与记忆治理**（去重/冲突检测不覆盖），随项目隔离——换项目即消失。装配链已在系统提示词自动注入投影块（`contextBlock()`），宿主无需手动注入。
 
@@ -1442,12 +1443,13 @@ export type {
 
 ### 内部数据写入（不越界）
 
-Agent 内部只维护一个状态文件，路径全部由宿主传入的路径推导，内核不假设 `~/.memora/` 一类的用户级默认位置：
+内核只往宿主传入的目录写，不假设 `~/.memora/` 一类的用户级默认位置，也不拼 `<projectPath>/.memora`：
 
-- `.lock`（项目锁）——固定落 `<projectPath>/.memora/.lock`，**不由 `dataDir` 推导**
+- `.lock`（项目锁）——落 `dataDir`（= `ProjectContext.memoraDir`）下
+- `outputs/`（上下文卸载落盘）、`work-projections.json`（作品投影索引）——同落 `dataDir` 下
 
-`dataDir` 仅作 Agent 级资源目录（确保存在）；宿主注入 `IMemoryStorage` 时内核**不**在该目录下
-落任何文件。（PR-SWITCH-1 前内核曾在此写 `projects.json` 跨项目注册表，随多项目形态定案删除。）
+宿主注入 `IMemoryStorage` 时内核不碰记忆库文件本身，但上述运行时条目仍在 `dataDir` 下。
+（PR-SWITCH-1 前内核曾在此写 `projects.json` 跨项目注册表，随多项目形态定案删除。）
 
 ---
 

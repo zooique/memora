@@ -96,7 +96,7 @@ export class ProjectManager {
     configDir?: string,
     agentDataDir?: string,
   ) => SecurityGuard;
-  /** 锁文件管理器（专职 .memora/.lock） */
+  /** 锁文件管理器（专职项目数据目录下的 `.lock`，随 `agentDataDir` 落位） */
   private readonly lockManager: LockManager;
 
   constructor(options: ProjectManagerOptions) {

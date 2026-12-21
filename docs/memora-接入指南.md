@@ -66,14 +66,14 @@
 | 路径 | 用途 | 示例 |
 |------|------|------|
 | `AgentOptions.configDir` | 配置根目录（role-packs / skills） | 嵌入宿主程序 |
-| `AgentOptions.dataDir` | 记忆数据目录（**必填**；记忆库形态由宿主的 `storage` 实现决定） | 宿主自定 |
-| `projectPath/.memora/` | 项目级配置（rules/skills）+ 项目锁文件 `.lock` | 跟作品走 |
+| `AgentOptions.dataDir` | 项目运行时数据目录（**必填**；锁 `.lock`、输出卸载 `outputs/`、作品投影落此；记忆库形态由宿主的 `storage` 实现决定） | 宿主自定 |
+| `projectPath/.memora/` | 项目级配置（rules/skills） | 跟作品走 |
 
 **小说生成器推荐布局：**
 ```
 小说项目/
-├── .memora/           ← 项目级配置（rules + skills）+ 内核写入的 .lock
-└── .memora-data/      ← dataDir 指向此处（Agent 级资源目录；宿主注入 storage 时内核不在此落文件）
+├── .memora/           ← 项目级配置（rules + skills）
+└── .memora-data/      ← dataDir 指向此处（项目运行时数据目录：内核写入的 .lock / outputs/ / work-projections.json 与宿主的记忆库都在这里）
     └── <记忆库>        ← 由宿主的 storage 决定形态与文件名
 ```
 
@@ -118,7 +118,7 @@ const backgroundProvider = createProviderFromConfig('background', {
 // 可选：注入存储层（不传则用内核内置内存实现，仅内存不落盘；该类不挂公共面——PUB-API-PRUNE-2 收面）。
 //         后端由宿主自选，二选一即可：
 const storage: IMemoryStorage = new MySqliteStorage('/path/to/memora.db'); // SQLite（同步实现天然对齐）
-// const storage: IMemoryStorage = new MyJsonStorage('/path/to/memories.json'); // JSON 文件（备用；第一宿主 memora-vscode 已改用 SQLite `.memora/memories.db`）
+// const storage: IMemoryStorage = new MyJsonStorage('/path/to/memories.json'); // JSON 文件（备用；第一宿主 memora-vscode 已改用 SQLite，库在用户目录 projects/<项目键>/memories.db）
 
 // 可选：全局替换日志实现（不调用则使用内核内置 console fallback，写 stderr；宿主可注入任意 ILogger 实现）
 setLogger(myCustomLogger);
@@ -320,7 +320,7 @@ await agentB.init();
 ```
 
 **跨项目**：每个实例各自持有记忆库（宿主注入的 storage）、会话存储、项目锁、安全守卫、
-角色包管理器——项目数据天然隔离在项目自己的 `.memora/` 下。
+角色包管理器——项目数据天然隔离在各实例传入的 `dataDir` 下。
 **同项目多实例**：这些实例按会话装配，但必须共享同一份 `sessionStore` / `roundStore` 单例
 （见下表），不能各建一份。
 
@@ -696,9 +696,9 @@ for (const chapter of chapters) {
 
 **前提：存储方案由宿主自选，内核只定契约。** 内核只定义 `IMemoryStorage` / `ISessionStore` 接口，**不规定后端**——SQLite、JSON 文件、内存实现一视同仁，任何后端都不得被写进内核逻辑（5.0.0 起内核**提供**可选的 SQLite 实现 `createNodeSqliteStorage`，但那是「多一个可选实现」，**不是**把后端写进逻辑——选哪个仍归宿主，`Agent` 构造契约不变）。接口方法为**同步语义**（对齐 better-sqlite3），异步后端需另行扩展接口；JSON 落地实现在同步路径上做全量重写，记忆量增长时由宿主自行评估更优后端（阈值与权衡见 `storageInterface.ts` 头注释）。第一宿主 memora-vscode 当前用 JSON 文件，换成 SQLite **不需要改内核**。
 
-1. **必填三项：`projectPath` / `provider` / `dataDir`** — 三者均无缺省值，缺一即无法构造（`AgentOptions` 中这三个字段**不带 `?`**，其余全部可选）。`projectPath` 决定项目级配置与锁的锚点，`provider` 是前台 LLM 调用入口，`dataDir` 是 Agent 级资源目录。**`storage` 缺省为内置内存实现**（对话与记忆闭环照常，仅不持久化）⇒ 想落盘直接用 `createNodeSqliteStorage`，**无需自实现存储接口**。
+1. **必填三项：`projectPath` / `provider` / `dataDir`** — 三者均无缺省值，缺一即无法构造（`AgentOptions` 中这三个字段**不带 `?`**，其余全部可选）。`projectPath` 决定项目级配置（`<projectPath>/.memora`）的锚点，`provider` 是前台 LLM 调用入口，`dataDir` 是项目运行时数据目录（锁、输出卸载、作品投影随它落位）。**`storage` 缺省为内置内存实现**（对话与记忆闭环照常，仅不持久化）⇒ 想落盘直接用 `createNodeSqliteStorage`，**无需自实现存储接口**。
 2. **configDir** 指向 Agent 级配置目录，所有项目共享
-3. **项目级 `.memora/`** 放项目级配置（`rules/`、`skills/`）与内核写入的项目锁 `.lock`；`dataDir` 若指向此处（第一宿主 memora-vscode 即如此），记忆库与会话也落在这里
+3. **项目级 `.memora/`** 只放项目级配置（`rules/`、`skills/`）；运行时数据（锁 `.lock`、输出卸载、作品投影、会话 / 记忆库）落宿主传入的 `dataDir`——第一宿主 memora-vscode 把它放在用户目录 `projects/<项目键>/`
 4. **角色包只能手动切换**（`agent.switchRolePack(name)` / `agent.rolePack.activate(name)`）——无输入自动匹配、无粘性锁存、无互斥触发；已激活的角色包在当前会话内保持固定（v0.13 已移除自动匹配全链）
 5. **对话历史随 Agent 持久化** — `sessionStore` 是实例级注入的，**切会话不换存储**；未注入则仅内存保存
 6. **Manager 访问器在 `init()` 前返回 `null`** — 所有 `agent.rolePack.xxx()` / `agent.memory.xxx()` 等调用必须在 `init()` 之后
@@ -746,7 +746,7 @@ preExecutionCheck: () => ({ skip: false }),  // 放行，等价于 allow
 
 ### 为什么是硬约束（双实例覆盖写）
 
-会话与 round 落盘的最终载体是同一份工作区数据目录（`.memora/sessions/` 每会话一文件 + `rounds/` 每轮一文件）。若 UI 面板与 Agent 各自 `new` 一份 store：
+会话与 round 落盘的最终载体是同一份项目数据目录（`dataDir` 下的 `sessions/` 每会话一文件 + `rounds/` 每轮一文件）。若 UI 面板与 Agent 各自 `new` 一份 store：
 
 - 两侧各自 `load()` 后内存状态分叉；
 - 任一侧 `save()` 都只写自己内存视角，**后写覆盖先写** → 另一侧已追加的会话 / 消息丢失；

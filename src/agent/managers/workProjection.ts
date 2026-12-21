@@ -233,7 +233,7 @@ export class WorkProjectionManager {
   private fileWasMalformed = false;
 
   /**
-   * @param memoraDir 项目级 .memora/ 目录
+   * @param memoraDir 项目运行时数据目录（宿主注入的 dataDir = `ProjectContext.memoraDir`）
    * @param onGenerated 投影登记回调（宿主通知用，可选）
    * @param projectDir 项目根目录（用于路径穿越防御，可选）
    * @param workspaceTrusted 工作区信任态快照（**非 `true` 一律按未信任**，与
