@@ -1330,6 +1330,14 @@ export type { RoundDeliveryVerdict } from '@zooique/memora';
 //   `delivery-failed`（交付失败轮的收场也是 `interrupted`，与用户中断只差这条证据）优先于另两档，
 //   撞顶与截断并存时撞顶优先
 
+// 启动期残留轮清扫：把「被会话引用、但没有任何进程在写」的 pending/error 轮收场为 interrupted
+export { sweepStalePendingRounds } from '@zooique/memora';
+// 调用面 = 宿主启动挂点（`activate` 里紧邻孤儿清扫，不 await）；跳过判据三条：无会话引用 /
+//   本次启动之后创建 / 轮文件 mtime 距今不足静默阈值（缺省 120s）。
+// 收场复用 `MessageHistory.appendInterrupted(roundId, { content?, requireUnsettled: true })`，
+//   不自造第二份终态；依赖与结果类型**不在包根**（`PUBLIC-API-SURFACE-1` 向 A），按参数结构传对象、按返回值取字段。
+// ⚠️ 跨进程没有共享活性信号：同 workspace 双窗口时，另一窗口跑着的轮若超过静默阈值没有落盘，仍可能被误判为残留。
+
 // 记忆
 export { SOURCE_LABELS, SUMMARY_TYPES } from '@zooique/memora';
 export type { Memory } from '@zooique/memora';
