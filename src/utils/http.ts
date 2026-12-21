@@ -2,6 +2,7 @@
  * HTTP 网络工具：浏览器 User-Agent 常量 + 带超时、有界正文读取的 fetch。
  * web-search / web-fetch 默认实现共享，避免同语义逻辑双处维护（SSOT 下沉）。
  */
+import { resolveHostFetch } from '@/utils/hostFetch.js';
 /** 通用浏览器 User-Agent（避免被目标站当作爬虫拒绝） */
 export const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -32,7 +33,9 @@ export async function fetchWithDeadline(
     signal?.removeEventListener('abort', onExternalAbort);
   };
   try {
-    const response = await fetch(url, {
+    // 同 LLM 出站链路：不用宿主代理补丁版 fetch（实测会永久挂住且 AbortSignal 不生效），
+    // 见 `resolveHostFetch` / ADR-048
+    const response = await resolveHostFetch()(url, {
       headers: userAgent ? { 'User-Agent': userAgent } : undefined,
       signal: controller.signal,
     });
