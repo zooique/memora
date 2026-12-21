@@ -402,6 +402,10 @@ export const tokens = `
      * 不设 min-width ⇒ 面板拖到极窄也不产生横向滚动。 */
     --settings-col-w: calc(var(--dim-3xl) * 2);
 
+    /* 对话正文列宽上限：与设置页内容列同值（一处改、两处跟）。
+       只在宽视口生效（chatStyles 的媒体查询消费），侧栏态不命中 ⇒ 布局不变。 */
+    --chat-col-w: var(--settings-col-w);
+
     /* === L1 基础令牌：动画/过渡时长刻度（全库唯一动画时长源，chatStyles 引用） === */
     --dur-fast: 120ms;        /* 快速过渡（hover / 瞬时反馈） */
     --dur-base: 150ms;       /* 常规过渡（颜色 / 边框 / 位移） */

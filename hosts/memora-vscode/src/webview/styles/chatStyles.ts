@@ -44,6 +44,17 @@ export const chatStyles = `
     display: flex; flex-direction: column; gap: var(--sp-4, 10px);
     position: relative; z-index: var(--z-base);
   }
+  /* 宽视口下正文列限宽（CHAT-COL-1）：编辑器页与被拉宽的侧栏都受益，
+     侧栏常态 <900px 不命中 ⇒ 该形态逐字不变。空态卡片自带 320 上限，不参与限宽，
+     否则会被放大到 720 反而变空。 */
+  @media (min-width: 900px) {
+    #messages > :not(.empty-state) {
+      width: 100%;
+      max-width: var(--chat-col-w);
+      margin-left: auto;
+      margin-right: auto;
+    }
+  }
   /* 一键到底按钮（对齐 TRAE App「上滚后回到底部」）：
    * 用户上滚离开底部时浮现于消息区右下角，点击回到底部后隐藏。
    * 圆形次级按钮：半透明表面 + 边框，不抢消息主体；z-index 高于消息、低于输入区。
@@ -2339,6 +2350,13 @@ export const chatStyles = `
   }
   body[data-form='assistant'] .round-group:hover .round-group__footer:not(.is-pending),
   body[data-form='assistant'] .round-group__footer:not(.is-pending):focus-within {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  /* 失败/中断轮的重发常驻可见（RECOVERY-RETRY-1）：底栏默认 opacity:0 靠 hover 显形，
+   * 但失败时要求用户先学会「把鼠标移上去」才找得到出口，等于没给出口。
+   * :has 只在重发真正显形（hidden 已摘）的那一轮解开隐藏，成功轮逐字不动。 */
+  body[data-form='assistant'] .round-group__footer:has([data-round-action='retry']:not([hidden])) {
     opacity: 1;
     transform: translateY(0);
   }

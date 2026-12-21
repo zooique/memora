@@ -66,5 +66,5 @@ export function buildMemoryBodyHtml(l10n: {
       <p id="govDetail" class="governance-detail" hidden></p>
     </div>
 
-    <p class="footer-hint">${l10n.t('Memories are sorted by importance. Click an entry to see its full text.')}</p>`;
+    <p class="footer-hint">${l10n.t('Memories are listed by most recent activity (newest write or recall first). Click an entry to see its full text.')}</p>`;
 }

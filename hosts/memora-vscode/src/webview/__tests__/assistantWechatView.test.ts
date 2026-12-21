@@ -47,14 +47,15 @@ function driveRoundWithSupplement(form: 'self' | 'assistant', roundId: string): 
 }
 
 describe('助手窗微信心智对齐（ASSISTANT-WECHAT-UX-1）', () => {
-  it('① 底栏：助手形态只留复制，self 形态三个轮级动作一个不少', () => {
+  it('① 底栏：助手形态成功轮只留复制，self 形态三个轮级动作一个不少', () => {
     driveRoundWithSupplement('assistant', 'r1');
     const aFooter = document.querySelector<HTMLElement>(
       '.round-group[data-round-id="r1"] .round-group__footer',
     );
     expect(aFooter).not.toBeNull();
     expect(aFooter!.querySelector('.msg-copy-icon')).not.toBeNull();
-    expect(aFooter!.querySelectorAll('[data-round-action]').length).toBe(0);
+    // 成功轮：重发按钮已建但隐藏（RECOVERY-RETRY-1 只在失败/中断轮显形）
+    expect(aFooter!.querySelectorAll('[data-round-action]:not([hidden])').length).toBe(0);
 
     // self 形态：同一事件序，三个轮级动作照常出现（不带伤）
     driveRoundWithSupplement('self', 'r2');
@@ -63,6 +64,32 @@ describe('助手窗微信心智对齐（ASSISTANT-WECHAT-UX-1）', () => {
     );
     expect(sFooter!.querySelectorAll('[data-round-action]').length).toBe(3);
     expect(sFooter!.querySelector('.msg-delete-icon')).not.toBeNull();
+  });
+
+  it('①b 失败轮：助手形态显形重发，点击走 regenerate 协议（不新造重试通道）', () => {
+    const { postMessage } = mountChatView('assistant');
+    dispatch({ type: 'user', text: '这轮会失败', ts: '2026-12-21T10:00:00.000Z' });
+    dispatch({ type: 'chunk', content: '半截', ts: '2026-12-21T10:00:01.000Z', roundId: 'rf' });
+    dispatch({ type: 'done', roundId: 'rf', roundStatus: 'failed', failed: true });
+
+    const footer = document.querySelector<HTMLElement>(
+      '.round-group[data-round-id="rf"] .round-group__footer',
+    );
+    expect(footer).not.toBeNull();
+    const retry = footer!.querySelector<HTMLButtonElement>('[data-round-action="retry"]');
+    expect(retry).not.toBeNull();
+    expect(retry!.hidden).toBe(false);
+    // 与真源表同一 title（语言包就绪后求值，不写死字符串）
+    expect(retry!.getAttribute('aria-label')).toBe(
+      'Regenerate this turn (deletes this turn and all later turns, then resends the original text)',
+    );
+
+    retry!.click();
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'input',
+      kind: 'regenerate',
+      roundId: 'rf',
+    });
   });
 
   it('② 补充输入上屏：ASSISTANT-INPUT-BUBBLE-1 助手形态与普通用户气泡同形（self 形态过程行不变）', () => {

@@ -213,7 +213,7 @@
   "Automatic archiving": "",
   "Manual only": "",
   "Automatic: when you switch away from or fork a conversation, a conversation summary and topic are generated automatically (the search data for the history list). Manual only: generated only when triggered by hand. <strong>Round summaries are not affected</strong> (they are always generated, so conversation memories keep accumulating as usual). Switching while a conversation is running is rejected by the kernel for hot reload — the preference takes effect when the current conversation ends.": "",
-  "Memories are sorted by importance. Click an entry to see its full text.": "",
+  "Memories are listed by most recent activity (newest write or recall first). Click an entry to see its full text.": "",
   "No memories yet": "",
   "Round-summary memories distilled from conversations will appear here.": "",
   "No matching memories": "",

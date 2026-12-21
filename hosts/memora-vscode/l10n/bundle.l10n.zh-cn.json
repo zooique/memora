@@ -213,7 +213,7 @@
   "Automatic archiving": "自动归档",
   "Manual only": "仅手动归档",
   "Automatic: when you switch away from or fork a conversation, a conversation summary and topic are generated automatically (the search data for the history list). Manual only: generated only when triggered by hand. <strong>Round summaries are not affected</strong> (they are always generated, so conversation memories keep accumulating as usual). Switching while a conversation is running is rejected by the kernel for hot reload — the preference takes effect when the current conversation ends.": "自动归档：切换 / 分叉离开会话时自动生成会话摘要与主题（历史列表的检索数据）；仅手动归档：只在手动触发时生成。<strong>轮次摘要不受影响</strong>（总是生成，对话记忆照常沉淀）。对话进行中切换时，内核拒绝热改——偏好保存后到当前对话结束生效。",
-  "Memories are sorted by importance. Click an entry to see its full text.": "记忆按重要度排序，点击条目查看全文。",
+  "Memories are listed by most recent activity (newest write or recall first). Click an entry to see its full text.": "记忆按最近更新时间排序（最近写入或被想起的在前），点击条目查看全文。",
   "No memories yet": "暂无记忆",
   "Round-summary memories distilled from conversations will appear here.": "对话沉淀的 round-summary 记忆会出现在这里",
   "No matching memories": "没有匹配的记忆",
