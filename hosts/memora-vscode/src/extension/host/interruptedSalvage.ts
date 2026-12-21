@@ -146,7 +146,12 @@ export async function salvageInterruptedRounds(deps: InterruptedSalvageDeps): Pr
     // 文本派生走 shared 单点（webview 的中断轮「复制」用同一函数）：两处若各写一遍，
     // 「复制出来的文本」与「重启后恢复出来的文本」会分叉，且分叉时无任何报错。
     // 取 `marked`：与刚落盘的内容同源（含刚补的标记、且是盘上现值，不是列表快照）。
-    await history.appendInterrupted(round.id, { content: deriveNarrateText(marked.processEvents) });
+    // 带 `requireUnsettled`：列表到收场之间有竞态窗（另一窗口已把该轮收场），后到的这份
+    // 不得覆盖先到的终态——与启动期清扫同一道闸。
+    await history.appendInterrupted(round.id, {
+      content: deriveNarrateText(marked.processEvents),
+      requireUnsettled: true,
+    });
   }
   return ordered.length;
 }

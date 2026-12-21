@@ -8,6 +8,7 @@
  *   ④ 整轮回写取**盘上现值**：列表快照之后新落盘的事件不得被写丢；
  *   ⑤ 盘上已消失的候选**不回退旧缓存**（否则会把已删轮复活）。
  *   ⑥ 传了 `roundIds` 时按会话引用枚举（不限创建日），且只收 pending/error。
+ *   ⑦ 收场带 `requireUnsettled`：列表到收场之间的竞态窗里，另一窗口已收场的轮不被第二份覆盖。
  */
 import { describe, expect, it } from 'vitest';
 import type { Round } from '@zooique/memora';
@@ -56,6 +57,8 @@ function harness(rounds: Round[], freshRead?: (id: string) => Round | null) {
   const saved: Round[] = [];
   /** 写盘与收场的调用顺序（'save' / 'settle:<id>'） */
   const order: string[] = [];
+  /** 每次收场收到的 opts（钉「打捞必须带收场幂等闸」） */
+  const settleOpts: { content?: string; requireUnsettled?: boolean }[] = [];
   const store = {
     listInterruptedRecent: () => rounds,
     getById: (id: string) => rounds.find((r) => r.id === id) ?? null,
@@ -66,8 +69,12 @@ function harness(rounds: Round[], freshRead?: (id: string) => Round | null) {
     },
   };
   const history = {
-    appendInterrupted: async (id: string) => {
+    appendInterrupted: async (
+      id: string,
+      opts?: { content?: string; requireUnsettled?: boolean },
+    ) => {
       order.push(`settle:${id}`);
+      settleOpts.push(opts ?? {});
     },
   };
   return {
@@ -78,6 +85,7 @@ function harness(rounds: Round[], freshRead?: (id: string) => Round | null) {
     } as Parameters<typeof salvageInterruptedRounds>[0],
     saved,
     order,
+    settleOpts,
   };
 }
 
@@ -100,6 +108,15 @@ describe('salvageInterruptedRounds', () => {
       seq: 2,
       payload: { stopReason: 'interrupted' },
     });
+  });
+
+  it('收场必须带 requireUnsettled：另一窗口已收场的轮不得被第二份覆盖', async () => {
+    const h = harness([pendingRound('r5', [thought(1)])]);
+
+    await expect(salvageInterruptedRounds(h.deps)).resolves.toBe(1);
+
+    expect(h.settleOpts).toHaveLength(1);
+    expect(h.settleOpts[0]).toMatchObject({ requireUnsettled: true });
   });
 
   it('已有终止证据的轮不补标记（不把普通中断冒充崩溃恢复）', async () => {
