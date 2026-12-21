@@ -10,7 +10,7 @@ Memora 是内核驱动的 **VS Code AI 助手**：薄壳装配、复用内核全
 
 **手机端**：[github.com/zooique/memora-mobile](https://github.com/zooique/memora-mobile)——远程控制配套手机 App（前往 Releases 下载最新版）
 
-**内核**：基于 npm 包 [@zooique/memora](https://www.npmjs.com/package/@zooique/memora) `8.0.0` 开发（本版本内联的内核代次，随宿主版本发布核对）
+**内核**：基于 npm 包 [@zooique/memora](https://www.npmjs.com/package/@zooique/memora) `9.0.0` 开发（本版本内联的内核代次，随宿主版本发布核对）
 
 ---
 
@@ -184,11 +184,12 @@ set MEMORA_API_KEY=你的key
 
 ## 数据存储
 
-插件数据分**项目级 / 用户级**两级存储（插件定义行为，全部走 VS Code 原生机制，不额外创建用户目录文件夹）：
+插件数据分**项目级 / 用户级**两级存储（插件定义行为，全部走 VS Code 原生机制；项目运行时数据落用户级数据目录）：
 
 | 层级 | 位置 | 内容 |
 |------|------|------|
-| 项目级 | 工作区 `.memora/` 目录 | 会话记录 `sessions/`（每会话一文件）与 `rounds/` / 记忆库 `memories.db`（SQLite；旧 `memories.json` 仅一次性迁移） |
+| 项目级 | 工作区 `.memora/` 目录 | 项目配置与资产：`config.json`、`skills/`、`role-packs/`（随项目工作区走） |
+| 用户级（运行时数据） | `$MEMORA_HOME` 或 `~/.memora/projects/<项目键>/` | 会话记录、轮次、记忆库 `memories.db`（SQLite；旧 `memories.json` 仅一次性迁移）、附件与工具卸载输出——本机私有，按项目键一项目一目录 |
 | 用户级 | VS Code 用户设置 `settings.json` | 大模型 Provider 配置（别名 / 模型 / Base URL，**不含 API Key**） |
 | 用户级 | VS Code 用户设置 `settings.json` | 搜索引擎偏好：`memora.searchEngine`（预设或自定义引擎名）与 `memora.customSearchEngines`（自定义清单，`application` 作用域 = 跨项目共享） |
 | 用户级 | VS Code 用户设置 `settings.json` | AI 回答语言：`memora.answerLanguage`（留空或 `auto` = 跟随 VS Code 显示语言；也可直接填语言名，如 `日语`。**只影响回答语言，不改界面文案**，改完下一轮生效）。也可在**设置 › 常规**中用「自动 / 手动」切换编辑 |
@@ -198,10 +199,11 @@ set MEMORA_API_KEY=你的key
 
 补充说明：
 
-- **项目级 `.memora/`**：一个项目一份记忆，随项目工作区走（可提交或忽略由你决定）。
+- **项目运行时数据在用户目录**：按项目规范路径派生稳定键（`<slug>-<hash>`），一个项目一个目录——对话、附件、记忆不进工作区仓库，`git add -A` 也带不走。此前写在 `<工作区>/.memora/` 的运行时条目会在启动时自动一次性迁移（ADR-051）；迁移后 `.memora/` 只留配置与资产。
+- **项目级 `.memora/`**：本项目的配置与资产，随项目工作区走（可提交或忽略由你决定）。
 - **用户级配置**在 VS Code 用户数据目录（Windows：`AppData/Roaming/Code/User/`）。Provider 配置存用户级而非项目级——跨项目共享，切换项目无需重配，且不污染项目 `.vscode/settings.json`。
 - **API Key 存 SecretStorage（VS Code 加密存储）**：不会写入 settings.json 或进 git。**找不到明文文件是正常的安全设计**，密钥本就不该以明文落盘。
-- **恢复初始状态**：设置面板「安全」页或命令面板 `Memora: 恢复初始状态` 可一键清空上表全部用户级存储；项目级 `.memora/` 与项目设置不受影响。
+- **恢复初始状态**：设置面板「安全」页或命令面板 `Memora: 恢复初始状态` 可一键清空上表全部用户级存储；本项目的运行时数据目录（`projects/<项目键>/`）、项目配置（`.memora/`）与项目设置不受影响。
 - 若此前旧版本把 Provider 配置写进了项目 `.vscode/settings.json`，插件启动时会自动迁移到用户级并清理残留。
 
 ## 常见问题（排障）

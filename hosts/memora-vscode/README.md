@@ -10,7 +10,7 @@ Memora is a kernel-driven **VS Code AI assistant**: a thin shell that assembles 
 
 **Phone app**: [github.com/zooique/memora-mobile](https://github.com/zooique/memora-mobile) — the companion app for remote control (download the latest release)
 
-**Kernel**: built on the npm package [@zooique/memora](https://www.npmjs.com/package/@zooique/memora) `8.0.0` (the kernel generation bundled into this version, reconciled with every host release)
+**Kernel**: built on the npm package [@zooique/memora](https://www.npmjs.com/package/@zooique/memora) `9.0.0` (the kernel generation bundled into this version, reconciled with every host release)
 
 ---
 
@@ -184,11 +184,12 @@ After sending a message, hover the context-usage ring — the card footer shows 
 
 ## Data storage
 
-Extension data comes in two levels — **project level and user level**. The extension defines the behaviour, everything uses VS Code's native mechanisms, and no extra user folder is created:
+Extension data comes in two levels — **project level and user level**. Everything uses VS Code's native mechanisms, and per-project runtime data lives in a user-level data directory:
 
 | Level | Location | Content |
 |-------|----------|---------|
-| Project | workspace `.memora/` directory | session records `sessions/` (one file per session) and `rounds/` / memory library `memories.db` (SQLite; legacy `memories.json` is a one-time migration only) |
+| Project | workspace `.memora/` directory | project config and assets: `config.json`, `skills/`, `role-packs/` (travels with the workspace) |
+| User (runtime data) | `$MEMORA_HOME` or `~/.memora/projects/<project-key>/` | session records, rounds, memory library `memories.db` (SQLite; legacy `memories.json` is a one-time migration only), attachments and tool outputs — private to this machine, one directory per project key |
 | User | VS Code user settings `settings.json` | model provider config (alias / model / base URL, **no API keys**) |
 | User | VS Code user settings `settings.json` | search preferences: `memora.searchEngine` (a preset or a custom engine name) and `memora.customSearchEngines` (custom list, `application` scope = shared across projects) |
 | User | VS Code user settings `settings.json` | AI answer language: `memora.answerLanguage` (empty or `auto` = follow VS Code's display language; you can also type a language name such as `Japanese`. **Only affects the answer language, never the UI text**; takes effect from the next reply). Also editable in **Settings › General** with Automatic / Manual modes |
@@ -198,10 +199,11 @@ Extension data comes in two levels — **project level and user level**. The ext
 
 Notes:
 
-- **Project-level `.memora/`**: one memory set per project, travelling with the workspace (commit it or ignore it, your call).
+- **Project runtime data lives in the user directory**: each project is keyed by its canonical path (`<slug>-<hash>`), so conversations, attachments and memories never enter the workspace repository — `git add -A` cannot commit them. Runtime entries previously written to `<workspace>/.memora/` are migrated automatically once on startup (ADR-051); after migration `.memora/` keeps only config and assets.
+- **Project-level `.memora/`**: project config and assets for this project, travelling with the workspace (commit it or ignore it, your call).
 - **User-level config** lives in the VS Code user data directory (Windows: `AppData/Roaming/Code/User/`). Provider config is user-level rather than project-level so it is shared across projects — no reconfiguration when you switch projects, and no pollution of the project's `.vscode/settings.json`.
 - **API keys go to SecretStorage** (VS Code's encrypted storage): they are never written to settings.json and never enter git. **Not finding a plaintext file is the intended security design** — keys should not be on disk in plaintext in the first place.
-- **Reset to initial state**: the Security tab of the settings panel, or `Memora: Reset to Initial State` in the command palette, clears every user-level store in the table above in one click; project-level `.memora/` and project settings are unaffected.
+- **Reset to initial state**: the Security tab of the settings panel, or `Memora: Reset to Initial State` in the command palette, clears every user-level store in the table above in one click; the project's runtime data directory (`projects/<project-key>/`), project config (`.memora/`) and project settings are unaffected.
 - If an older version wrote provider config into the project's `.vscode/settings.json`, the extension migrates it to user level and cleans up the leftovers on startup.
 
 ## Troubleshooting

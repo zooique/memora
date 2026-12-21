@@ -78,7 +78,7 @@ export function buildSecurityBodyHtml(l10n: {
         <div class="security-item-header">
           <label class="security-label">${l10n.t('Restore initial state')}</label>
         </div>
-        <p class="security-desc">${l10n.t('Clear <strong>all user-level data</strong> of the plugin in one click: user skills, user role packs, LLM configuration (including API keys), the active role pack, role pack teams, security toggles and user-level settings, restoring the state of the first launch. <strong>Project data is fully preserved</strong>: memories and session records (.memora/) of the current project, plus project settings, are untouched — they are already part of the project. The window reloads automatically after clearing; in-progress conversations are interrupted.')}</p>
+        <p class="security-desc">${l10n.t('Clear <strong>all user-level data</strong> of the plugin in one click: user skills, user role packs, LLM configuration (including API keys), the active role pack, role pack teams, security toggles and user-level settings, restoring the state of the first launch. <strong>Project data is fully preserved</strong>: memories and session records (user data directory <code>projects/&lt;project-key&gt;/</code>), project config (<code>.memora/</code>) and project settings of the current project are untouched. The window reloads automatically after clearing; in-progress conversations are interrupted.')}</p>
         <button id="resetUserDataBtn" class="btn btn-danger security-reset-btn" type="button">${l10n.t('Clear user-level data…')}</button>
         <span id="resetUserDataHint" class="security-status security-reset-hint" hidden></span>
       </div>

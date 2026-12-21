@@ -10,10 +10,10 @@
 Memora 的 VS Code 插件是「**人**通过界面用 memora 写码」。本包是另一种部署面：让**其他 AI agent**
 （Claude Code / Cursor / Cline / Roo / VS Code Copilot）通过 MCP 协议来读你积累的记忆。
 
-两者**共享同一个内核和同一份 `.memora/` 存储**——你的记忆只有一份，多个本地 agent 共用。
+两者**共享同一个内核和同一份项目数据目录（`<用户目录>/projects/<项目键>/`）中的记忆库**——你的记忆只有一份，多个本地 agent 共用。
 
 ```
-你的 .memora/ 记忆库  ←──  VS Code 插件（人用，读写）
+你的项目记忆库（<用户目录>/projects/<项目键>/memories.db）  ←──  VS Code 插件（人用，读写）
         ↑
         └────  memora-mcp（其他 agent 用，只读）
 ```
@@ -88,7 +88,7 @@ npm run smoke    # = build + 起进程 + initialize/tools/list/tools/call 全链
 ## 已知限制
 
 1. **只有本机 agent 能接入。** stdio 服务器是本机子进程，**没有公网 URL**——
-   云端 / 远程 API 类 agent 触不到你的 `.memora/`。这是 local-first 的刻意取舍。
+   云端 / 远程 API 类 agent 触不到你的项目数据目录。这是 local-first 的刻意取舍。
 2. **只读连接每次查询读当前快照——新记忆实时可见。** 不缓存整库，插件刚写入的记忆下次查询即可召回，
    无需为「读到的还是旧内容」重启 MCP 服务器。
 3. **不做 `touch`（不刷新 `accessedAt`）**：只读视图**结构性不含**写方法
@@ -98,7 +98,7 @@ npm run smoke    # = build + 起进程 + initialize/tools/list/tools/call 全链
    理由不是「做不到」，而是「做了会更糟」：记忆的类型契约只能由一条链产出
    （插件侧的 LLM 提炼），MCP 侧写入会造出形似神不似的二等记忆，污染下游治理链。
    详见 `.trae/decisions/ADR-MCP-001-mcp-server-host.md` 决策 8。
-   **`.memora/` 的权威记忆由 VS Code 插件宿主维护，本包只提供只读视图（每次查询读当前活库）。**
+   **项目数据目录（`<用户目录>/projects/<项目键>/memories.db`）的权威记忆由 VS Code 插件宿主维护，本包只提供只读视图（每次查询读当前活库）。**
 
 ## 发布前必改（⚠ 勿忘）
 

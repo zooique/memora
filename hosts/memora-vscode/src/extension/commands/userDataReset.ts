@@ -48,7 +48,7 @@ export function createUserDataResetHandler(
     // 统一走 confirmModal（唯一入口）：取消交给 VS Code 系统级 Cancel，调用点不自拼取消项
     const confirmed = await confirmModal({
       message: vscode.l10n.t(
-        'This will clear ALL user-level plugin data:\n· user skills and role packs\n· LLM configuration and API keys\n· active role pack, role-pack teams, security toggles and user settings\n\nKept: current project memories and sessions (.memora/), project settings.\nThe window reloads automatically after clearing; in-progress chats are interrupted. This action cannot be undone.',
+        "This will clear ALL user-level plugin data:\n· user skills and role packs\n· LLM configuration and API keys\n· active role pack, role-pack teams, security toggles and user settings\n\nKept: the current project's memories and session records (user data directory projects/<project-key>/), project config (.memora/) and project settings.\nThe window reloads automatically after clearing; in-progress chats are interrupted. This action cannot be undone.",
       ),
       confirmLabel: vscode.l10n.t('Confirm reset and reload'),
     });
