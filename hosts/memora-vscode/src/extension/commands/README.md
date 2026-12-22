@@ -11,7 +11,7 @@
 - registerWork：登记作品投影（右键文件，LLM 生成一句话描述）
 - residentRules：项目规则三入口（切换 / 管理清单 / 树行内联切换与移除；写路径单点 `toggleByRelativePath`）
 - addToChat：添加到对话（右键文件/目录，仅挂路径与形态，不注入内容）
-- userDataReset：「恢复初始状态」处理器（命令与设置面板按钮共用同一 handler）
+- userDataReset：「恢复初始状态」三档清理（配置与凭据 / 项目会话与记忆 / 全清，ADR-052）——命令与设置面板三个按钮共用同一分派 handler
 
 thin 命令（只切选项卡再聚焦，无独立逻辑）仍内联在 extension.ts：configureModel /
 openRoles；copyDiagnostics（取数 + 格式化两行，由 hostDiagnostics 单点负责排版）。

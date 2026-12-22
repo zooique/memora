@@ -1397,20 +1397,22 @@ export function activate(context: vscode.ExtensionContext): void {
   // 命令：恢复初始状态三档（命令面板入口，与设置面板三个按钮同一处理函数）
   // 取消：静默（用户主动选择，不弹提示）；失败：错误提示（清理幂等可重试）；
   // 成功：无需提示——窗口正在重载
-  const registerResetCommand = (
-    id: string,
-    kind: 'config' | 'projectData' | 'home',
-  ): vscode.Disposable =>
-    vscode.commands.registerCommand(id, async () => {
-      const result = await performReset(kind);
-      if (!result.ok && result.cancelled !== true && result.message) {
-        vscode.window.showErrorMessage(`Memora ${result.message}`);
-      }
-    });
+  //
+  // 三条注册必须**各写字面量 id**，不许走循环/辅助函数传变量 id：
+  // 「贡献 ↔ 注册」对拍闸（host/__tests__/fileChangeCommands.test.ts）只认字面量与导入常量，
+  // 变量 id 会让它解析失败并红——闸是对的：动态 id 正是「声明了但按了没反应」的静默入口。
+  const runResetAndReport = async (kind: 'config' | 'projectData' | 'home'): Promise<void> => {
+    const result = await performReset(kind);
+    if (!result.ok && result.cancelled !== true && result.message) {
+      vscode.window.showErrorMessage(`Memora ${result.message}`);
+    }
+  };
   context.subscriptions.push(
-    registerResetCommand('memora.resetUserData', 'config'),
-    registerResetCommand('memora.resetProjectData', 'projectData'),
-    registerResetCommand('memora.resetAllUserData', 'home'),
+    vscode.commands.registerCommand('memora.resetUserData', () => runResetAndReport('config')),
+    vscode.commands.registerCommand('memora.resetProjectData', () =>
+      runResetAndReport('projectData'),
+    ),
+    vscode.commands.registerCommand('memora.resetAllUserData', () => runResetAndReport('home')),
   );
 
   // 作品投影清单：行派生在 host/workProjectionRows.ts（纯函数、可单测），
