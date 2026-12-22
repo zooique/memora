@@ -1657,5 +1657,10 @@
   "The assistant session always runs role pack \"{1}\", so your choice \"{0}\" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.": "助手会话固定使用角色包「{1}」，你选择的「{0}」已被改回。助手席位是协调员身份，角色包不可更换。",
   "Memora reloaded the chat panel automatically ({0}); what you saw before may have been stale.": "Memora 已自动重载对话面板（{0}），此前显示的内容可能已滞后。",
   "the panel stopped answering host messages": "面板长时间未应答宿主消息",
-  "host messages could not be delivered to the panel": "宿主消息无法投递到面板"
+  "host messages could not be delivered to the panel": "宿主消息无法投递到面板",
+  "Memora: panel self-check": "Memora: 面板自检",
+  "Seconds to block the panel main thread before it reports back (empty = 0, just collect facts)": "回报前阻塞面板主线程的秒数（留空 = 0，只取数不阻塞）",
+  "Enter a number between 0 and {0}": "请输入 0 到 {0} 之间的数字",
+  "Open the Memora panel first, then run the self-check.": "请先打开 Memora 面板，再运行自检。",
+  "Self-check sent. The report lands in remote-audit.log (globalStorage); timeOrigin older than the send time means the document was not replaced.": "自检指令已发出。回报会写进 remote-audit.log（globalStorage）：若 timeOrigin 早于发送时刻，说明页面仍是旧文档、没有被换掉。"
 }

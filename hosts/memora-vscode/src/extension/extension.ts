@@ -123,6 +123,12 @@ import { importAssetCommand } from './commands/importAsset.js';
 import { readDisabledSkills, syncDisabledSkills } from './host/skillSync.js';
 import { syncPackToolApprovals } from './host/packToolApproval.js';
 import { approvePackToolsCommand } from './commands/approvePackTools.js';
+// 面板自检命令（WEBVIEW-RENDER-STALL-1 取证入口：页面受控阻塞后自报 timeOrigin / 计数 → 落盘）
+import { registerPanelSelfCheckCommand } from './commands/panelSelfCheck.js';
+// 面板取证落盘（自愈动作与自检回报：复用 remote-audit.log 追加面，与远程桥同一文件）
+import { initPanelAudit } from './host/panelAudit.js';
+// 助手席位固定包名（真源单点：会话存储写入点的席位不变式与面板提示文案共用）
+import { ASSISTANT_ROLE_PACK } from '../shared/rolePackKind.js';
 import {
   projectAssetDirsFor,
   applyGrantedWorkspaceTrust,
@@ -657,6 +663,16 @@ export function activate(context: vscode.ExtensionContext): void {
   // 助手会话身份容器：身份指针落**工作区级**（A 项目的助手不带到 B 项目），驱动权仅进程内。
   // 重启后侧栏先打开助手会话也按助手装配——装配判据读同一份指针，不读内存表。
   const sessionModes = new SessionModeStore(context.workspaceState);
+  // 助手席位角色包不变式（ASSISTANT-PACK-SILENT-RESET-1）：压在**会话存储写入点**上，
+  // 而不是面板每次装配前矫正——后者在装配缓存命中的支路上整条跳过（真机 2026-12-22：
+  // 盘上仍是用户手选的包、界面零提示）。写入点强制后，侧栏 / 助手窗 / 后台派活 / 恢复回放
+  // 与以后新增的任何调用点都天然覆盖；面板只在显示该会话时把「原值被改回」说出来。
+  sessionStore.setSeatRolePackPin({
+    resolveSessionId: () => sessionModes.listManagedSessionIds()[0],
+    packName: ASSISTANT_ROLE_PACK,
+  });
+  // 面板取证落盘口（与远程桥同一目录同一文件：一条 JSON 一行，只追加）
+  initPanelAudit(context.globalStorageUri.fsPath);
 
   /**
    * 从代理会话历史重建「它开过哪些会话」
@@ -1437,6 +1453,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // 命令：添加到对话（实现与标题同源解析见 `commands/addToChat.ts`，ADR-042 后果第 2 条）
   registerAddToChatCommand(context, chatProvider);
+  registerPanelSelfCheckCommand(context, chatProvider);
   // 命令：添加到助手（ADDED-TO-ASSISTANT-1）：与添加到对话共用解析链，只换投递目标 + 自动开助手页
   registerAddToAssistantCommand(context, chatProvider, hostedPanel);
 

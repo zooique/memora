@@ -18,73 +18,20 @@ import type { SessionMeta } from '@zooique/memora';
 import type { ExtensionToWebviewMessage } from '../../shared/protocol.js';
 // 名字归一化判据单点放在零依赖模块：主控清单工具也要用，不能把本模块的 l10n 拖进它的 node 单测
 import { normalizeRolePackName } from './rolePackName.js';
+// 助手固定包名真源（宿主席位策略）：只在本模块的「搬运提示」助手里用，判据仍由会话存储给
+import { ASSISTANT_ROLE_PACK } from '../../shared/rolePackKind.js';
 
 /** 会话元数据读取的最小面（避免把整个 WorkspaceSessionStore 类型拖进纯判据） */
 export interface SessionMetaReader {
   getSessionMeta(sessionId: string): SessionMeta | undefined;
 }
 
-/** 会话元数据写入的最小面（仅元数据矫正用，不把整只 store 拖进判据模块） */
-export interface SessionMetaWriter extends SessionMetaReader {
-  updateSessionMeta(sessionId: string, meta: Partial<SessionMeta>): void;
-}
-
-/**
- * 矫正助手会话的角色包（旧数据迁移；幂等）
- *
- * 助手会话的身份由「它是不是助手会话」决定，**不由**用户级「新建会话默认角色包」决定：
- * 旧版建出来的助手会话会落着工作包（真机 2026-11-17 助手自称「小说创作助手」）。
- * 装配前把名字改回助手角色包（`shared/rolePackKind.ASSISTANT_ROLE_PACK`，由调用方注入），
- * 避免「身份判据」在装配链与建档链各存一份。固定包名属宿主策略，本判据模块不硬编码。
- *
- * @param store 会话存储（读 / 写 meta）
- * @param sessionId 目标会话
- * @param assistantSessionId 助手会话 id（undefined / 不相等 ⇒ 不是助手会话，不动）
- * @param packName 助手固定包名（真源 `shared/rolePackKind.ASSISTANT_ROLE_PACK`）
- * @returns 是否发生了矫正（调用方据此决定是否刷新显示）
- */
-export function ensureAssistantRolePack(
-  store: SessionMetaWriter,
-  sessionId: string,
-  assistantSessionId: string | undefined,
-  packName: string,
-): boolean {
-  if (!assistantSessionId || sessionId !== assistantSessionId) return false;
-  const meta = store.getSessionMeta(sessionId);
-  if (!meta || normalizeRolePackName(meta.activeRolePackName) === packName) return false;
-  store.updateSessionMeta(sessionId, { activeRolePackName: packName });
-  return true;
-}
-
-/**
- * 「矫正 + 说明」一次做完：返回该投给会话的提示（无需提示 ⇒ undefined）
- *
- * 为什么合成一个口：矫正与提示必须**同源成对**——分开调用就有第三种写法（矫正了但不提示、
- * 或先写回再读原值读不到），SSOT 自然生长要求规则只在一处。用户原选择在这里读，写回之后
- * 就读不到了。
- *
- * @param store 会话存储（读 / 写 meta）
- * @param sessionId 目标会话
- * @param assistantSessionId 助手会话 id
- * @param packName 助手固定包名
- * @returns info 级 notice（未发生纠正如实返回 undefined）
- */
-export function ensureAssistantRolePackWithNotice(
-  store: SessionMetaWriter,
-  sessionId: string,
-  assistantSessionId: string | undefined,
-  packName: string,
-): ExtensionToWebviewMessage | undefined {
-  const asked = readSessionRolePackName(store, sessionId);
-  if (!ensureAssistantRolePack(store, sessionId, assistantSessionId, packName)) return undefined;
-  return assistantRolePackResetNotice(asked, packName) ?? undefined;
-}
-
 /**
  * 构造「助手会话角色包被纠正」的可见提示（纯函数；未发生纠正返回 null）
  *
  * 为什么必须有这一条：助手会话的身份由「它是不是助手会话」决定，用户在里面选的包会被
- * 装配期纠正回助手包（{@link ensureAssistantRolePack}）。纠正本身是**有意设计**（助手席位
+ * **会话存储的写入点**纠正回助手包（`WorkspaceSessionStore.setSeatRolePackPin` 注入的不变式，
+ * 旧实现挂在装配函数上——装配缓存命中就整条跳过）。纠正本身是**有意设计**（助手席位
  * 是协调员身份，工具面固定），但旧实现纠正完**不说话**——用户看到自己刚选的「共鸣小说家」
  * 重开面板后不见了，只会以为选择丢了/被覆盖（真机 2026-12-22 复现，`ASSISTANT-PACK-SILENT-RESET-1`）。
  *
@@ -126,6 +73,31 @@ export function readSessionRolePackName(
 ): string | undefined {
   if (!sessionId) return undefined;
   return normalizeRolePackName(store.getSessionMeta(sessionId)?.activeRolePackName);
+}
+
+/**
+ * 显示某会话时把「被写入点纠正掉的角色包」说出来（一次调用做完三件事）
+ *
+ * 判据不在这里：纠正由会话存储的席位不变式做（`WorkspaceSessionStore.ensureSeatRolePack`），
+ * 本函数只负责「取走原值 → 产文案 → 投递」。合成一口的理由与提示文案同源：
+ * 取走即清（`ensureSeatRolePack` 的语义），拆成两处就会有一处忘了清 ⇒ 每次回放都弹。
+ *
+ * @param store 会话存储（需要 `ensureSeatRolePack` 这一窄口）
+ * @param sessionId 正在显示的会话
+ * @param post 按会话投递（视图已在回放期绑定，提示不会被路由丢掉）
+ */
+export function postSeatRolePackResetNotice(
+  // 可选：**缺席 = 该宿主没有席位能力**（未注入 `setSeatRolePackPin` 的面板替身 / 无助手席位的工作区）
+  // ⇒ 无事可做，不是错误。写入点的不变式仍在存储里，与本函数的在场与否无关。
+  store: { ensureSeatRolePack?: (sessionId: string) => string | undefined },
+  sessionId: string,
+  post: (sessionId: string, msg: ExtensionToWebviewMessage) => void,
+): void {
+  const asked = store.ensureSeatRolePack?.(sessionId);
+  if (asked === undefined) return;
+  // 包名真源 = 共享常量（席位策略归宿主）；文案生成器仍按入参工作，不硬编码第二份
+  const notice = assistantRolePackResetNotice(asked, ASSISTANT_ROLE_PACK);
+  if (notice) post(sessionId, notice);
 }
 
 /**

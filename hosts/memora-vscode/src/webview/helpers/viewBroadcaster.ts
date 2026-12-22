@@ -74,8 +74,13 @@ export type DeliveryFailureKind = 'rejected' | 'false' | 'threw';
  * （`render()` 会重出 HTML 骨架，与用户手动 Reload Webviews 同一条路径），故只回调不代劳。
  */
 export interface LivenessHost {
-  /** 重建面板文档（新文档就绪会再调 `armLiveness`，回放随之补齐现场） */
-  rebuild: () => void;
+  /**
+   * 重建面板文档（新文档就绪会再调 `armLiveness`，回放随之补齐现场）
+   *
+   * 入参 = 判失联的证据档（`no-pong` / `delivery-failed`）：调用方据此落盘留痕，
+   * 而不是只知道「要重建了」。
+   */
+  rebuild: (reason: LivenessRepairReason) => void;
   /**
    * 判失联时给用户的一句说明
    *
@@ -170,7 +175,7 @@ export function createViewBroadcaster(): ViewBroadcaster {
     console.warn(repairLogLine(reason));
     try {
       pendingNotice = host.notice(reason);
-      host.rebuild();
+      host.rebuild(reason);
     } catch (repairError) {
       // 重建入口抛错不许把探针循环带崩（下一次 tick 仍要能继续判定）
       console.warn('Memora 面板自愈入口抛错', repairError);
@@ -335,13 +340,13 @@ export function createViewBroadcaster(): ViewBroadcaster {
  *
  * @param views 广播器
  * @param view 本次就绪的视图
- * @param rebuild 重建面板文档（与手动 Reload Webviews 同路径）
+ * @param rebuild 重建面板文档（与手动 Reload Webviews 同路径；入参是判失联的证据档）
  * @param t 翻译函数（宿主侧传 `vscode.l10n.t`）
  */
 export function armPanelLiveness(
   views: ViewBroadcaster,
   view: vscode.WebviewView,
-  rebuild: () => void,
+  rebuild: (reason: LivenessRepairReason) => void,
   t: Translate,
 ): void {
   views.armLiveness(view, { rebuild, notice: (reason) => repairNoticeText(reason, t) });

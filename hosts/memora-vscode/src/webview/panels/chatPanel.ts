@@ -158,13 +158,15 @@ import {
 // 启动会话对齐（判据与切换外置，错误投递由面板注入）
 import { alignKernelSessionTo } from '../helpers/sessionStartupAlign.js';
 import { toNoticeText } from '../../extension/host/noticeText.js';
+// 面板自检的编排（指令编号 / 投递 / 落盘）外置守 max-lines：本文件只留一个 bound 方法值
+import { createPanelSelfCheckOps } from '../helpers/panelSelfCheckOps.js';
 import { flowError } from '../../extension/host/windowNotices.js';
 import {
   readSessionRolePackName,
   sessionRolePackFallbackNotice,
-  // 旧版助手会话可能落着工作角色包：装配前矫正回内置助手包（身份由归属决定，2026-11-17）；
-  // 矫正必须可感知（ASSISTANT-PACK-SILENT-RESET-1：静默改回 = 用户以为选择被吞），合成一口
-  ensureAssistantRolePackWithNotice,
+  // 助手席位纠正的「取走原值 → 产文案 → 按会话投递」合成一口（判据下沉到会话存储写入点
+  // `setSeatRolePackPin`；本文件只负责「显示该会话时说一句」——ASSISTANT-PACK-SILENT-RESET-1）
+  postSeatRolePackResetNotice,
 } from '../../extension/host/sessionRolePack.js'; // 角色包回落判据 / 文案单点
 // 用户级「新建会话默认角色包」的单点读口（配置键只在那里被读取；装配链禁止引用）
 import { resolveDraftRolePackName } from '../../extension/host/rolePackDefault.js';
@@ -384,6 +386,13 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   private _pendingPrefill?: string;
   /** 右键「添加到对话」引用缓冲：对话视图未就绪时暂存，ready 后补发（与 _pendingPrefill 同构） */
   private _pendingRefs?: ChatRef[];
+  /** 面板自检编排（指令编号 / 下发 / 落盘口径全在 helpers/panelSelfCheckOps） */
+  private readonly _selfCheck = createPanelSelfCheckOps({
+    postPrimary: (msg) => this._views.postPrimary(msg, this._view?.webview),
+    hasView: () => Boolean(this._view),
+  });
+  /** 自检指令下发（`Memora: 面板自检` 命令的唯一执行面；返回「发没发出」） */
+  readonly runPanelSelfCheck = this._selfCheck.run;
   /** 驱动权 / 用户接管读盘判据共用的延迟读口（避开字段初始化顺序，两判据同源不分叉） */
   private readonly _sessionDriveSources = {
     peekActivity: () => (id: string) => ({
@@ -1407,6 +1416,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     } else if (msg.type === 'reset_assistant') {
       // 助手重置入口（不走 delete_session 当前会话保护；实现见 resetAssistantAction）
       void this.handleResetAssistant();
+    } else if (msg.type === 'webview_selfcheck' && msg.phase === 'report') {
+      // 面板自检回报（WEBVIEW-RENDER-STALL-1 取证面）：只落盘，不改任何 UI 状态
+      this._selfCheck.onReport(msg);
     } else if (msg.type === 'composer_state') {
       this._composerHasText = msg.hasText;
       // 用户把输入框清空 = 硬触发点：此前因「正在打字」压着的落定汇报立刻浮现
@@ -2070,17 +2082,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     if (!this._getAgent) throw new Error(l10n.t('Memora: Agent factory is not injected'));
     const cached = this._sessionAgents.get(sessionId);
     if (cached) return cached;
-    // 旧版助手会话落工作角色包（真机 2026-11-17 自称「小说创作助手」）：装配前矫正到助手包
-    // memora宝；用户手动切包也由本矫正写回——**但必须说出来**（ASSISTANT-PACK-SILENT-RESET-1：
-    // 静默纠正让用户以为自己的选择被吞了）。矫正与提示同源成对，规则在 sessionRolePack 单点。
-    const resetNotice = ensureAssistantRolePackWithNotice(
-      this.sessionStore,
-      sessionId,
-      this.getAssistantSessionId(),
-      ASSISTANT_ROLE_PACK,
-    );
-    // 按会话投递：谁是这条会话的视图就投给谁（侧栏 / 助手窗由广播器路由）
-    if (resetNotice) this.postToSession(sessionId, resetNotice);
+    // 助手席位角色包**不在这里纠正**（旧实现挂在这里，真机暴露两处缺口：装配缓存命中的支路
+    // 整条跳过 → 盘上仍是用户手选的包；纠正后按会话投递时视图还没绑上 → 提示被路由丢掉）。
+    // 现在：不变式压在会话存储写入点（任何写都不会把非法值落盘），纠正与告知在回放时做
+    // （`replaySessionFor`，那时视图已绑定）。本函数只管装配。
     const agent = await this._getAgent(this.workspacePath, sessionId);
     this._sessionAgents.set(sessionId, agent);
     // 装配即绑定确认回调（按会话）：后台会话的确认请求也必须能入队并标待处理；
@@ -2196,7 +2201,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       armPanelLiveness(
         this._views,
         this._view,
-        () => {
+        (reason) => {
+          // 自愈是**已发生的事实**，必须落盘（控制台易失，且真机上 devtools 是时好时坏的通道）
+          this._selfCheck.noteRepair(reason);
           // 两道动作都要：`render()` 换 HTML 骨架（活视图当场生效）；再走 VS Code 官方的
           // `Developer: Reload Webviews` 同一路径——真机 2026-12-22 亲见：脚本挂起的帧会吞掉
           // 宿主侧的 html 赋值（文档不换、时间戳不动），而这条命令走的是视图级重载。
@@ -2383,6 +2390,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 不拿侧栏投影冒充（否则助手窗顶着工作会话的角色名，是另一种谎报）。
    */
   private replaySessionFor(sessionId: string, roundId?: string, text?: string): boolean {
+    // 助手席位角色包：显示即就地纠正（写点不变式保证盘上恒为固定包，这里只负责「不用等
+    // 下一次写」），并把被纠正掉的原值说出来——此处在视图已绑定之后，提示不会再被路由丢掉。
+    postSeatRolePackResetNotice(this.sessionStore, sessionId, this._replayDeps.post);
     return replaySessionInto(this._replayDeps, sessionId, roundId, text);
   }
 

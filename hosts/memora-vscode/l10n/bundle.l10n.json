@@ -1657,5 +1657,10 @@
   "The assistant session always runs role pack \"{1}\", so your choice \"{0}\" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.": "",
   "Memora reloaded the chat panel automatically ({0}); what you saw before may have been stale.": "",
   "the panel stopped answering host messages": "",
-  "host messages could not be delivered to the panel": ""
+  "host messages could not be delivered to the panel": "",
+  "Memora: panel self-check": "",
+  "Seconds to block the panel main thread before it reports back (empty = 0, just collect facts)": "",
+  "Enter a number between 0 and {0}": "",
+  "Open the Memora panel first, then run the self-check.": "",
+  "Self-check sent. The report lands in remote-audit.log (globalStorage); timeOrigin older than the send time means the document was not replaced.": ""
 }

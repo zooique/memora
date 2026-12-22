@@ -178,6 +178,11 @@
         "icon": "$(copy)"
       },
       {
+        "command": "memora.panelSelfCheck",
+        "title": "%command.panelSelfCheck.title%",
+        "icon": "$(pulse)"
+      },
+      {
         "command": "memora.remoteDevices",
         "title": "%command.remoteDevices.title%",
         "icon": "$(device-mobile)"

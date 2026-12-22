@@ -37,7 +37,6 @@ import { resolveProjectDataDir } from '../projectDataDir.js';
 import { createLocalCodeExecutor } from '../codeExecutor.js';
 import {
   assistantRolePackResetNotice,
-  ensureAssistantRolePack,
   readSessionRolePackName,
   sessionRolePackFallbackNotice,
 } from '../sessionRolePack.js';
@@ -427,6 +426,9 @@ describe('接线守卫：extension.ts 两处注入不得丢失（该文件零测
  * 真机上「切成共鸣小说家 → 重开面板 → 变回 memora宝」全程零提示，用户只会以为选择被吞。
  */
 describe('助手会话角色包纠正的可见告知', () => {
+  /** 宿主根（源码锚定守卫用：extension.ts 零测试覆盖，只能读源码） */
+  const HOST_ROOT = join(__dirname, '..', '..', '..', '..');
+
   it('纠正发生时产出 info 提示，文案点名「你的选择」与「固定包」', () => {
     const notice = assistantRolePackResetNotice('共鸣小说家', 'memora宝');
     expect(notice).toEqual({
@@ -443,46 +445,121 @@ describe('助手会话角色包纠正的可见告知', () => {
     expect(assistantRolePackResetNotice('memora宝', 'memora宝')).toBeNull();
   });
 
-  it('纠正确实写回盘上 meta（判据与提示同源：先写回，再告知）', () => {
+  it('写点不变式：非法包在**任何一次写**里都落不了盘（装配路径有没有调矫正都无关）', () => {
     const projectPath = makeTempDir('memora-assistant-pack-reset-');
     const roundStore = new WorkspaceRoundStore(projectPath);
     roundStore.load();
     const store = new WorkspaceSessionStore(projectPath, roundStore);
     store.load();
+    const assistantId = '2026-12-22-sassistant';
     store.createSession({
-      sessionId: '2026-12-22-sassistant',
+      sessionId: assistantId,
       updatedAt: '2026-12-22T10:00:00.000Z',
       messageCount: 0,
     });
-    store.updateSessionMeta('2026-12-22-sassistant', { activeRolePackName: '共鸣小说家' });
+    // 生产装配 = extension.ts 的 `setSeatRolePackPin`：判据只认「是不是这个席位」+ 固定包名
+    store.setSeatRolePackPin({ resolveSessionId: () => assistantId, packName: 'memora宝' });
 
-    // 装配前读到的「用户选择」= 提示文案里的那个名字（顺序不可换：写回后就读不到了）
-    const asked = readSessionRolePackName(store, '2026-12-22-sassistant');
-    expect(
-      ensureAssistantRolePack(store, '2026-12-22-sassistant', '2026-12-22-sassistant', 'memora宝'),
-    ).toBe(true);
-    expect(readSessionRolePackName(store, '2026-12-22-sassistant')).toBe('memora宝');
-    expect(assistantRolePackResetNotice(asked, 'memora宝')).not.toBeNull();
+    // 用户在这一会话里选工作包（生产写点 = 设置面板 activateRole → updateSessionMeta）
+    store.updateSessionMeta(assistantId, { activeRolePackName: '共鸣小说家' });
+    expect(readSessionRolePackName(store, assistantId), '写点没守住：内存仍是用户选的包').toBe(
+      'memora宝',
+    );
 
-    // 幂等：第二次装配不再纠正、也就不再提示（不会每开一次面板弹一条）
-    expect(
-      ensureAssistantRolePack(store, '2026-12-22-sassistant', '2026-12-22-sassistant', 'memora宝'),
-    ).toBe(false);
+    // 盘上真相（不是只看内存）：换一只全新存储从文件读回，仍是固定包
+    const sessionFile = join(
+      resolveProjectDataDir(projectPath),
+      'sessions',
+      `${encodeURIComponent(assistantId)}.json`,
+    );
+    const onDisk = JSON.parse(readFileSync(sessionFile, 'utf-8')) as {
+      meta?: { activeRolePackName?: string };
+    };
+    expect(onDisk.meta?.activeRolePackName, '写点没守住：盘上落了用户选的包').toBe('memora宝');
+
+    const roundStore2 = new WorkspaceRoundStore(projectPath);
+    roundStore2.load();
+    const store2 = new WorkspaceSessionStore(projectPath, roundStore2);
+    store2.load();
+    expect(readSessionRolePackName(store2, assistantId)).toBe('memora宝');
   });
 
-  it('接线守卫：装配期纠正后必须按会话投递这条提示（静默纠正即本条缺陷复发）', () => {
+  it('纠正留痕：交出被改回的原值（取走即清，不每开一次弹一条）', () => {
+    const projectPath = makeTempDir('memora-assistant-pack-note-');
+    const roundStore = new WorkspaceRoundStore(projectPath);
+    roundStore.load();
+    const store = new WorkspaceSessionStore(projectPath, roundStore);
+    store.load();
+    const assistantId = '2026-12-22-sassistant2';
+    store.createSession({
+      sessionId: assistantId,
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      messageCount: 0,
+    });
+    store.setSeatRolePackPin({ resolveSessionId: () => assistantId, packName: 'memora宝' });
+    store.updateSessionMeta(assistantId, { activeRolePackName: '共鸣小说家' });
+
+    const asked = store.ensureSeatRolePack(assistantId);
+    expect(asked, '纠正发生了却没交出原值 ⇒ 提示无素材').toBe('共鸣小说家');
+    expect(assistantRolePackResetNotice(asked, 'memora宝')).not.toBeNull();
+    // 同一件事只告知一次；再显示该会话时既有值已合法 ⇒ 无原值可交
+    expect(store.ensureSeatRolePack(assistantId)).toBeUndefined();
+  });
+
+  it('非席位会话不受影响：各自保留自己的包（不变式不能顺手改别人）', async () => {
+    const projectPath = makeTempDir('memora-assistant-pack-scope-');
+    const configDir = join(projectPath, 'config');
+    seedPacks(configDir);
+    const roundStore = new WorkspaceRoundStore(projectPath);
+    roundStore.load();
+    const store = new WorkspaceSessionStore(projectPath, roundStore);
+    store.load();
+    const assistantId = '2026-12-22-sassistant3';
+    const workId = '2026-12-22-swork';
+    store.createSession({
+      sessionId: assistantId,
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      messageCount: 0,
+    });
+    store.createSession({
+      sessionId: workId,
+      updatedAt: '2026-12-22T09:00:00.000Z',
+      messageCount: 0,
+    });
+    store.setSeatRolePackPin({ resolveSessionId: () => assistantId, packName: 'memora宝' });
+    store.updateSessionMeta(assistantId, { activeRolePackName: '共鸣小说家' });
+    store.updateSessionMeta(workId, { activeRolePackName: OTHER_PACK });
+
+    expect(readSessionRolePackName(store, assistantId)).toBe('memora宝');
+    expect(readSessionRolePackName(store, workId)).toBe(OTHER_PACK);
+  });
+
+  it('接线守卫：不变式必须注入会话存储，提示必须在回放（视图已绑定）时投递', () => {
     const panelSrc = readFileSync(
       join(__dirname, '..', '..', '..', 'webview', 'panels', 'chatPanel.ts'),
       'utf8',
     );
-    // 行首锚定：注释掉整行不得算接线（子串匹配有过假阴性）
-    // 2026-12-22：读原值 + 纠正 + 产提示已合成一口 `ensureAssistantRolePackWithNotice`
-    // （顺序有语义：写回后读不到原值，故三件事不可在面板里拆开重排），锚点随之改为该合成口。
-    expect(panelSrc).toMatch(
-      /^\s*const resetNotice = ensureAssistantRolePackWithNotice\(\n\s*this\.sessionStore,\n\s*sessionId,\n\s*this\.getAssistantSessionId\(\),\n\s*ASSISTANT_ROLE_PACK,\n\s*\);/m,
+    const extensionSrc = readFileSync(join(HOST_ROOT, 'src', 'extension', 'extension.ts'), 'utf8');
+    // ① 注入点：写点不变式的判据由宿主装配期单点给出（漏了 = 回到「谁忘了矫正」的老形态）
+    expect(extensionSrc).toMatch(/^\s*sessionStore\.setSeatRolePackPin\(\{/m);
+    expect(extensionSrc).toMatch(
+      /^\s*resolveSessionId: \(\) => sessionModes\.listManagedSessionIds\(\)\[0\],/m,
     );
+    expect(extensionSrc).toMatch(/^\s*packName: ASSISTANT_ROLE_PACK,/m);
+    // ② 显示时纠正 + 说明：必须在 replay 入口（此刻视图已绑定，提示不会被会话路由丢掉）
+    //    取原值 / 产文案 / 投递合成一口（`postSeatRolePackResetNotice`），拆开就有一处会忘清
     expect(panelSrc).toMatch(
-      /^\s*if \(resetNotice\) this\.postToSession\(sessionId, resetNotice\);/m,
+      /^\s*postSeatRolePackResetNotice\(this\.sessionStore, sessionId, this\._replayDeps\.post\);/m,
     );
+    //    提示生成器自己也不许再被面板直接调用（否则「取走即清」会被绕开，每开一次弹一条）
+    expect(panelSrc).not.toMatch(/assistantRolePackResetNotice\(resetAsked/);
+    const packSrc = readFileSync(
+      join(HOST_ROOT, 'src', 'extension', 'host', 'sessionRolePack.ts'),
+      'utf8',
+    );
+    expect(packSrc).toMatch(/^\s*const asked = store\.ensureSeatRolePack\?\.\(sessionId\);/m);
+    expect(packSrc).toMatch(/^\s*if \(notice\) post\(sessionId, notice\);/m);
+    // ③ 反证：装配函数里**不许**再出现装配期矫正（缓存命中的支路正是它的缺口）
+    expect(panelSrc).not.toMatch(/ensureAssistantRolePack/);
   });
 });

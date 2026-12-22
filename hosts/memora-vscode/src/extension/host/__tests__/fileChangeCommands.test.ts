@@ -233,6 +233,9 @@ const REGISTER_SOURCES = [
   // 注册点七：commands/newSession.ts（2026-11-14 托管模式 v0：`memora.newSession` 注册随命令外置，
   // extension.ts 已贴 max-lines 上限；命令本身仍只有一处注册）
   resolve(PKG_ROOT, 'src/extension/commands/newSession.ts'),
+  // 注册点十一：commands/panelSelfCheck.ts（2026-12-22 `WEBVIEW-RENDER-STALL-1` 取证面：
+  // `memora.panelSelfCheck` 注册随命令外置（extension.ts 行数闸），字面量直写；命令本身仍只有一处注册）
+  resolve(PKG_ROOT, 'src/extension/commands/panelSelfCheck.ts'),
   // 注册点八（2026-11-19 退役）：commands/revokeManagedSession.ts 曾注册 `memora.revokeManagedSession`；
   // 收回随 A 方向作废（驱动权收敛到盘上轮级 origin），命令与文件一并删除，注册豁免同步撤销。
   // 注册点九（2026-11-16 退役）：commands/assistantForm.ts 曾注册两条侧栏形态命令；

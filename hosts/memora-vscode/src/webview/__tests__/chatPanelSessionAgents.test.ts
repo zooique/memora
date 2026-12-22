@@ -3017,14 +3017,22 @@ describe('助手会话与工作会话分家（HOSTED-SEAT-SESSION-1 真机订正
     expect(h.provider.getCurrentSessionId()).toBe('2026-11-06-w');
   });
 
-  it('旧版助手会话落着工作角色包 ⇒ 装配时矫正回助手角色包 memora宝', async () => {
+  it('旧版助手会话落着工作角色包 ⇒ 写点不变式拒绝落盘，回放时说出被纠正的原值', async () => {
     const modes = createEphemeralSessionModeStore();
     modes.set('2026-11-06-a', 'managed');
     const h = setupPanel({}, ['2026-11-06-w'], modes);
-    // 旧数据形态：助手会话 meta 里是用户默认的工作包（真机 2026-11-17）
-    h.store.updateSessionMeta('2026-11-06-a', { activeRolePackName: '共鸣小说家' });
+    // 席位不变式按生产同一形态注入（extension.ts 里也是这一处接线）
+    h.store.setSeatRolePackPin({
+      resolveSessionId: () => modes.listManagedSessionIds()[0],
+      packName: ASSISTANT_ROLE_PACK,
+    });
 
-    const delivered: Array<{ type: string }> = [];
+    // 旧数据形态：助手会话 meta 里是用户默认的工作包（真机 2026-11-17 的老会话就是这样）
+    h.store.updateSessionMeta('2026-11-06-a', { activeRolePackName: '共鸣小说家' });
+    // 写点当场纠正：**不需要**等装配（缓存命中的支路不会再矫正，这正是原缺陷）
+    expect(h.store.getSessionMeta('2026-11-06-a')?.activeRolePackName).toBe(ASSISTANT_ROLE_PACK);
+
+    const delivered: Array<{ type: string; level?: string; message?: string }> = [];
     const webview = {
       postMessage: (msg: { type: string }) => {
         delivered.push(msg);
@@ -3037,12 +3045,17 @@ describe('助手会话与工作会话分家（HOSTED-SEAT-SESSION-1 真机订正
     });
     h.provider.setAgentFactory(async (_p, sid) => sessionAgent(sid));
 
-    // ready ⇒ 装配助手会话（装配前矫正 meta）
+    // ready ⇒ 回放该会话（视图此刻已绑定，提示不会被会话路由丢掉）
     h.provider.routeHostedMessage({ type: 'ready' });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
 
-    expect(h.store.getSessionMeta('2026-11-06-a')?.activeRolePackName).toBe(ASSISTANT_ROLE_PACK);
+    // 纠正必须可感知：一条 info 说出原包名与固定包
+    const notice = delivered.find(
+      (m) => m.type === 'notice' && typeof m.message === 'string' && m.message.includes('memora宝'),
+    );
+    expect(notice).toBeDefined();
+    expect(notice?.level).toBe('info');
     unregister.dispose();
   });
 

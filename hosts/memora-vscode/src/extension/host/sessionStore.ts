@@ -34,6 +34,8 @@ import {
   type SessionMeta,
 } from '@zooique/memora';
 import { IDENTITY_L10N, sessionDisplayTitle, type SessionTitleL10n } from './sessionTitle.js';
+// 角色包名归一化判据单点（零依赖模块）：席位不变式与本文件写入点必须同源，禁就地 trim/判空
+import { normalizeRolePackName } from './rolePackName.js';
 import { atomicWriteFileSync } from './atomicWriteSync.js';
 import { ensureSchemaAnchor, isStorageCompatible } from './storageSchema.js';
 import { resolveProjectDataDir } from './projectDataDir.js';
@@ -155,6 +157,30 @@ export class WorkspaceSessionStore implements ISessionStore {
    * 但**它的持久化真源已迁到会话文件的 `lastActiveAt`**。
    */
   private lastActiveSessionId = '';
+
+  /**
+   * 席位角色包不变式（ASSISTANT-PACK-SILENT-RESET-1）
+   *
+   * 某些会话（助手席位）的角色包字段**只能是**一个固定的包。这条不变式必须压在**写入点**，
+   * 而不是某一个装配函数里：它的失效形态是「某条路径没调矫正就整写了一次内存旧值」——
+   * 每加一个调用点（侧栏 / 助手窗 / 后台派活 / 恢复回放 / 远端派活）就会复发一次，
+   * 而复发时盘上值看起来完全正常，没有任何测试会红（真机 2026-12-22：装配缓存命中的支路
+   * 跳过矫正，盘上仍是用户手选的包，且界面零提示）。
+   *
+   * 本类不认识「谁是助手会话」、也不硬编码包名：判据由宿主装配期注入（`extension.ts` 单点），
+   * 与 `sessionRolePack.ts` 共用同一个 `ASSISTANT_ROLE_PACK` 真源。
+   */
+  private seatRolePackPin:
+    { resolveSessionId: () => string | undefined; packName: string } | undefined;
+
+  /**
+   * 被写点纠正掉的「用户原选择」（sessionId → 原值，取走即清）
+   *
+   * 写入点强制纠正必然发生在**装配之后**的某个时刻（可能是改名、归档、后台派活那一次写），
+   * 而提示需要「用户本来选的是什么」——纠正完就读不到了。故纠正时留一次痕，
+   * 下一次上屏（回放）时取走并说出来：纠正要发生，但**不许静默**。
+   */
+  private readonly seatRolePackCorrections = new Map<string, string>();
 
   /** roundStore 缺省 ⇒ 新建 WorkspaceRoundStore 并 load()；l10n = 占位标题本地化面（生产必传 `vscode.l10n`，缺省仅供单测） */
   constructor(
@@ -795,7 +821,7 @@ export class WorkspaceSessionStore implements ISessionStore {
    */
   private mergeSessionMeta(sessionId: string, meta: Partial<SessionMeta>): SessionMeta {
     const existing = this.metas.get(sessionId);
-    return {
+    const merged: SessionMeta = {
       // 基底 + 覆盖：非本次入参字段（createdAt 等）随基底留存，不被白名单重建丢弃
       ...existing,
       ...meta,
@@ -816,6 +842,59 @@ export class WorkspaceSessionStore implements ISessionStore {
       updatedAt: existing?.updatedAt ?? new Date().toISOString(),
       messageCount: existing?.messageCount ?? this.deriveMessageCount(sessionId),
     };
+    // 席位不变式（唯一强制点）：本函数是全部 meta 写入的汇合处（`updateSessionMeta` 与
+    // 补写都经它），故在这里压一次 = 没有任何调用点能把非法值写进内存或盘上。
+    const pin = this.pinnedSeatRolePack(sessionId);
+    if (pin && normalizeRolePackName(merged.activeRolePackName) !== pin) {
+      if (!this.seatRolePackCorrections.has(sessionId)) {
+        this.seatRolePackCorrections.set(
+          sessionId,
+          normalizeRolePackName(merged.activeRolePackName) ?? '',
+        );
+      }
+      merged.activeRolePackName = pin;
+    }
+    return merged;
+  }
+
+  /**
+   * 注入席位角色包不变式（协作装配期单点调用；再调用即换判据，便于测试与多工作区复用）
+   *
+   * @param pin 席位判据：该会话 id 固定用这个包（`resolveSessionId` 现读指针，不缓存值）
+   */
+  setSeatRolePackPin(pin: { resolveSessionId: () => string | undefined; packName: string }): void {
+    this.seatRolePackPin = pin;
+  }
+
+  /** 本会话的固定角色包（不是该席位 ⇒ undefined；判据单点，写入点与纠正面共用） */
+  private pinnedSeatRolePack(sessionId: string): string | undefined {
+    const pin = this.seatRolePackPin;
+    if (!pin || pin.resolveSessionId() !== sessionId) return undefined;
+    return pin.packName;
+  }
+
+  /**
+   * 立即把某会话的角色包纠正到席位固定包，并交出「被纠正掉的原值」（未发生 ⇒ undefined）
+   *
+   * 与写入点强制的分工：写入点保证**任何一次写都不会把非法值落盘**；本口只解决「不用
+   * 等到下一次写」——面板显示一条会话时就地问一次，盘上的非法值当场改回。
+   *
+   * 返回值即提示素材（`assistantRolePackResetNotice(requested, packName)` 的入参）；
+   * 取走即清（同一件事只告知一次）。
+   *
+   * @param sessionId 目标会话
+   */
+  ensureSeatRolePack(sessionId: string): string | undefined {
+    const pin = this.pinnedSeatRolePack(sessionId);
+    const meta = this.metas.get(sessionId);
+    if (pin && meta && normalizeRolePackName(meta.activeRolePackName) !== pin) {
+      // 经唯一写点写入：写入点自己会用同一个判据纠正并留痕，这里不另算一遍「是否合法」
+      this.updateSessionMeta(sessionId, { activeRolePackName: pin });
+    }
+    const asked = this.seatRolePackCorrections.get(sessionId);
+    if (asked === undefined) return undefined;
+    this.seatRolePackCorrections.delete(sessionId);
+    return asked;
   }
 
   /**
@@ -1184,4 +1263,10 @@ export type HostSessionStore = Omit<ISessionStore, 'deleteSession'> & {
   acquireSessionLock: (sessionId: string) => Promise<boolean>;
   /** 释放会话跨进程写锁（未持有则忽略） */
   releaseSessionLock: (sessionId: string) => void;
+  /**
+   * 就地纠正席位角色包并交出「被纠正掉的原值」（未被纠正 ⇒ undefined）
+   *
+   * 面板显示某条会话时调一次（回放时机）；判据与写入点强制是同一个不变式（{@link setSeatRolePackPin}）。
+   */
+  ensureSeatRolePack: (sessionId: string) => string | undefined;
 };

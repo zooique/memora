@@ -134,8 +134,14 @@ import ts from 'typescript';
  *  宿主进程，不证明页面脚本读到了），所以必须有一条脚本会回答的通道。问答两向共用同一 type
  *  字面量（`general_setting` 先例：方向由发送方隐含、`phase` 分流），按既有「同名共用一条」
  *  口径只占 1 条 ⇒ 实测 152，阈值同口径重算 153（当前计数 + 1 余量）。
+ *  2026-12-22 面板自检 +1（`WEBVIEW-RENDER-STALL-1` 取证面）：新增**同名双向** `webview_selfcheck`
+ *  （E→W `phase:'run'` / W→E `phase:'report'`）。治理评估：**不搭 `webview_liveness` 的便车**——
+ *  存活探针的问答只表达「页面还活着」，而自检问的是「页面自述的时间原点 / 阻塞实测值 / 见过
+ *  几条探针与重载说明」，字段语义与探针互不相容，硬塞进探针会污染那条判据（探针一改，判据
+ *  就得跟着改）。两向仍共用同一 type 字面量、靠 `phase` 分流 ⇒ 只占 1 条 ⇒ 实测 153，阈值同
+ *  口径重算 154（当前计数 + 1 余量）。
  */
-const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 153;
+const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 154;
 
 /** 从 protocol.ts 源码提取去重消息类型集合（过滤注释，仅统计 `type: '...'` 字面量） */
 function extractMessageTypes(source: string): Set<string> {

@@ -520,6 +520,43 @@ export type WebviewToExtensionMessage =
    */
   | { type: 'webview_liveness'; phase: 'pong'; seq: number }
   /**
+   * 面板自检回报（W→E · 对下行 `webview_selfcheck` 指令的应答，WEBVIEW-RENDER-STALL-1 取证面）
+   *
+   * 语义 = **这个文档自报身份与消费记录**。四组字段回答四个不同的问题：
+   *   - `timeOrigin`（文档创建时刻）↔ 宿主记下的发送时刻：**小** ⇒ 页面是旧文档、自愈没有
+   *     真的换掉它（这正是「卡死 45 s 宿主判死并 rebuild、文档没换」的硬证据）；
+   *   - `blockedMs`（实测阻塞时长）：指令里的 `blockMs` 是要求，这一格才是真的挡住了多久；
+   *   - `pingCount` / `lastPingSeq`：探针是否真到过这个文档（不必再开 devtools 才看得见）；
+   *   - `noticeCount` / `lastNotice`：这个文档收到过哪些提示——「已自动重载」这类说明
+   *     到底有没有到达页面，由页面自述，不由宿主断言。
+   *
+   * 为什么用自检而不是读日志/查 devtools：`Developer: Open Webview Developer Tools` 是真机
+   * 上时好时坏的通道（2026-12-22 连续两次打不开），而这条回报是**脚本自己算出来的数**，
+   * 宿主只负责把它写进 `remote-audit.log`。
+   */
+  | {
+      type: 'webview_selfcheck';
+      phase: 'report';
+      /** 对号用的序号（宿主指令里给的那个） */
+      seq: number;
+      /** 指令要求阻塞的毫秒数（回显，便于对照） */
+      blockMs: number;
+      /** 实测阻塞毫秒数（受控忙等，不是 sleep） */
+      blockedMs: number;
+      /** 本页面的 `performance.timeOrigin`（epoch ms）：文档身份，换文档必变 */
+      timeOrigin: number;
+      /** 回报时刻的 `performance.now()`（毫秒）：文档已活了多久 */
+      uptimeMs: number;
+      /** 本页面收到的存活探针条数 */
+      pingCount: number;
+      /** 本页面最后收到的探针序号（0 = 一条都没收到） */
+      lastPingSeq: number;
+      /** 本页面收到的 notice 条数 */
+      noticeCount: number;
+      /** 本页面最后收到的 notice 文本（截断到 120 字符；null = 没收到过） */
+      lastNotice: string | null;
+    }
+  /**
    * 引用 chip 点击 → 宿主在编辑器打开并定位（W→E）
    *
    * 引用是指针，**点指针就该跳过去看**——用户由此确认「我到底加了哪几行」：
@@ -1318,6 +1355,21 @@ export type ExtensionToWebviewMessage =
    * `seq` 只用于日志对号，判定以「有没有回音」为准（慢到的旧回音也算活着）。
    */
   | { type: 'webview_liveness'; phase: 'ping'; seq: number }
+  /**
+   * 面板自检指令（E→W · WEBVIEW-RENDER-STALL-1 的取证半条）
+   *
+   * 让页面**受控阻塞** `blockMs`，解除阻塞后立刻按 `phase: 'report'` 回报身份与消费记录。
+   * 用途 = 把「自愈到底换了文档没有」「探针真到页面了吗」从只有 devtools 能看见，
+   * 变成一条可落盘、可回查的硬证据（宿主写 `remote-audit.log`）。
+   *
+   * 为什么必须由 webview 侧回报：宿主的 `webview.html` 赋值 / `postMessage` 都只表示
+   * 「交给了 webview 宿主进程」，一个挂起的脚本能把两者都吞掉且宿主零感知（真机 2026-12-22）。
+   *
+   * 阻塞是**真阻塞**（忙等，不用 setTimeout）：要复现的正是「主线程被占住 ⇒ 消息链停摆」，
+   * `blockMs: 0` 表示只取数不阻塞。与 `webview_liveness` 的区别：探针只问「还活着吗」，
+   * 自检还问「你是哪个文档、你收过什么」——故不复用那条通道（不同名不同义）。
+   */
+  | { type: 'webview_selfcheck'; phase: 'run'; seq: number; blockMs: number }
   /**
    * 图片落盘回执（E→W，对 `image_ingest` 的应答 · 采集即写盘闭环的下行半条）
    *
