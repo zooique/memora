@@ -89,7 +89,7 @@ export interface ProjectDataMigrationLogger {
 }
 
 /** 元数据形状（只读容忍未知字段；解析失败当不存在） */
-interface ProjectMeta {
+export interface ProjectMeta {
   schemaVersion: 1;
   projectKey: string;
   projectPath: string;
@@ -99,8 +99,14 @@ interface ProjectMeta {
   migratedEntries?: string[];
 }
 
-/** 列出某目录下存在的运行时条目（按白名单过滤） */
-function listRuntimeEntries(dir: string): string[] {
+/**
+ * 列出某目录下存在的运行时条目（按白名单过滤）
+ *
+ * **也是「什么算运行时数据」的唯一真源**：迁移搬哪些、清理删哪些都从这一处派生
+ * （`projectDataReset.ts` 的按项目清理直接复用本函数）——另写一份枚举即第二真源，
+ * 内核新增一类运行时落盘时两处会各错一半。
+ */
+export function listRuntimeEntries(dir: string): string[] {
   if (!existsSync(dir)) return [];
   let names: string[];
   try {
@@ -115,8 +121,13 @@ function listRuntimeEntries(dir: string): string[] {
   );
 }
 
-/** 读 meta.json；不存在/损坏返回 null（不因元数据坏了阻断数据访问） */
-function readMeta(dataDir: string): ProjectMeta | null {
+/**
+ * 读 meta.json；不存在/损坏返回 null（不因元数据坏了阻断数据访问）
+ *
+ * 对外导出：清理面要靠 `meta.projectPath` 反推「同一项目的旧布局目录」
+ * （`resolveLegacyRuntimeDataDir` 需要项目路径，而按目录枚举时只剩项目键）。
+ */
+export function readProjectMeta(dataDir: string): ProjectMeta | null {
   const file = join(dataDir, PROJECT_META_FILENAME);
   if (!existsSync(file)) return null;
   try {
@@ -158,7 +169,7 @@ export function ensureProjectDataDir(
   const canonical = canonicalProjectPath(projectPath);
   const key = projectKey(projectPath);
 
-  let meta = readMeta(dataDir);
+  let meta = readProjectMeta(dataDir);
   let migrated = false;
   let entries: string[] = [];
   let skipped: EnsureProjectDataDirResult['skipped'];
@@ -230,7 +241,7 @@ export function ensureProjectDataDir(
 
   // 元数据（身份在创建时确定）：目标目录里还没有就写一份
   if (!meta && existsSync(dataDir)) {
-    meta = readMeta(dataDir);
+    meta = readProjectMeta(dataDir);
   }
   if (!meta) {
     const now = new Date().toISOString();

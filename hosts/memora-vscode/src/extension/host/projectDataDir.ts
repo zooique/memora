@@ -125,6 +125,19 @@ export function resolveProjectConfigDir(projectPath: string): string {
 }
 
 /**
+ * 项目数据集合目录 —— `<用户数据根>/projects`（全部项目的运行时数据目录的父目录）。
+ *
+ * 目录名是本文件独占的字面量（同 `PROJECT_CONFIG_DIR_NAME` 的守护）；清理面按目录枚举
+ * 时也必须经此推导，不得自己拼一次 `projects`。
+ *
+ * @param homeDir 用户数据根（缺省按 `$MEMORA_HOME` / `~/.memora` 解析；供清理面在
+ *   注入根（仅测试）时复用同一拼装，避免在别处再写一次目录名）
+ */
+export function resolveProjectsDir(homeDir?: string): string {
+  return join(homeDir ? resolve(homeDir) : resolveMemoraHome(), PROJECTS_DIR_NAME);
+}
+
+/**
  * 项目级**运行时数据**目录 —— `<用户目录>/projects/<项目键>`。
  *
  * 所有落盘存储（记忆库 / 会话 / 轮次 / 附件 / 内核 dataDir）一律经此推导；
