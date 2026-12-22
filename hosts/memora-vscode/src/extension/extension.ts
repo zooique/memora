@@ -118,7 +118,7 @@ import { answerLanguageAssembly } from './host/answerLanguageConfig.js';
 import { createTrustNotice } from './host/windowNotices.js';
 import { registerAddToChatCommand } from './commands/addToChat.js';
 import { registerAddToAssistantCommand } from './commands/addToAssistant.js';
-import { createUserDataResetHandler } from './commands/userDataReset.js';
+import { createScopedUserDataResetHandler } from './commands/userDataReset.js';
 import { importAssetCommand } from './commands/importAsset.js';
 import { readDisabledSkills, syncDisabledSkills } from './host/skillSync.js';
 import { syncPackToolApprovals } from './host/packToolApproval.js';
@@ -1351,25 +1351,39 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('memora.runGc', () => runGcCommand(tryGetAgent)),
   );
 
-  // ─── 恢复初始状态（清空用户级数据 · 与设置面板「安全」tab 按钮共用本函数） ───
+  // ─── 恢复初始状态（三个范围 · 与设置面板「安全」tab 三个按钮共用本函数，ADR-052） ───
   //
-  // 单一路径：命令面板入口（memora.resetUserData）与 webview 按钮（reset_user_data 消息）
-  // 都调同一个 handler——确认形态、清理顺序、reload 时机只有一处定义（实现与说明见
-  // `commands/userDataReset.ts`），杜绝两条路径漂移（按钮能清、命令漏 reload 之类）。
+  // 单一路径：命令面板三个入口（memora.resetUserData / resetProjectData / resetAllUserData）
+  // 与 webview 三条 reset_user_data[scope] 消息都调同一个按范围分派的 handler——确认形态、
+  // 清理顺序、reload 时机只有一处定义（实现与说明见 `commands/userDataReset.ts`）。
   //
-  // 清空范围 = 全部用户级存储；项目数据（用户目录 projects/<键>/ 的运行时数据、工作区 .memora/ 配置、工作区 settings）一字节不碰。
-  const performUserDataReset = createUserDataResetHandler(
-    {
+  // 句柄释放：`memories.db` 是打开中的 WAL 库，Windows 上删打开中的文件必 EPERM ⇒ 删任何
+  // 运行时数据之前必须先关掉已装配实例的库句柄。扩展侧原本只有 deactivate 才 dispose 登记表，
+  // 没有「停内核」入口，故此处把「逐个注销 + close」作为 releaseHandles 注入数据层
+  // （生产同款原语：agentRegistry.unregister → agent.close，见面板 deleteSession）。
+  // close 抛错即中止（数据层契约：抛错 = 零删除），放在任何 rm 之前正是为此。
+  const releaseAgentHandles = async (): Promise<void> => {
+    const registry = hostAgentRegistry;
+    if (!registry) return;
+    for (const entry of registry.listEntries()) {
+      registry.unregister(entry.sessionId);
+      await entry.agent.close();
+    }
+  };
+
+  const performReset = createScopedUserDataResetHandler({
+    config: {
       globalState: context.globalState,
       secrets: context.secrets,
       globalStorageDir: context.globalStorageUri.fsPath,
       packageJson: context.extension.packageJSON,
     },
-    memoraOutput,
-  );
+    projectData: { releaseHandles: releaseAgentHandles },
+    output: memoraOutput,
+  });
 
-  // 设置面板「安全」tab 的初始化按钮：委托同一处理器（单一路径）
-  settingsProvider.setResetHandler(performUserDataReset);
+  // 设置面板「安全」tab 的三个按钮：委托同一处理器（单一路径）
+  settingsProvider.setResetHandler(performReset);
 
   // 设置面板「远程控制」tab：只读控制台的数据面 + 动作面。
   // 两者都落在 `remoteSettingsOps`（设备表 / 口令 / 审计的真源在 remoteBridgeHost），
@@ -1380,16 +1394,23 @@ export function activate(context: vscode.ExtensionContext): void {
     applyAction: (payload) => applyRemoteSettingsAction(payload, context.globalState),
   });
 
-  // 命令：恢复初始状态（命令面板入口，与设置面板按钮同一处理函数）
-  context.subscriptions.push(
-    vscode.commands.registerCommand('memora.resetUserData', async () => {
-      const result = await performUserDataReset();
-      // 取消：静默（用户主动选择，不弹提示）；失败：错误提示（清理幂等可重试）；
-      // 成功：无需提示——窗口正在重载
+  // 命令：恢复初始状态三档（命令面板入口，与设置面板三个按钮同一处理函数）
+  // 取消：静默（用户主动选择，不弹提示）；失败：错误提示（清理幂等可重试）；
+  // 成功：无需提示——窗口正在重载
+  const registerResetCommand = (
+    id: string,
+    kind: 'config' | 'projectData' | 'home',
+  ): vscode.Disposable =>
+    vscode.commands.registerCommand(id, async () => {
+      const result = await performReset(kind);
       if (!result.ok && result.cancelled !== true && result.message) {
         vscode.window.showErrorMessage(`Memora ${result.message}`);
       }
-    }),
+    });
+  context.subscriptions.push(
+    registerResetCommand('memora.resetUserData', 'config'),
+    registerResetCommand('memora.resetProjectData', 'projectData'),
+    registerResetCommand('memora.resetAllUserData', 'home'),
   );
 
   // 作品投影清单：行派生在 host/workProjectionRows.ts（纯函数、可单测），

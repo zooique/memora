@@ -78,9 +78,25 @@ export function buildSecurityBodyHtml(l10n: {
         <div class="security-item-header">
           <label class="security-label">${l10n.t('Restore initial state')}</label>
         </div>
-        <p class="security-desc">${l10n.t('Clear <strong>all user-level data</strong> of the plugin in one click: user skills, user role packs, LLM configuration (including API keys), the active role pack, role pack teams, security toggles and user-level settings, restoring the state of the first launch. <strong>Project data is fully preserved</strong>: memories and session records (user data directory <code>projects/&lt;project-key&gt;/</code>), project config (<code>.memora/</code>) and project settings of the current project are untouched. The window reloads automatically after clearing; in-progress conversations are interrupted.')}</p>
-        <button id="resetUserDataBtn" class="btn btn-danger security-reset-btn" type="button">${l10n.t('Clear user-level data…')}</button>
+        <p class="security-desc">${l10n.t('Clear <strong>all user-level configuration and credentials</strong> in one click: user skills, user role packs, LLM configuration (including API keys), the active role pack, role pack teams, security toggles and user-level settings. <strong>Session records and memories of every project are preserved</strong> (user data directory <code>projects/&lt;project-key&gt;/</code>), as are project config (<code>.memora/</code>) and project settings. The window reloads automatically after clearing; in-progress conversations are interrupted.')}</p>
+        <button id="resetUserDataBtn" class="btn btn-danger security-reset-btn" type="button">${l10n.t('Clear configuration and credentials…')}</button>
         <span id="resetUserDataHint" class="security-status security-reset-hint" hidden></span>
+      </div>
+      <div class="security-item">
+        <div class="security-item-header">
+          <label class="security-label">${l10n.t('Clear project sessions and memories')}</label>
+        </div>
+        <p class="security-desc">${l10n.t("Clear <strong>session records and memories of all projects</strong>: sessions, rounds, memory database, attachments and outputs under the user data directory <code>projects/&lt;project-key&gt;/</code>, together with the same entries in the old-layout data directory (otherwise they are migrated back on next start). <strong>Configuration and credentials are preserved</strong> (API keys, user settings, user skills and role packs), as are each project's <code>meta.json</code> / <code>.lock</code>, project config (<code>.memora/</code>) and project settings. The window reloads automatically after clearing; in-progress conversations are interrupted.")}</p>
+        <button id="resetProjectDataBtn" class="btn btn-danger security-reset-btn" type="button">${l10n.t('Clear project sessions and memories…')}</button>
+        <span id="resetProjectDataHint" class="security-status security-reset-hint" hidden></span>
+      </div>
+      <div class="security-item">
+        <div class="security-item-header">
+          <label class="security-label">${l10n.t('Clear everything')}</label>
+        </div>
+        <p class="security-desc">${l10n.t('Delete the <strong>entire user data root</strong> (<code>~/.memora</code>): session records and memories of every project, plus any leftovers outside the known layout — and also clear <strong>all configuration and credentials</strong> (API keys, user settings, user skills and role packs). Only project config (<code>.memora/</code>) and project settings of each workspace survive. The window reloads automatically after clearing; in-progress conversations are interrupted. <strong>This is the last resort; prefer the two narrower buttons above when they suffice.</strong>')}</p>
+        <button id="resetHomeDataBtn" class="btn btn-danger security-reset-btn" type="button">${l10n.t('Clear everything…')}</button>
+        <span id="resetHomeDataHint" class="security-status security-reset-hint" hidden></span>
       </div>
     </div>
 `;

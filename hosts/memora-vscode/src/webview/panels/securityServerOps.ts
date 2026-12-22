@@ -25,6 +25,7 @@ import type {
   ExtensionToWebviewMessage,
   SearchEngineSetting,
   SearchEngineTestResult,
+  UserDataResetKind,
 } from '../../shared/protocol.js';
 import { PRESET_SEARCH_ENGINES } from '../../shared/protocol.js';
 import { CONFIRM_SCRIPTS_KEY } from '../../shared/constants.js';
@@ -43,8 +44,12 @@ export interface SecurityOpsDeps {
   ensureAgent(): Promise<Agent | undefined>;
   /** 用户级全局状态（执行确认开关的持久值） */
   globalState: vscode.Memento | undefined;
-  /** 「恢复初始状态」处理器（extension 注入：modal + 清理 + reload 的单一路径） */
-  runReset(): Promise<{ ok: boolean; cancelled?: boolean; message?: string }>;
+  /** 「恢复初始状态」处理器（extension 注入：modal + 清理 + reload 的单一路径；按范围分派） */
+  runReset(kind?: UserDataResetKind): Promise<{
+    ok: boolean;
+    cancelled?: boolean;
+    message?: string;
+  }>;
 }
 
 /**
@@ -306,12 +311,19 @@ export async function testCustomSearchEngineOp(
  * 处理器未注入（理论不可达——activate 恒注入）时返回失败回执，不静默吞掉
  * （否则按钮点了没反应，用户无从判断是没点到还是坏了）。
  *
+ * 回执带 `scope`：webview 侧三个按钮各自恢复自己的可用态，不知道范围就只能
+ * 猜着恢复——恢复错按钮 = 界面上的禁用锁死在用户没点的那一个上。
+ *
  * @param deps 依赖
+ * @param kind 清理范围（缺省 `config`）
  */
-export async function resetUserDataOp(deps: SecurityOpsDeps): Promise<void> {
+export async function resetUserDataOp(
+  deps: SecurityOpsDeps,
+  kind: UserDataResetKind = 'config',
+): Promise<void> {
   let result: { ok: boolean; cancelled?: boolean; message?: string };
   try {
-    result = await deps.runReset();
+    result = await deps.runReset(kind);
   } catch (err) {
     result = { ok: false, message: toNoticeText(err) };
   }
@@ -320,5 +332,6 @@ export async function resetUserDataOp(deps: SecurityOpsDeps): Promise<void> {
     ok: result.ok,
     cancelled: result.cancelled,
     message: result.message,
+    scope: kind,
   });
 }

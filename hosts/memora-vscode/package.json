@@ -96,6 +96,14 @@
         "title": "%command.resetUserData.title%"
       },
       {
+        "command": "memora.resetProjectData",
+        "title": "%command.resetProjectData.title%"
+      },
+      {
+        "command": "memora.resetAllUserData",
+        "title": "%command.resetAllUserData.title%"
+      },
+      {
         "command": "memora.demo",
         "title": "%command.demo.title%"
       },

@@ -158,6 +158,16 @@ export interface SearchEngineTestResult {
 export type SearchEngineSetting = string;
 
 /**
+ * 「恢复初始状态」的清理范围（ADR-052 三按钮方案的协议面）
+ *
+ * 三档不是「同一动作的粒度调节」，而是三个**端点**（谁被删、谁被留各不相同）：
+ * - `config`：VS Code 侧用户级存储（API Key / 用户设置 / 用户级 globalState / 用户技能与角色包）；
+ * - `projectData`：用户数据目录里项目运行时数据（会话 / 轮次 / 记忆库 / 附件 / 输出等）；
+ * - `home`：整个用户数据根（含任何未分类残留）+ 同 `config`（后者不在根里，必须一起跑）。
+ */
+export type UserDataResetKind = 'config' | 'projectData' | 'home';
+
+/**
  * 输入意图——四类输入的意图级分类
  *
  * kind 是「用户意图」，非结果分类：webview 不预知自己的输入最终会成为 chat / interject /
@@ -1129,16 +1139,22 @@ export type WebviewToExtensionMessage =
    */
   | { type: 'custom_search_engine_test'; engine: CustomSearchEngineConfig }
   /**
-   * 「恢复初始状态」请求（设置面板「安全」tab 的初始化按钮）
+   * 「恢复初始状态」请求（设置面板「安全」tab 的三个清理按钮，ADR-052）
    *
-   * 一键清空插件宿主的全部**用户级**存储（globalState 用户键 / globalStorage 用户
-   * 技能与角色包目录 / 用户级 settings / SecretStorage 里的 API Key），恢复首次
-   * 使用状态。**项目级数据不碰**：.memora/ 的记忆与会话、工作区 settings.json 原样
-   * 保留（记忆与会话是项目的一部分）。
-   * host 侧形态：modal 二次确认（列明删/留）→ 清理 → 自动 reload window。
-   * 与命令面板入口 memora.resetUserData 共用同一处理函数（单一路径）。
+   * `scope` 决定清理范围（缺省 `config`，与三按钮方案落地前的单按钮行为一致）：
+   * - `config`：只清 VS Code 侧用户级存储（SecretStorage 的 API Key / 用户级 settings /
+   *   globalState 用户键 / globalStorage 的 skills 与 role-packs），项目会话与记忆保留；
+   * - `projectData`：只清**所有项目**的用户数据目录运行时数据（会话 / 轮次 / 记忆库 /
+   *   附件 / 输出 / 投影 / 台账），并连带清旧布局目录的同一批条目（防下次 activate 迁回），
+   *   配置与凭据保留、项目 `meta.json` / `.lock` / `.memora/config.json` 保留；
+   * - `home`：**真全清**——删掉整个用户数据根（`~/.memora` 或 `$MEMORA_HOME` 目标，
+   *   覆盖 `projects/`、`no-workspace/`、旧版 `<根>/.memora` 等任何残留），并同时跑
+   *   `config`（globalState / SecretStorage / 用户设置 / globalStorage 不在根里）。
+   *
+   * host 侧形态：modal 二次确认（列明删/留）→ 先释放库句柄（删打开中的 memories.db 必 EPERM）
+   * → 清理 → 自动 reload window。与命令面板入口共用同一处理函数（单一路径）。
    */
-  | { type: 'reset_user_data' }
+  | { type: 'reset_user_data'; scope?: UserDataResetKind }
   // ─── 文件改动（DIFF-1 · 对话区常驻条）───
   /**
    * 全部确认文件改动（对话区常驻条「全部确认」按钮触发）
@@ -2389,7 +2405,14 @@ export type ExtensionToWebviewMessage =
    *   - 其余 = 失败（webview 恢复按钮 + 错误提示，host 侧各步骤幂等可重试）。
    * ⚠️ 取消与失败必须分开——把取消显示成红色错误是谎报状态（用户主动取消不是故障）。
    */
-  | { type: 'reset_user_data_result'; ok: boolean; cancelled?: boolean; message?: string }
+  | {
+      type: 'reset_user_data_result';
+      ok: boolean;
+      cancelled?: boolean;
+      message?: string;
+      /** 回执对应的清理范围（webview 据此恢复**被点的那一个**按钮，不能恢复错按钮） */
+      scope?: UserDataResetKind;
+    }
   /**
    * 未确认文件改动快照（对话区常驻条数据源 · DIFF-1）
    *

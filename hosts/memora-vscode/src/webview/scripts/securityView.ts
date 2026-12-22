@@ -10,7 +10,7 @@
  *   - 允许路径白名单（allowed_paths_set / allowed_paths_status）
  *   - 网页搜索引擎下拉 + 自定义引擎编辑器（search_engine_set / custom_search_engines_set /
  *     custom_search_engine_test）
- *   - 「恢复初始状态」按钮（reset_user_data / reset_user_data_result）
+ *   - 「恢复初始状态」三档按钮（reset_user_data[scope] / reset_user_data_result）
  *
  * 本地化口径：键 = 英文源文案本身，插值一律 `{0}`；命名空间导入而非裸 `t`（判据⑨采集面）。
  */
@@ -346,23 +346,61 @@ export function createSecurityView({
     renderCustomEngines(currentCustomEngines);
   });
 
-  // ─── 恢复初始状态（清空用户级数据 + 自动重载；确认弹窗在 host 侧） ───
-  // webview 只做三件事：禁用按钮防重复点击 → 发请求 → 按回执恢复/保持禁用。
-  // 失败时按钮恢复可重试（清理各步骤幂等，host 侧重试安全）；成功时保持禁用
-  // （窗口即将重载，恢复无意义）。
-  const resetBtn = root.querySelector<HTMLButtonElement>('#resetUserDataBtn');
-  const resetHint = root.querySelector<HTMLElement>('#resetUserDataHint');
-  resetBtn?.addEventListener('click', () => {
-    if (resetBtn.disabled) return;
-    resetBtn.disabled = true;
-    resetBtn.textContent = l10n.t('Clearing…');
-    if (resetHint) {
-      resetHint.textContent = '';
-      resetHint.hidden = true;
-      resetHint.classList.remove('security-reset-error');
+  // ─── 恢复初始状态（三个范围：配置与凭据 / 项目会话与记忆 / 全清；确认弹窗在 host 侧） ───
+  // webview 只做三件事：禁用按钮防重复点击 → 发请求（带 scope）→ 按回执恢复/保持禁用。
+  // 三档共用一套接线（表驱动）：新增一档只加一行，不会出现「加了按钮忘接线」的半成品。
+  // 点任意一个都禁用**全部三个**——任一档成功后窗口都会重载，不重载就意味着有档失败；
+  // 期间再点另两档只会在同一个即将重载的窗口里并发两次删除（无意义且放大半删风险）。
+  type ResetScope = 'config' | 'projectData' | 'home';
+  const resetEntries: {
+    scope: ResetScope;
+    btn: HTMLButtonElement | null;
+    hint: HTMLElement | null;
+    label: string;
+  }[] = [
+    {
+      scope: 'config',
+      btn: root.querySelector<HTMLButtonElement>('#resetUserDataBtn'),
+      hint: root.querySelector<HTMLElement>('#resetUserDataHint'),
+      label: l10n.t('Clear configuration and credentials…'),
+    },
+    {
+      scope: 'projectData',
+      btn: root.querySelector<HTMLButtonElement>('#resetProjectDataBtn'),
+      hint: root.querySelector<HTMLElement>('#resetProjectDataHint'),
+      label: l10n.t('Clear project sessions and memories…'),
+    },
+    {
+      scope: 'home',
+      btn: root.querySelector<HTMLButtonElement>('#resetHomeDataBtn'),
+      hint: root.querySelector<HTMLElement>('#resetHomeDataHint'),
+      label: l10n.t('Clear everything…'),
+    },
+  ];
+  const setResetsBusy = (busy: boolean, pending?: ResetScope): void => {
+    for (const entry of resetEntries) {
+      if (!entry.btn) continue;
+      entry.btn.disabled = busy;
+      if (busy && entry.scope === pending) entry.btn.textContent = l10n.t('Clearing…');
+      else if (!busy) entry.btn.textContent = entry.label;
     }
-    vscode.postMessage({ type: 'reset_user_data' });
-  });
+  };
+  const clearResetHints = (): void => {
+    for (const entry of resetEntries) {
+      if (!entry.hint) continue;
+      entry.hint.textContent = '';
+      entry.hint.hidden = true;
+      entry.hint.classList.remove('security-reset-error');
+    }
+  };
+  for (const entry of resetEntries) {
+    entry.btn?.addEventListener('click', () => {
+      if (entry.btn?.disabled) return;
+      setResetsBusy(true, entry.scope);
+      clearResetHints();
+      vscode.postMessage({ type: 'reset_user_data', scope: entry.scope });
+    });
+  }
 
   // 监听 host 的 security_status / allowed_paths_status / search_engine_status 消息
   window.addEventListener('message', (event: MessageEvent<ExtensionToWebviewMessage>) => {
@@ -428,20 +466,21 @@ export function createSecurityView({
       engineSelect.value = msg.engine;
     }
     if (msg.type === 'reset_user_data_result') {
+      // 回执按 scope 定位到**被点的那一个**按钮（三档共用一套状态机，不知道 scope 就会
+      // 把禁用锁死在用户没点的那一档上）。未知/缺省 scope 视作最窄的 config。
+      const entry =
+        resetEntries.find((e) => e.scope === (msg.scope ?? 'config')) ?? resetEntries[0];
       if (msg.ok) {
-        // 成功：窗口即将重载，按钮保持禁用（恢复无意义）
-        if (resetBtn) resetBtn.textContent = l10n.t('Reloading soon…');
+        // 成功：窗口即将重载，全部按钮保持禁用（恢复无意义）
+        if (entry?.btn) entry.btn.textContent = l10n.t('Reloading soon…');
       } else {
-        // 失败/取消：恢复按钮可重试（host 侧各步骤幂等，重试安全）
-        if (resetBtn) {
-          resetBtn.disabled = false;
-          resetBtn.textContent = l10n.t('Clear user-level data…');
-        }
-        if (resetHint) {
-          resetHint.textContent = msg.message ?? l10n.t('Reset failed; please try again');
-          resetHint.hidden = false;
+        // 失败/取消：全部按钮恢复可重试（各档清理幂等，重试安全）
+        setResetsBusy(false);
+        if (entry?.hint) {
+          entry.hint.textContent = msg.message ?? l10n.t('Reset failed; please try again');
+          entry.hint.hidden = false;
           // 取消 ≠ 失败：用户主动取消不渲染成红色错误（谎报状态）
-          resetHint.classList.toggle('security-reset-error', msg.cancelled !== true);
+          entry.hint.classList.toggle('security-reset-error', msg.cancelled !== true);
         }
       }
     }

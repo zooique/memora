@@ -53,6 +53,7 @@ import type {
   McpWriteAckDto,
   MemoryItemDto,
   MemoryStatsDto,
+  UserDataResetKind,
   WebviewToExtensionMessage,
 } from '../../shared/protocol.js';
 // MCP 运行时状态（MCP 选项卡的观察面；真源 = 已应用配置 ∪ 运行态 ∪ 失败表）
@@ -212,11 +213,15 @@ export class MemoraSettingsPanel {
   private _projectRolePacksDir: string | undefined;
   /** 用户角色包目录路径（extension 注入，用于打开目录功能 + 角色来源判定） */
   private _userRolePacksDir: string | undefined;
-  /** 「恢复初始状态」处理器（extension 注入：modal 确认 + 用户级数据清理 + reload window；
+  /** 「恢复初始状态」处理器（extension 注入：modal 确认 + 清理 + reload window；
    *  与命令面板 memora.resetUserData 共用同一函数，单一路径）。
+   *  入参 = 清理范围（ADR-052 三按钮：config / projectData / home，缺省 config）。
    *  返回 cancelled=true 表示用户在确认弹窗主动取消（非失败，webview 中性提示）。 */
   private _resetHandler:
-    (() => Promise<{ ok: boolean; cancelled?: boolean; message?: string }>) | undefined;
+    | ((
+        kind?: UserDataResetKind,
+      ) => Promise<{ ok: boolean; cancelled?: boolean; message?: string }>)
+    | undefined;
   /**
    * 远程控制页执行窄口（extension 注入；未注入 = 页面只显示静态说明）
    *
@@ -334,7 +339,9 @@ export class MemoraSettingsPanel {
    * 全在处理器内——与命令面板入口共用同一函数，杜绝两条路径漂移。
    */
   public setResetHandler(
-    handler: () => Promise<{ ok: boolean; cancelled?: boolean; message?: string }>,
+    handler: (
+      kind?: UserDataResetKind,
+    ) => Promise<{ ok: boolean; cancelled?: boolean; message?: string }>,
   ): void {
     this._resetHandler = handler;
   }
@@ -803,10 +810,11 @@ export class MemoraSettingsPanel {
       void vscode.commands.executeCommand('workbench.action.openSettings', msg.key);
       return;
     }
-    // 「恢复初始状态」：按钮 → 注入的处理器（extension 侧 modal + 清理 + reload），
-    // 结果由执行面回推 webview 恢复按钮态。面板不自行实现清理逻辑（单一路径，与命令面板共用）。
+    // 「恢复初始状态」：三个按钮 → 注入的处理器（extension 侧 modal + 清理 + reload），
+    // 范围由消息的 `scope` 决定（缺省 config）；结果由执行面按同一 scope 回推。
+    // 面板不自行实现清理逻辑（单一路径，与命令面板共用）。
     if (msg.type === 'reset_user_data') {
-      await resetUserDataOp(this.securityOpsDeps());
+      await resetUserDataOp(this.securityOpsDeps(), msg.scope);
       return;
     }
   }
@@ -822,7 +830,7 @@ export class MemoraSettingsPanel {
       post: (msg) => this.post(msg),
       ensureAgent: () => this.ensureAgent(),
       globalState: this._globalState,
-      runReset: async () => {
+      runReset: async (kind?: UserDataResetKind) => {
         if (!this._resetHandler) {
           return {
             ok: false,
@@ -830,7 +838,7 @@ export class MemoraSettingsPanel {
           };
         }
         try {
-          return await this._resetHandler();
+          return await this._resetHandler(kind);
         } catch (err) {
           return { ok: false, message: toNoticeText(err) };
         }

@@ -98,7 +98,9 @@ describe('安全页：默认语言屏上文本', () => {
     expect(screenText).toContain('/tmp/notes');
     expect(screenText).toContain('my-eng');
     expect(screenText).toContain('Restore initial state');
-    expect(screenText).toContain('Clear user-level data…');
+    expect(screenText).toContain('Clear configuration and credentials…');
+    expect(screenText).toContain('Clear project sessions and memories');
+    expect(screenText).toContain('Clear everything');
     expect(screenText).toContain('reset exploded');
     // 删除按钮的可访问名也是 UI 文案（口述给读屏用户）
     const removeBtn = root.querySelector<HTMLButtonElement>('.allowed-path-remove');
