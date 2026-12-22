@@ -55,10 +55,20 @@ export function createSessionListRepush(deps: SessionListRepushDeps): SessionLis
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   /**
-   * 只取派活卡依赖字段的签名（与 `sessionActivity.dispatchSetSignature` 同口径）
+   * 签名 = **手机列表真正渲染出来的每一格**
    *
-   * 不取 `sessions`：其 `updatedAt` 每次读取都变；不取 `archivedIds` / `pendingConfirmCount`：
-   * 与派活卡无关。这三类变化不该触发列表重推。
+   * 取：`assistantSid` / 派活清单（sid + 标题）/ 在跑集合 / 每条会话的
+   * `[sid, 标题, updatedAt, lastOutcome]`。理由：手机 tile 只画这些字段
+   * （标题、相对时间、终态标签、来源图标），少取一个就等于「变了也不推」。
+   * 曾只取派活卡字段，结果**轮收场 / 标题生成都不重推**，手机一直停在旧结局与旧时间戳
+   * （`SESSION-TILE-OUTCOME-STALE-1` 真机实测）。
+   *
+   * 不取 `archivedIds` / `pendingConfirmCount`：前者是分组过滤，不改这一帧的渲染面；
+   * 后者在本帧里恒写（含 0），角标的实时性由 `attention` 通道负责——本轮**不动**那条路径，
+   * 若真机发现角标滞后另立条目，不在这里顺手改口径。
+   *
+   * `updatedAt` 可以进签名：它来自 `SessionMeta`，只在「新轮登记 / 改名」时刷新，
+   * 不是每次读取都变；且 `notify()` 只在生命周期节点被调，不会造成空转重推。
    *
    * @param frame 已构造的列表帧
    * @returns 稳定序列化签名
@@ -68,6 +78,12 @@ export function createSessionListRepush(deps: SessionListRepushDeps): SessionLis
       assistantSid: frame.assistantSid ?? '',
       dispatched: (frame.dispatchedSessions ?? []).map((item) => [item.sid, item.title]),
       runningIds: frame.runningIds ?? [],
+      sessions: frame.sessions.map((session) => [
+        session.sessionId,
+        session.title,
+        session.updatedAt,
+        session.lastOutcome ?? '',
+      ]),
     });
   }
 

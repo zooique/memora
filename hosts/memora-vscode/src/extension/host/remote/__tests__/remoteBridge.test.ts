@@ -407,6 +407,69 @@ describe('RemoteBridge — 派活清单变化主动重推列表', () => {
     const pushed = await client.next<Record<string, unknown>>();
     expect(pushed).toEqual(requested);
   });
+
+  it('轮收场即重推列表：结局与时间戳随收场落地（SESSION-TILE-OUTCOME-STALE-1 回归）', async () => {
+    // 真实形状：运行中末轮 pending ⇒ 列表不下发 lastOutcome；收场后末轮 complete +
+    // updatedAt 刷新 ⇒ 必须主动推一帧，否则手机停在旧结局与旧时间戳，只有重启客户端才对。
+    const live = [
+      { sessionId: 's1', title: '会话一', updatedAt: '2026-12-22T07:23:00.000Z' },
+    ] as Array<{
+      sessionId: string;
+      title: string;
+      updatedAt: string;
+      // 与 `BridgeSessionSummary.lastOutcome` 同型：`pending` 不下发，故联合里没有它
+      lastOutcome?: 'completed' | 'unsettled' | 'interrupted';
+    }>;
+    const { bridge, port } = await startBridge(
+      makePorts({ listSessions: () => ({ sessions: live, archivedIds: [] }) }).ports,
+    );
+    const client = await connectHello(port);
+
+    bridge.notifySessionListChanged();
+    const baseline = await client.next<{ t: string; sessions: Array<{ lastOutcome?: string }> }>();
+    expect(baseline.t).toBe('session_list_ok');
+    expect(baseline.sessions[0].lastOutcome).toBeUndefined();
+
+    // 收场：结局 completed + updatedAt 刷成收场时刻；宿主走既有收场通知口
+    live[0] = {
+      sessionId: 's1',
+      title: '会话一',
+      updatedAt: '2026-12-22T07:33:00.000Z',
+      lastOutcome: 'completed',
+    };
+    bridge.notifyTurnUpdate('s1', true);
+
+    const pushed = await client.next<{
+      t: string;
+      sessions: Array<{ lastOutcome?: string; updatedAt: string }>;
+    }>();
+    expect(pushed.t).toBe('session_list_ok');
+    expect(pushed.sessions[0].lastOutcome).toBe('completed');
+    expect(pushed.sessions[0].updatedAt).toBe('2026-12-22T07:33:00.000Z');
+  });
+
+  it('标题生成后也能推：改名进入签名，不再等重启（同族回归）', async () => {
+    const live = [
+      { sessionId: 's1', title: '新会话', updatedAt: '2026-12-22T07:23:00.000Z' },
+    ] as Array<{
+      sessionId: string;
+      title: string;
+      updatedAt: string;
+    }>;
+    const { bridge, port } = await startBridge(
+      makePorts({ listSessions: () => ({ sessions: live, archivedIds: [] }) }).ports,
+    );
+    const client = await connectHello(port);
+
+    bridge.notifySessionListChanged();
+    await client.next<{ t: string }>();
+
+    live[0] = { ...live[0]!, title: '设备检查与搜索' };
+    bridge.notifySessionListChanged();
+    const pushed = await client.next<{ t: string; sessions: Array<{ title: string }> }>();
+    expect(pushed.t).toBe('session_list_ok');
+    expect(pushed.sessions[0].title).toBe('设备检查与搜索');
+  });
 });
 
 describe('RemoteBridge — 订阅与快照', () => {

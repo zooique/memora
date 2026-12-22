@@ -1652,5 +1652,6 @@
   "Clear project sessions and memories…": "清空项目会话与记忆…",
   "Delete the <strong>entire user data root</strong> (<code>~/.memora</code>): session records and memories of every project, plus any leftovers outside the known layout — and also clear <strong>all configuration and credentials</strong> (API keys, user settings, user skills and role packs). The project config (<code>.memora/</code>) and project settings of each workspace survive, as do the device identity key and the extension audit log (neither is user data). The window reloads automatically after clearing; in-progress conversations are interrupted. <strong>This is the last resort; prefer the two narrower buttons above when they suffice.</strong>": "删除<strong>整个用户数据根</strong>（<code>~/.memora</code>）：所有项目的会话记录与记忆，以及任何不在已知布局内的残留；同时清空<strong>全部配置与凭据</strong>（API Key、用户设置、用户技能与角色包）。各工作区的项目配置（<code>.memora/</code>）与项目设置会保留，设备身份密钥与扩展审计日志同样保留（两者都不属于用户数据）。清空后窗口会自动重新加载；进行中的对话会被中断。<strong>这是最后手段，够用时请优先用上面两个范围更小的按钮。</strong>",
   "Directory \"{0}\" is not empty after clearing; leftover: {1}": "目录「{0}」清理后仍不为空，残留：{1}",
-  "Clear everything…": "全部清空…"
+  "Clear everything…": "全部清空…",
+  "Message may not have reached the extension host (panel disconnected). Run \"Developer: Reload Webviews\" from the Command Palette, then resend.": "消息可能没有送达扩展宿主（面板与宿主失联）。请用命令面板运行「Developer: Reload Webviews」，然后重发。"
 }

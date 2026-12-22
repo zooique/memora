@@ -157,6 +157,7 @@ import { createHistoryMenuView } from './historyMenuView.js';
 import { createContextOccupancyView } from './contextOccupancyView.js';
 // 活动抽屉（活动条/时间线/指标/未读位）：渲染与未读判定收口于 activityDrawerView（HOST-SPLIT-1 chatView 第 4 刀）
 import { createActivityDrawerView } from './activityDrawerView.js';
+import { createSendReceiptNotice } from '../helpers/sendReceiptNotice.js';
 // StatusDock 裁决器（ADR-037 形态宪法）：状态/归位/抽屉入口态收口于 helpers/statusDock.ts
 import { createStatusDock } from '../helpers/statusDock.js';
 import { createStatusBarsView } from './statusBarsView.js';
@@ -1563,6 +1564,13 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
   // （对话面板不持有配置写入面，避免与设置面板形成第二套写入路径）
   document.getElementById('activityMetricsEmptyOpen')?.addEventListener('click', () => {
     vscode.postMessage({ type: 'open_setting', key: 'memora.showMetrics' });
+  });
+
+  // ── 发送回执看门狗（HOST-WEBVIEW-STALE-SEND-1）──
+  // 扩展宿主重启后本 webview 的 postMessage 通道会静默死掉（消息进黑洞、界面零反应，
+  // 宿主侧无从察觉）。装配与文案在 helpers/sendReceiptNotice.ts（面板行数贴顶）。
+  const sendReceipt = createSendReceiptNotice({
+    showError: (text) => activityDrawerView.showActivity('error', text),
   });
 
   // ─── 底部状态条收纳器（StatusDock）已外置到 helpers/statusDock.ts ───
@@ -3757,6 +3765,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
    * 注意：这里只做观测兜底，**不掩盖根因**——根因由 insertPlanItemInOrder 直接子节点限定根治。
    */
   function onMessage(event: MessageEvent<ExtensionToWebviewMessage>): void {
+    // 任意下行帧 = 通道活着（判通道而非判内容：帧处理失败另走下面的兜底）
+    sendReceipt.noteHostMessage();
     try {
       handleMessage(event);
     } catch (err) {
@@ -3947,6 +3957,8 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       ...(sendable.refs.length ? { attachments: sendable.refs } : {}),
     };
     vscode.postMessage(payload);
+    // 发出即起表：3 秒内一条宿主下行帧都没有 = 通道可疑，必须让用户看见（不许静默丢）
+    sendReceipt.arm();
     // 注入 chip 发送后无条件清（HOST-CTX-4 ③）：瞬态数据无「钉住」语义，留着等于每轮悄悄塞一份
     currentInjections = [];
     activeFileTokens = pendingActiveFileTokens = undefined;

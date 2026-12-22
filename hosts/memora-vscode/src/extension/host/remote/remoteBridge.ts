@@ -558,6 +558,11 @@ export class RemoteBridge {
    */
   notifyTurnUpdate(sessionId: string, settled = false): void {
     if (!this.server) return;
+    // 收场 = 该会话在**列表**里的结局与相对时间变了 ⇒ 会话列表另发一帧。
+    // 放在订阅过滤之前：手机可能没订这个会话、正停在列表页看着它（列表帧是全连接广播的）。
+    // 不这样接线的实测后果：轮收场后手机列表一直停在「未收场」与旧的 updatedAt，
+    // 只有重启客户端（从盘上重算投影）才变对（`SESSION-TILE-OUTCOME-STALE-1`）。
+    if (settled) this.notifySessionListChanged();
     const subscribers = [...this.connections].filter((conn) => conn.subs.has(sessionId));
     if (subscribers.length === 0) return;
     // 收场收口：富增量在无 live 轮时按设计零增量（diffRichDelta），落盘正文只能靠 snapshot

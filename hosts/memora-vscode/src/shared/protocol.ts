@@ -1773,10 +1773,12 @@ export type ExtensionToWebviewMessage =
          * 上一轮结局（读侧投影，真源 = 该会话末位轮的 `RoundStatus`）。
          *
          * - `completed` = 正常跑完；`interrupted` = 已收场的停 turn；
-         * - `unsettled` = 未收场（`pending` / `error`）。**文案必须是「上次未正常结束」——
+         * - `unsettled` = 未收场的历史 `error` 轮。**文案必须是「上次未正常结束」——
          *   暂停检查点只在内存，重启后不可续跑，写「暂停中」会误导用户。**
+         * - **`pending`（正在跑）不下发**：还没收场就没有「上一轮结局」，写成 `unsettled`
+         *   等于把运行中报成「上次未正常结束」（2026-12-22 真机实测）。
          *
-         * 缺省 = 索引查不到该轮 / 宿主未注入读取口，webview 不渲染终态标签（不猜状态）。
+         * 缺省 = 该轮正在跑 / 索引查不到该轮 / 宿主未注入读取口，webview 不渲染终态标签（不猜状态）。
          * 刻意**不写 `SessionMeta`**：终态真源已在 RoundStore，写第二份必然与 `mergeSessionMeta`
          * 的整对象合并长期漂移。
          */

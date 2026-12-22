@@ -375,8 +375,15 @@ function createOutputCollector(limitBytes: number) {
  *
  * @param cwd 子进程工作目录（可选）
  * @param stdinPipe 是否需要可写的 stdin（角色包工具用它收 JSON 参数；缺省 `ignore`）
+ * @param windowsVerbatimArguments 命令行是否已按平台规则自行成串（缺省 false）。
+ *        `resolveShellCommand` 返回的形态自带引号包裹，必须配 veratim 直传，
+ *        否则 Node 会二次转义命令里的引号（见 `resolveShellCommand` 注释）。
  */
-function buildSpawnOptions(cwd?: string, stdinPipe?: boolean): childProcess.SpawnOptions {
+function buildSpawnOptions(
+  cwd?: string,
+  stdinPipe?: boolean,
+  windowsVerbatimArguments = false,
+): childProcess.SpawnOptions {
   return {
     // ⚠️ 不用 spawn 原生 `timeout` 选项：它到期只 kill **直接子进程**，
     // 经 shell 派发（`cmd /c npm test`）时孙进程会变孤儿继续跑。改为手动计时
@@ -384,6 +391,8 @@ function buildSpawnOptions(cwd?: string, stdinPipe?: boolean): childProcess.Spaw
     // POSIX `detached`：子进程自成进程组（pgid == pid），收割按 -pid 杀组；
     // Windows 不需要 detached（走 taskkill /T /F）。
     ...(process.platform === 'win32' ? {} : { detached: true }),
+    // 显式传 false 在 POSIX 上是缺省值，不改变任何既有行为
+    windowsVerbatimArguments,
     // 继承宿主用户环境变量（不走 PATH/HOME 最小白名单——
     // 项目脚本读用户环境（API KEY/PATH/工作区变量）是合理需求；密钥默认经
     // SecretStorage→config 不经 env，env 回退模式下 key 在 env 属 owner 信任
@@ -601,7 +610,8 @@ function attachGovernance(
 /**
  * 裸命令 → shell 派发形态（纯函数，平台参数化可测）
  *
- * Windows 经 `cmd /c`，类 Unix 经 `sh -c`。**不在此引入 powershell/bash 第二档**——
+ * Windows 经 `cmd /d /s /c "<command>"`（veratim 直传），类 Unix 经 `sh -c`。
+ * **不在此引入 powershell/bash 第二档**——
  * 那是宿主 shell 选型的议题，内核只做「命令 → 平台默认 shell」的单点映射。
  *
  * ⚠️ **本函数是「命令实际派发到哪个 shell」的唯一真源**（2026-10-03 审查 P0 锚点）：
@@ -615,10 +625,25 @@ function attachGovernance(
 export function resolveShellCommand(
   command: string,
   platform: NodeJS.Platform = process.platform,
-): { command: string; args: string[] } {
+): { command: string; args: string[]; windowsVerbatimArguments: boolean } {
+  // ⚠️ Windows 形态是 `cmd /d /s /c "<command>"` + `windowsVerbatimArguments`，
+  // 这是 Node 自身 shell 模式的同款构造，别改回 `['/c', command]`。
+  // 不这样做的实测后果（RUN-COMMAND-WIN-QUOTE-1）：spawn 会把命令里的 `"` 转义成 `\"`，
+  // cmd 不认识这种转义 ⇒ `powershell -Command "Start-Sleep -Seconds 30; Write-Output done"`
+  // 的引号被吞，powershell 把命令当字符串打印出来、一秒不等就 exit 0 —— 工具侧
+  // 拿到 `ok:true` + 命令文本当 stdout = **假成功**（比崩溃更难发现）。
+  // `/s` + 外层一对引号 = 只让 cmd 剥掉这一层，命令内部的引号原样抵达目标程序
+  // （`"C:\Program Files\x.exe" -v` 这种自带引号的命令也不会被剥坏）。
+  //
+  // 保留三元形态：宿主 `environmentProvider.test.ts` 按源码文本读这个分支的 shell 名
+  // 做「内核派发 vs 宿主上报」同源守卫，改成 if/return 会让那条守卫取不到真源。
   return platform === 'win32'
-    ? { command: 'cmd', args: ['/c', command] }
-    : { command: 'sh', args: ['-c', command] };
+    ? {
+        command: 'cmd',
+        args: ['/d', '/s', '/c', `"${command}"`],
+        windowsVerbatimArguments: true,
+      }
+    : { command: 'sh', args: ['-c', command], windowsVerbatimArguments: false };
 }
 
 /**
@@ -633,11 +658,15 @@ export async function runShellCommand(
   /** 中断信号（前台执行面）：abort 后先杀树再结算 */
   signal?: AbortSignal,
 ): Promise<ScriptExecutionResult> {
-  const { command: shell, args } = resolveShellCommand(command);
+  const { command: shell, args, windowsVerbatimArguments } = resolveShellCommand(command);
   return new Promise((resolve) => {
     let child: childProcess.ChildProcess;
     try {
-      child = childProcess.spawn(shell, args, buildSpawnOptions(cwd));
+      child = childProcess.spawn(
+        shell,
+        args,
+        buildSpawnOptions(cwd, false, windowsVerbatimArguments),
+      );
     } catch (err) {
       logger.error({ command, err }, '启动命令进程失败');
       resolve({
@@ -675,10 +704,14 @@ export function startBackgroundCommand(
   timeoutMs: number | null,
   onSettled: (result: ScriptExecutionResult) => void,
 ): { killNow: () => void; killNowSync: () => void; peek: () => ScriptExecutionResult } {
-  const { command: shell, args } = resolveShellCommand(command);
+  const { command: shell, args, windowsVerbatimArguments } = resolveShellCommand(command);
   let child: childProcess.ChildProcess;
   try {
-    child = childProcess.spawn(shell, args, buildSpawnOptions(cwd));
+    child = childProcess.spawn(
+      shell,
+      args,
+      buildSpawnOptions(cwd, false, windowsVerbatimArguments),
+    );
   } catch (err) {
     logger.error({ command, err }, '启动后台命令进程失败');
     onSettled({

@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi } from 'vitest';
-import type { SessionMeta } from '@zooique/memora';
+import type { RoundStatus, SessionMeta } from '@zooique/memora';
 
 vi.mock('vscode', () => ({ l10n: { t: (message: string) => message } }));
 
@@ -82,6 +82,27 @@ describe('session_list_data 来源投影（HOSTED-LIST-GROUP-1）', () => {
       '2026-11-17-created',
       '2026-11-18-created',
     ]);
+  });
+
+  it('末轮正在跑就不下发 lastOutcome；收场/中断/历史 error 各自如实映射（2026-12-22 真机回归）', () => {
+    // 病根：pending 曾与 error 一起映射成 unsettled，手机上轮在跑就挂「未收场」
+    // （PC 侧被实时活跃度盖住，所以只有手机露馅）。判据：pending ⇒ 无值，不许猜。
+    const cases: Array<[RoundStatus, 'completed' | 'interrupted' | 'unsettled' | undefined]> = [
+      ['pending', undefined],
+      ['complete', 'completed'],
+      ['interrupted', 'interrupted'],
+      ['error', 'unsettled'],
+    ];
+    for (const [status, expected] of cases) {
+      const store = {
+        listSessionMetas: () => [meta('2026-12-22-pending')],
+        listArchivedIds: () => [] as string[],
+        getSessionMeta: () => meta('2026-12-22-pending'),
+        getRoundIds: () => ['round-1'],
+      } as never;
+      const msg = buildSessionListMessage(store, '', L10N, () => status);
+      expect(msg.sessions[0].lastOutcome).toBe(expected);
+    }
   });
 });
 

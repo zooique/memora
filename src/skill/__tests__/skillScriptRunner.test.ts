@@ -357,16 +357,34 @@ describe('skillScriptRunner — runSkillScript', () => {
 
   // ── 裸命令执行（后台能力的同步侧地基，§13.1）──
   describe('裸命令执行（runShellCommand / resolveShellCommand）', () => {
-    it('resolveShellCommand：Windows → cmd /c，其余 → sh -c（纯函数，平台参数化）', () => {
+    it('resolveShellCommand：Windows → cmd /d /s /c + verbatim，其余 → sh -c（纯函数，平台参数化）', () => {
+      // Windows 侧两个细节都是判据，不是摆设（RUN-COMMAND-WIN-QUOTE-1）：
+      // ① 外层一对引号 + `/s`：只让 cmd 剥这一层，命令里的引号原样到目标程序；
+      // ② windowsVerbatimArguments=true：否则 Node 会把引号二次转义成 `\"`，cmd 不认。
       expect(resolveShellCommand('npm test', 'win32')).toEqual({
         command: 'cmd',
-        args: ['/c', 'npm test'],
+        args: ['/d', '/s', '/c', '"npm test"'],
+        windowsVerbatimArguments: true,
       });
       expect(resolveShellCommand('npm test', 'linux')).toEqual({
         command: 'sh',
         args: ['-c', 'npm test'],
+        windowsVerbatimArguments: false,
       });
     });
+
+    it('runShellCommand：带内层引号的 powershell -Command 必须真执行（不被二次转义吞掉）', async () => {
+      // 回归用例：曾有 `powershell -Command "Start-Sleep -Seconds 30; Write-Output done"`
+      // 走 cmd 时引号被吞，powershell 把命令当字符串打印、秒退 0 ⇒ 假成功。
+      // 这里用「输出标记」而不是睡眠来判断，跑得快且判据是结果级。
+      const cmd =
+        process.platform === 'win32'
+          ? 'powershell -NoProfile -Command "Write-Output memora-quote-ok"'
+          : 'sh -c "echo memora-quote-ok"';
+      const result = await runShellCommand(cmd);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('memora-quote-ok');
+    }, 30_000);
 
     it('runShellCommand：同步执行并返回 stdout / 退出码', async () => {
       const result = await runShellCommand('echo memora-shell-ok');
