@@ -75,7 +75,12 @@ vi.mock('vscode', () => ({
 }));
 
 import * as vscode from 'vscode';
-import { listUserSettingKeys, resetUserData, type UserDataResetScope } from '../userDataReset.js';
+import {
+  assertDirCleared,
+  listUserSettingKeys,
+  resetUserData,
+  type UserDataResetScope,
+} from '../userDataReset.js';
 
 /** 与宿主 package.json 同构的最小样本（完整设置 ID 形态） */
 const SAMPLE_PACKAGE_JSON = {
@@ -252,6 +257,41 @@ describe('userDataReset.resetUserData', () => {
       await assertion;
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('userDataReset.assertDirCleared', () => {
+  it('空目录通过（首装态的唯一合法形态）', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'memora-reset-empty-'));
+    try {
+      await expect(assertDirCleared(tmp)).resolves.toBeUndefined();
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('删不干净 → 抛出并列出残留文件名（绝不静默当成功）', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'memora-reset-residue-'));
+    try {
+      await writeFile(join(tmp, 'demo-review.md'), '');
+      // 真机实测 2026-12-22：rm 正常返回、命令按成功结束，目录里仍留着 0 字节旧技能文件
+      await expect(assertDirCleared(tmp)).rejects.toThrow(
+        'Directory "' + tmp + '" is not empty after clearing; leftover: demo-review.md',
+      );
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('多个残留全列出（不只用第一个糊弄）', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'memora-reset-residue2-'));
+    try {
+      await writeFile(join(tmp, 'a.md'), '');
+      await writeFile(join(tmp, 'b.md'), '');
+      await expect(assertDirCleared(tmp)).rejects.toThrow('leftover: a.md, b.md');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
     }
   });
 });

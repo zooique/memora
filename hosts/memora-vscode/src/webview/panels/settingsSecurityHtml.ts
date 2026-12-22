@@ -94,7 +94,7 @@ export function buildSecurityBodyHtml(l10n: {
         <div class="security-item-header">
           <label class="security-label">${l10n.t('Clear everything')}</label>
         </div>
-        <p class="security-desc">${l10n.t('Delete the <strong>entire user data root</strong> (<code>~/.memora</code>): session records and memories of every project, plus any leftovers outside the known layout — and also clear <strong>all configuration and credentials</strong> (API keys, user settings, user skills and role packs). Only project config (<code>.memora/</code>) and project settings of each workspace survive. The window reloads automatically after clearing; in-progress conversations are interrupted. <strong>This is the last resort; prefer the two narrower buttons above when they suffice.</strong>')}</p>
+        <p class="security-desc">${l10n.t('Delete the <strong>entire user data root</strong> (<code>~/.memora</code>): session records and memories of every project, plus any leftovers outside the known layout — and also clear <strong>all configuration and credentials</strong> (API keys, user settings, user skills and role packs). The project config (<code>.memora/</code>) and project settings of each workspace survive, as do the device identity key and the extension audit log (neither is user data). The window reloads automatically after clearing; in-progress conversations are interrupted. <strong>This is the last resort; prefer the two narrower buttons above when they suffice.</strong>')}</p>
         <button id="resetHomeDataBtn" class="btn btn-danger security-reset-btn" type="button">${l10n.t('Clear everything…')}</button>
         <span id="resetHomeDataHint" class="security-status security-reset-hint" hidden></span>
       </div>

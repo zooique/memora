@@ -178,7 +178,7 @@ export function createHomeDataResetHandler(
   return () =>
     confirmAndRun(
       vscode.l10n.t(
-        'This deletes the ENTIRE user data root (~/.memora): session records and memories of every project, plus any leftovers outside the known layout — and also clears ALL configuration and credentials (API keys, user settings, user skills and role packs).\n\nKept: only the project config (.memora/) and project settings of each workspace.\nThe window reloads automatically after clearing; in-progress chats are interrupted. This action cannot be undone.',
+        'This deletes the ENTIRE user data root (~/.memora): session records and memories of every project, plus any leftovers outside the known layout — and also clears ALL configuration and credentials (API keys, user settings, user skills and role packs).\n\nKept: the project config (.memora/) and project settings of each workspace, plus the device identity key and the extension audit log (neither is user data).\nThe window reloads automatically after clearing; in-progress chats are interrupted. This action cannot be undone.',
       ),
       vscode.l10n.t('Clear everything'),
       async () => {

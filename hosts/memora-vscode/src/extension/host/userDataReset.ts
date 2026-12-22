@@ -18,13 +18,18 @@
  *   ③ globalState：keys() 枚举 → 只清 USER_STATE_KEY_PREFIX 前缀的键。
  *      globalState 是 VS Code **跨扩展共享**存储库，无脑全清会误删其他扩展的键（K3）。
  *   ④ globalStorage 目录：删 skills/ + role-packs/ 后**重建空目录**（与 activate 的
- *      mkdir 对齐，避免「打开目录」按钮指向不存在的路径）。
+ *      mkdir 对齐，避免「打开目录」按钮指向不存在的路径），**删完读回校验**：`rm` 正常
+ *      返回不等于目录空了（真机实测 2026-12-22 C 档：整条命令按成功结束并自动重载，
+ *      目录里仍留着一个 0 字节旧技能文件）⇒ 非空即抛错并列出残留，见 {@link assertDirCleared}。
  *
  * 覆盖边界（如实登记，不撒谎）：
  *   - SecretStorage 无枚举 API ⇒ 只能删 configuration 里登记了 name 的 Provider 的
  *     key；「配置被外部编辑删掉 name、secret 却还在」的孤儿无法枚举删除（覆盖绝大多数）。
  *   - 旧键 memora.maxContextTokens 不由本模块清——activate 的 migrateMaxContextTokens
  *     无条件迁移时已清除（providerStore.ts），用户点初始化时该键早已不在。
+ *   - **不属「用户数据」故不清**（真机实测 2026-12-22 核对 C 档落盘时确认仍在）：SecretStorage
+ *     的 `memora.remote.identity.v1`（设备身份密钥，删了等于换设备）与 globalStorage 根下的
+ *     `remote-audit.log`（远控审计留痕，清了审计就失去意义）。三档确认框文案按此如实写明保留项。
  *
  * 落盘清理 ≠ 内存回首装态：activeRolePack / rolePackTeams / confirmScripts 都是装配期
  * 读一次，globalState 清了内存不跟着变 ⇒ 调用方清理成功后必须 reload window。
@@ -33,7 +38,7 @@
  * 幂等：已清的键/目录二次执行零副作用（keys() 不再返回已删键、update undefined 可重放、
  * rm force 对不存在的目录静默），失败可安全重试。
  */
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { providerSecretKey, CFG_SECTION, CFG_PROVIDERS } from '../providers/providerStore.js';
@@ -137,6 +142,31 @@ function readProviderNames(): string[] {
 }
 
 /**
+ * 目录清空校验（删后读回；禁止「rm 没抛错 ⇒ 就当已经空了」）
+ *
+ * 真机实测（2026-12-22，C 档「全部清空」）：`rm(dir, { recursive: true, force: true })`
+ * 正常返回、整条命令按成功走完并自动重载窗口，但 `skills/` 里仍留着一个 0 字节的旧技能
+ * 文件——`rm` 的「返回即消失」不是文件系统的承诺（Windows 上删除中/占用/沙箱重定向都
+ * 能造出这种现场）。这类失败最不能静默：用户看到「数据已清空」，实际没回到首装态。
+ *
+ * 本函数只做一件不带伤的事：**删完数一遍**，还有东西就如实抛出（带残留清单），
+ * 让失败落到命令层的失败分支，而不是假装成功。
+ *
+ * @param dir 已重建的目标目录
+ */
+export async function assertDirCleared(dir: string): Promise<void> {
+  const residue = await readdir(dir);
+  if (residue.length === 0) return;
+  throw new Error(
+    vscode.l10n.t(
+      'Directory "{0}" is not empty after clearing; leftover: {1}',
+      dir,
+      residue.join(', '),
+    ),
+  );
+}
+
+/**
  * 执行用户级数据初始化（恢复首装态）
  *
  * 通道顺序即 K1 硬约束：SecretStorage 先于 settings。任一步失败即抛出
@@ -183,11 +213,13 @@ export async function resetUserData(scope: UserDataResetScope): Promise<ResetRep
     report.globalStateCleared.push(key);
   }
 
-  // ④ globalStorage 目录：删后重建空目录（与 activate 的 mkdir 对齐）
+  // ④ globalStorage 目录：删后重建空目录（与 activate 的 mkdir 对齐），并读回校验
   for (const dirName of [USER_SKILLS_DIR_NAME, USER_ROLE_PACKS_DIR_NAME]) {
     const dir = join(scope.globalStorageDir, dirName);
     await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
+    // 「删掉了」必须看得见：rm 不抛错 ≠ 目录为空（真机实测遇到残留，见 assertDirCleared）
+    await assertDirCleared(dir);
     report.dirsReset.push(dir);
   }
 
