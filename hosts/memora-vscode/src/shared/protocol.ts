@@ -505,6 +505,21 @@ export type WebviewToExtensionMessage =
   /** Webview 脚本已就绪（监听器已注册），extension 可安全回放会话/推送数据 */
   | { type: 'ready' }
   /**
+   * 存活应答（W→E · 对宿主 `webview_liveness` ping 的回声，WEBVIEW-RENDER-STALL-1）
+   *
+   * 语义只有一条：**这条消息被 webview 的脚本真的读到并处理了**。因此它能切开三种「面板
+   * 一帧都不上屏」的成因——投递没到（webview 已销毁 / 旧实例）、投递到了但脚本挂起
+   * （长任务卡死）、脚本活着但消息链断了。宿主据此判定「下行是否还有消费端」。
+   *
+   * 为什么必须由 webview 侧回、宿主侧不能自证：`postMessage` 的 thenable 只说明
+   * 「宿主把消息交给了 webview 宿主进程」，**不代表页面脚本收到了它**。
+   *
+   * 与 E→W 那条**同名共用一条通道**（`general_setting` 先例：方向由发送方隐含，`phase`
+   * 分流）：一次探针一问一答属同一语义，拆成两个 type 只是为了区分方向就是把一条通道
+   * 记成两条（协议通道计数守卫按 type 字面量计）。
+   */
+  | { type: 'webview_liveness'; phase: 'pong'; seq: number }
+  /**
    * 引用 chip 点击 → 宿主在编辑器打开并定位（W→E）
    *
    * 引用是指针，**点指针就该跳过去看**——用户由此确认「我到底加了哪几行」：
@@ -1291,6 +1306,18 @@ export type WebviewToExtensionMessage =
 
 /** extension → Webview 消息 */
 export type ExtensionToWebviewMessage =
+  /**
+   * 下行存活探针（E→W，WEBVIEW-RENDER-STALL-1）
+   *
+   * 宿主定时发一条，webview 原样回同名 `phase: 'pong'`。用途**只有一个**：发现「宿主已
+   * 收场、面板一帧都不上屏」时到底是下行没了还是脚本不消费了——两种成因都表现为回音
+   * 断流，宿主据此自动重载面板（重载后脚本就绪发 `ready`，回放补齐现场）。
+   *
+   * 为什么不用现成消息当探针：任何业务消息都可能被气泡过滤 / 会话路由挡掉，探针必须
+   * **无条件到达**并且**不改变任何 UI 状态**，所以它是独立通道而不是 `session_activity` 之类的复用。
+   * `seq` 只用于日志对号，判定以「有没有回音」为准（慢到的旧回音也算活着）。
+   */
+  | { type: 'webview_liveness'; phase: 'ping'; seq: number }
   /**
    * 图片落盘回执（E→W，对 `image_ingest` 的应答 · 采集即写盘闭环的下行半条）
    *

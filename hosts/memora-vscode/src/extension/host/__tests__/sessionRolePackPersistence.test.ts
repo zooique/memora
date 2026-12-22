@@ -35,7 +35,12 @@ import { WorkspaceRoundStore } from '../workspaceRoundStore.js';
 import { createHostMemoryStorage } from '../memoryStorage.js';
 import { resolveProjectDataDir } from '../projectDataDir.js';
 import { createLocalCodeExecutor } from '../codeExecutor.js';
-import { readSessionRolePackName, sessionRolePackFallbackNotice } from '../sessionRolePack.js';
+import {
+  assistantRolePackResetNotice,
+  ensureAssistantRolePack,
+  readSessionRolePackName,
+  sessionRolePackFallbackNotice,
+} from '../sessionRolePack.js';
 import { makeTempDir } from '../../../__tests__/helpers/tmpDir.js';
 
 /** 被测只读角色包的显示名（manifest.name，激活按此名寻址） */
@@ -412,5 +417,72 @@ describe('接线守卫：extension.ts 两处注入不得丢失（该文件零测
 
   it('设置面板拿到会话存储（缺了 = 切换只改内存，重启丢失）', () => {
     expect(extensionSrc).toMatch(/^\s*settingsProvider\.setSessionStore\(sessionStore\);/m);
+  });
+});
+
+/**
+ * ASSISTANT-PACK-SILENT-RESET-1（2026-12-22 真机复现）
+ *
+ * 助手会话的身份固定 = 用户选的包会被装配期纠正回助手包。纠正本身**有意**，但必须说出来：
+ * 真机上「切成共鹊小说家 → 重开面板 → 变回 memora宝」全程零提示，用户只会以为选择被吞。
+ */
+describe('助手会话角色包纠正的可见告知', () => {
+  it('纠正发生时产出 info 提示，文案点名「你的选择」与「固定包」', () => {
+    const notice = assistantRolePackResetNotice('共鹊小说家', 'memora宝');
+    expect(notice).toEqual({
+      type: 'notice',
+      level: 'info',
+      message:
+        'The assistant session always runs role pack "memora宝", so your choice "共鹊小说家" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.',
+    });
+  });
+
+  it('没选过角色 / 选的就是助手包 → 不提示（老会话与正常装配零打扰）', () => {
+    expect(assistantRolePackResetNotice(undefined, 'memora宝')).toBeNull();
+    expect(assistantRolePackResetNotice('', 'memora宝')).toBeNull();
+    expect(assistantRolePackResetNotice('memora宝', 'memora宝')).toBeNull();
+  });
+
+  it('纠正确实写回盘上 meta（判据与提示同源：先写回，再告知）', () => {
+    const projectPath = makeTempDir('memora-assistant-pack-reset-');
+    const roundStore = new WorkspaceRoundStore(projectPath);
+    roundStore.load();
+    const store = new WorkspaceSessionStore(projectPath, roundStore);
+    store.load();
+    store.createSession({
+      sessionId: '2026-12-22-sassistant',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      messageCount: 0,
+    });
+    store.updateSessionMeta('2026-12-22-sassistant', { activeRolePackName: '共鹊小说家' });
+
+    // 装配前读到的「用户选择」= 提示文案里的那个名字（顺序不可换：写回后就读不到了）
+    const asked = readSessionRolePackName(store, '2026-12-22-sassistant');
+    expect(
+      ensureAssistantRolePack(store, '2026-12-22-sassistant', '2026-12-22-sassistant', 'memora宝'),
+    ).toBe(true);
+    expect(readSessionRolePackName(store, '2026-12-22-sassistant')).toBe('memora宝');
+    expect(assistantRolePackResetNotice(asked, 'memora宝')).not.toBeNull();
+
+    // 幂等：第二次装配不再纠正、也就不再提示（不会每开一次面板弹一条）
+    expect(
+      ensureAssistantRolePack(store, '2026-12-22-sassistant', '2026-12-22-sassistant', 'memora宝'),
+    ).toBe(false);
+  });
+
+  it('接线守卫：装配期纠正后必须按会话投递这条提示（静默纠正即本条缺陷复发）', () => {
+    const panelSrc = readFileSync(
+      join(__dirname, '..', '..', '..', 'webview', 'panels', 'chatPanel.ts'),
+      'utf8',
+    );
+    // 行首锚定：注释掉整行不得算接线（子串匹配有过假阴性）
+    // 2026-12-22：读原值 + 纠正 + 产提示已合成一口 `ensureAssistantRolePackWithNotice`
+    // （顺序有语义：写回后读不到原值，故三件事不可在面板里拆开重排），锚点随之改为该合成口。
+    expect(panelSrc).toMatch(
+      /^\s*const resetNotice = ensureAssistantRolePackWithNotice\(\n\s*this\.sessionStore,\n\s*sessionId,\n\s*this\.getAssistantSessionId\(\),\n\s*ASSISTANT_ROLE_PACK,\n\s*\);/m,
+    );
+    expect(panelSrc).toMatch(
+      /^\s*if \(resetNotice\) this\.postToSession\(sessionId, resetNotice\);/m,
+    );
   });
 });

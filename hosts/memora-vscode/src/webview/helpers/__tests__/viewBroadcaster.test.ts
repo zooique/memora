@@ -11,6 +11,11 @@ import type * as vscode from 'vscode';
 import type { ExtensionToWebviewMessage } from '../../../shared/protocol.js';
 import { createViewBroadcaster } from '../viewBroadcaster.js';
 
+/** 造一个最小 WebviewView 替身：广播器只读 `visible` 与 `webview` */
+function fakeView(webview: vscode.Webview, visible = true): vscode.WebviewView {
+  return { webview, visible } as unknown as vscode.WebviewView;
+}
+
 /** 造一个最小 Webview 替身：只实现广播器用到的 postMessage */
 function fakeWebview(): { webview: vscode.Webview; posted: ExtensionToWebviewMessage[] } {
   const posted: ExtensionToWebviewMessage[] = [];
@@ -148,5 +153,114 @@ describe('viewBroadcaster', () => {
 
     bc.post(PING, same.webview, { sessionId: 'A', primarySessionId: 'A' });
     expect(vi.mocked(same.webview.postMessage).mock.calls.length - callsBefore).toBe(1);
+  });
+
+  // WEBVIEW-RENDER-STALL-1：投递失败旧实现 `void` 掉返回值 ⇒ 静默消失。以下四例钉住
+  // 「发出去没送到 / 探针没回音」都能变成可观测事实，且判定与投递同源（都归广播器）。
+  it('主视图投递解 false（视图已销毁 / 非活跃）→ 一次即判失联，reason=delivery-failed', async () => {
+    const reasons: string[] = [];
+    const bc = createViewBroadcaster();
+    const primary = {
+      postMessage: vi.fn(async () => false),
+    } as unknown as vscode.Webview;
+    bc.armLiveness(fakeView(primary), { rebuild: () => {}, notice: (r) => (reasons.push(r), '') });
+
+    bc.postPrimary({ type: 'webview_liveness', phase: 'ping', seq: 1 }, primary);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reasons).toEqual(['delivery-failed']);
+    bc.stopLiveness();
+  });
+
+  it('附加视图投递 reject（通道异常）→ 只记日志，不判主视图失联', async () => {
+    const reasons: string[] = [];
+    const bc = createViewBroadcaster();
+    const primary = fakeWebview();
+    const assistant = {
+      postMessage: vi.fn(async () => {
+        throw new Error('Webview is disposed');
+      }),
+    } as unknown as vscode.Webview;
+    bc.register(assistant, { sessionId: () => 'A', bubbleOnly: true });
+    bc.armLiveness(fakeView(primary.webview), {
+      rebuild: () => {},
+      notice: (r) => (reasons.push(r), ''),
+    });
+
+    expect(() => bc.post(PING, primary.webview)).not.toThrow();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reasons).toEqual([]);
+    // 主视图照常收到（失败不外溢成整批不投）
+    expect(primary.posted).toEqual([PING]);
+    bc.stopLiveness();
+  });
+
+  it('探针循环：两轮无回音即判失联（no-pong），重建后再就绪会补发说明、有回音则清账不判', () => {
+    vi.useFakeTimers();
+    const reasons: string[] = [];
+    const notices: string[] = [];
+    const bc = createViewBroadcaster();
+    const primary = fakeWebview();
+    const view = fakeView(primary.webview);
+    let pong = false;
+    const host = {
+      rebuild: () => {},
+      notice: (r: string) => {
+        reasons.push(r);
+        return `自动重载：${r}`;
+      },
+    };
+    bc.armLiveness(view, host);
+    // 模拟脚本作答：只有 pong 置位的那一段才回音
+    const answer = setInterval(() => {
+      if (pong) bc.onPong();
+    }, 1_000);
+    vi.advanceTimersByTime(45_000);
+    expect(reasons).toEqual(['no-pong']);
+    expect(primary.posted.filter((m) => m.type === 'webview_liveness').length).toBeGreaterThan(0);
+    // 说明不能在旧文档上投（那只正是没有消费端的那只），须等下一次就绪
+    expect(primary.posted.filter((m) => m.type === 'notice')).toEqual([]);
+    bc.armLiveness(view, host);
+    const noticesNow = primary.posted.filter((m) => m.type === 'notice');
+    expect(noticesNow).toHaveLength(1);
+    notices.push(JSON.stringify(noticesNow[0]));
+
+    // 回音恢复后：再跑两轮不重判（判据只看「这一轮有没有回音」）
+    reasons.length = 0;
+    pong = true;
+    vi.advanceTimersByTime(90_000);
+    expect(reasons).toEqual([]);
+    expect(notices).toHaveLength(1);
+    clearInterval(answer);
+    bc.stopLiveness();
+    vi.useRealTimers();
+  });
+
+  it('视图不可见时不投探针、不判失联（隐藏脚本被挂起，否则收起面板就每分钟重载）', () => {
+    vi.useFakeTimers();
+    const reasons: string[] = [];
+    const bc = createViewBroadcaster();
+    const primary = fakeWebview();
+    const view = fakeView(primary.webview, false);
+    bc.armLiveness(view, {
+      rebuild: () => {},
+      notice: (r) => (reasons.push(r), ''),
+    });
+
+    vi.advanceTimersByTime(120_000);
+    expect(primary.posted).toEqual([]);
+    expect(reasons).toEqual([]);
+    bc.stopLiveness();
+    vi.useRealTimers();
+  });
+
+  it('postPrimary 只投主视图（探针不得被助手窗的存活代替作答）', () => {
+    const bc = createViewBroadcaster();
+    const primary = fakeWebview();
+    const assistant = fakeWebview();
+    bc.register(assistant.webview, { sessionId: () => 'A', bubbleOnly: true });
+
+    bc.postPrimary({ type: 'webview_liveness', phase: 'ping', seq: 7 }, primary.webview);
+    expect(primary.posted).toEqual([{ type: 'webview_liveness', phase: 'ping', seq: 7 }]);
+    expect(assistant.posted).toEqual([]);
   });
 });

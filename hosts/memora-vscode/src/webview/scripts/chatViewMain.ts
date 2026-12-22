@@ -28,4 +28,18 @@ window.addEventListener('message', (event: MessageEvent<ExtensionToWebviewMessag
   applyTextScaleMessage(event.data, document.body);
 });
 
+/**
+ * 下行存活应答（WEBVIEW-RENDER-STALL-1）
+ *
+ * 独立监听器、不进 `createChatView` 的状态机：探针要回答的问题只有一个——**这条消息
+ * 被页面脚本读到了吗**。挂在视图状态上将引入「视图忙就不答」的假阴性，正好把判据要抓的
+ * 「脚本挂起 / 消息链断」放过。回答不带任何 UI 副作用，也不读任何投影。
+ */
+window.addEventListener('message', (event: MessageEvent<ExtensionToWebviewMessage>) => {
+  const msg = event.data;
+  if (msg?.type === 'webview_liveness' && msg.phase === 'ping') {
+    api.postMessage({ type: 'webview_liveness', phase: 'pong', seq: msg.seq });
+  }
+});
+
 createChatView({ acquireVsCodeApi: () => api, window });

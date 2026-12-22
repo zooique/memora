@@ -14,6 +14,12 @@
  */
 import type * as vscode from 'vscode';
 import type { ExtensionToWebviewMessage } from '../../shared/protocol.js';
+import {
+  createWebviewLiveness,
+  LIVENESS_PING_INTERVAL_MS,
+  type LivenessRepairReason,
+} from './webviewLiveness.js';
+import { repairLogLine, repairNoticeText, type Translate } from './webviewRepairNotice.js';
 
 /**
  * 会话级投递目标
@@ -58,6 +64,27 @@ const BUBBLE_DENIED_TYPES: ReadonlySet<ExtensionToWebviewMessage['type']> = new 
   'narrate_withdraw',
 ]);
 
+/** 某次投递的失败形态（记账口径，判定失联时只认「主视图投递失败」这一档） */
+export type DeliveryFailureKind = 'rejected' | 'false' | 'threw';
+
+/**
+ * 存活判定所需的调用方事实（WEBVIEW-RENDER-STALL-1）
+ *
+ * 本器只做「投递是否还有消费端」的判定与探针投递；**重建面板文档**是面板的事
+ * （`render()` 会重出 HTML 骨架，与用户手动 Reload Webviews 同一条路径），故只回调不代劳。
+ */
+export interface LivenessHost {
+  /** 重建面板文档（新文档就绪会再调 `armLiveness`，回放随之补齐现场） */
+  rebuild: () => void;
+  /**
+   * 判失联时给用户的一句说明
+   *
+   * 说明**不能在重载前投**（旧文档正是没有消费端的那只），本器先寄存、下一次就绪再发
+   * ⇒ 「自动重载」这件事对用户可见，不是静默改写。
+   */
+  notice: (reason: LivenessRepairReason) => string;
+}
+
 /** 广播器接口（便于测试注入替身，不绑定具体 Webview 实现） */
 export interface ViewBroadcaster {
   /**
@@ -81,6 +108,14 @@ export interface ViewBroadcaster {
   /** 全局广播（跨会话信号，如 session_activity；语义与旧 postRaw 相同） */
   postRaw(msg: ExtensionToWebviewMessage, primary: vscode.Webview | undefined): void;
   /**
+   * 只投主视图（侧栏），**不**扇出附加视图
+   *
+   * 唯一用途 = 下行存活探针：判据要回答「**这一只**视图还在不在消费下行」，附加视图
+   * （助手窗）活着不能替它作证。业务消息一律用 `post`/`postRaw`，不要借本口绕过会话路由。
+   * 失败照样进「主视图投递失败」这一档记账。
+   */
+  postPrimary(msg: ExtensionToWebviewMessage, primary: vscode.Webview | undefined): void;
+  /**
    * 只投附加视图（助手窗的空态类消息：此时还没有会话 id 可路由）
    *
    * 仍走同一张气泡过滤表——它不是「绕过路由的旁路」，只是目标集合 = 附加视图。
@@ -90,6 +125,19 @@ export interface ViewBroadcaster {
   hasSession(sessionId: string): boolean;
   /** 当前已注册附加视图数（测试断言用，不含 primary） */
   size(): number;
+  /**
+   * 起探针循环（webview 就绪时调用；幂等）
+   *
+   * 为什么由「就绪」而不是「视图解析」驱动：脚本没就绪时探针必然无回音，提前开表等于把
+   * 正常启动判成失联。每次就绪都复位——重建后的新脚本重新计时，不吃上一个文档的旧账。
+   * 探针只投 `view`，附加视图（助手窗）不参与本判据；可见性也现场读 `view.visible`
+   * （隐藏脚本被 VS Code 挂起，对挂起的脚本判失联会自伤）。
+   */
+  armLiveness(view: vscode.WebviewView, host: LivenessHost): void;
+  /** 撤探针循环（视图销毁时调用：定时器不随视图自动释放） */
+  stopLiveness(): void;
+  /** 收到 webview 存活回音（脚本真的读到并处理了那条探针） */
+  onPong(): void;
 }
 
 /**
@@ -97,10 +145,78 @@ export interface ViewBroadcaster {
  *
  * 本器不再持有「后台流闸」：会话级投递按目标路由后，后台流只会投给它自己的视图
  * （或无人接收），源头不再需要整批丢弃。
+ *
+ * 下行存活（`WEBVIEW-RENDER-STALL-1`）也归本器：`postMessage` 的投递结果与「有没有回音」
+ * 是同一件事的两个观测面，分居两处就会各自漂移（旧实现 `void` 掉返回值 ⇒ 失败静默消失）。
  */
 export function createViewBroadcaster(): ViewBroadcaster {
   /** 附加视图 → 绑定（Map 保序，便于按注册顺序投递） */
   const extras = new Map<vscode.Webview, ViewBinding>();
+  /** 下行存活：状态机（判据）+ 循环句柄 + 目标视图 + 宿主钩子，全部本器自有（面板零裁决） */
+  const liveness = createWebviewLiveness();
+  let livenessTimer: ReturnType<typeof setInterval> | undefined;
+  /** 本轮就绪的那只视图（附视图不参与判据；可见性现场读 `view.visible`） */
+  let livenessView: vscode.WebviewView | undefined;
+  let livenessHost: LivenessHost | undefined;
+  /** 待补发的「已自动重载」说明（重载前投 = 投给没有消费端的那只，故寄到下一次就绪） */
+  let pendingNotice: string | undefined;
+  /** 失败日志节流（stdout 不许被一次雪崩式投递失败刷满） */
+  let lastFailureLogAt = 0;
+  /** 判失联 → 唯一动作：寄存说明 + 回调调用方重建文档（冷却与计数复位已在状态机内） */
+  const requestRepair = (reason: LivenessRepairReason): void => {
+    const host = livenessHost;
+    if (!host) return;
+    liveness.reset();
+    console.warn(repairLogLine(reason));
+    try {
+      pendingNotice = host.notice(reason);
+      host.rebuild();
+    } catch (repairError) {
+      // 重建入口抛错不许把探针循环带崩（下一次 tick 仍要能继续判定）
+      console.warn('Memora 面板自愈入口抛错', repairError);
+    }
+  };
+  /** 推进一个探针周期：该做什么归纯状态机，怎么做（投递 / 重建）在这里 */
+  const tickLiveness = (): void => {
+    const view = livenessView;
+    if (!view) return;
+    // 不可见时脚本已被 VS Code 挂起：判失联即「收起面板就每分钟重载」的自伤
+    if (!view.visible) {
+      liveness.reset();
+      return;
+    }
+    const action = liveness.tick(Date.now());
+    if (action === 'ping') {
+      deliver(
+        view.webview,
+        { type: 'webview_liveness', phase: 'ping', seq: liveness.pendingSeq() },
+        false,
+      );
+      return;
+    }
+    if (action === 'repair') requestRepair('no-pong');
+  };
+  /**
+   * 投递失败记账（本器是 `postMessage` 唯一出口，故失败事实只有这一处能观测）
+   *
+   * 分两档：别的视图（助手窗）失败只留日志；探针目标那只失败是硬证据，立刻走自愈
+   * （不等探针轮次）。
+   */
+  const fail = (
+    view: vscode.Webview,
+    msg: ExtensionToWebviewMessage,
+    kind: DeliveryFailureKind,
+    err?: unknown,
+  ): void => {
+    const now = Date.now();
+    if (now - lastFailureLogAt > 5_000) {
+      lastFailureLogAt = now;
+      console.warn(`Memora 下行投递失败（${kind} / ${msg.type}）：面板可能已销毁或持旧实例`, err);
+    }
+    const target = livenessView;
+    if (!target || view !== target.webview) return;
+    if (target.visible && liveness.onDeliveryFailure(now)) requestRepair('delivery-failed');
+  };
   /** 投给一只视图（气泡过滤只作用于附加视图的气泡模式） */
   const deliver = (
     view: vscode.Webview,
@@ -108,7 +224,22 @@ export function createViewBroadcaster(): ViewBroadcaster {
     bubbleOnly: boolean,
   ): void => {
     if (bubbleOnly && BUBBLE_DENIED_TYPES.has(msg.type)) return;
-    void view.postMessage(msg);
+    // 投递结果**必须**接住：`postMessage` 解 false = 视图已销毁 / 非活跃，reject = 通道异常。
+    // 两者旧实现都静默丢弃，正是 WEBVIEW-RENDER-STALL-1 的盲区（宿主侧零记录）。
+    let pending: PromiseLike<boolean> | undefined;
+    try {
+      pending = view.postMessage(msg) as PromiseLike<boolean> | undefined;
+    } catch (error) {
+      fail(view, msg, 'threw', error);
+      return;
+    }
+    if (!pending || typeof pending.then !== 'function') return;
+    pending.then(
+      (ok) => {
+        if (ok === false) fail(view, msg, 'false');
+      },
+      (error: unknown) => fail(view, msg, 'rejected', error),
+    );
   };
   /** 全局扇出：主视图 + 全部附加视图（同一 webview 去重） */
   const fanout = (msg: ExtensionToWebviewMessage, primary: vscode.Webview | undefined): void => {
@@ -156,6 +287,9 @@ export function createViewBroadcaster(): ViewBroadcaster {
     postRaw(msg, primary) {
       fanout(msg, primary);
     },
+    postPrimary(msg, primary) {
+      if (primary) deliver(primary, msg, false);
+    },
     postToExtras(msg) {
       for (const [view, binding] of extras) deliver(view, msg, binding.bubbleOnly);
     },
@@ -168,5 +302,47 @@ export function createViewBroadcaster(): ViewBroadcaster {
     size() {
       return extras.size;
     },
+    armLiveness(view, host) {
+      livenessView = view;
+      livenessHost = host;
+      liveness.reset();
+      // 补发寄存的「已自动重载」说明：新文档就绪才可能投递（决定已做，说明随后）
+      const notice = pendingNotice;
+      pendingNotice = undefined;
+      if (notice) deliver(view.webview, { type: 'notice', level: 'info', message: notice }, false);
+      if (livenessTimer) return;
+      livenessTimer = setInterval(tickLiveness, LIVENESS_PING_INTERVAL_MS);
+    },
+    stopLiveness() {
+      if (livenessTimer) {
+        clearInterval(livenessTimer);
+        livenessTimer = undefined;
+      }
+      livenessView = undefined;
+      livenessHost = undefined;
+      liveness.reset();
+    },
+    onPong() {
+      liveness.onPong();
+    },
   };
+}
+/**
+ * 面板侧起探针的一步式入口（`WEBVIEW-RENDER-STALL-1`）
+ *
+ * 存在的唯一理由：`chatPanel.ts` 有行数闸（只降不升），而起探针要拼一个四字段的钩子对象。
+ * 判据不在这里——全部在 {@link ViewBroadcaster.armLiveness} 与纯状态机里。
+ *
+ * @param views 广播器
+ * @param view 本次就绪的视图
+ * @param rebuild 重建面板文档（与手动 Reload Webviews 同路径）
+ * @param t 翻译函数（宿主侧传 `vscode.l10n.t`）
+ */
+export function armPanelLiveness(
+  views: ViewBroadcaster,
+  view: vscode.WebviewView,
+  rebuild: () => void,
+  t: Translate,
+): void {
+  views.armLiveness(view, { rebuild, notice: (reason) => repairNoticeText(reason, t) });
 }

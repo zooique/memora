@@ -57,6 +57,63 @@ export function ensureAssistantRolePack(
 }
 
 /**
+ * 「矫正 + 说明」一次做完：返回该投给会话的提示（无需提示 ⇒ undefined）
+ *
+ * 为什么合成一个口：矫正与提示必须**同源成对**——分开调用就有第三种写法（矫正了但不提示、
+ * 或先写回再读原值读不到），SSOT 自然生长要求规则只在一处。用户原选择在这里读，写回之后
+ * 就读不到了。
+ *
+ * @param store 会话存储（读 / 写 meta）
+ * @param sessionId 目标会话
+ * @param assistantSessionId 助手会话 id
+ * @param packName 助手固定包名
+ * @returns info 级 notice（未发生纠正如实返回 undefined）
+ */
+export function ensureAssistantRolePackWithNotice(
+  store: SessionMetaWriter,
+  sessionId: string,
+  assistantSessionId: string | undefined,
+  packName: string,
+): ExtensionToWebviewMessage | undefined {
+  const asked = readSessionRolePackName(store, sessionId);
+  if (!ensureAssistantRolePack(store, sessionId, assistantSessionId, packName)) return undefined;
+  return assistantRolePackResetNotice(asked, packName) ?? undefined;
+}
+
+/**
+ * 构造「助手会话角色包被纠正」的可见提示（纯函数；未发生纠正返回 null）
+ *
+ * 为什么必须有这一条：助手会话的身份由「它是不是助手会话」决定，用户在里面选的包会被
+ * 装配期纠正回助手包（{@link ensureAssistantRolePack}）。纠正本身是**有意设计**（助手席位
+ * 是协调员身份，工具面固定），但旧实现纠正完**不说话**——用户看到自己刚选的「共鹊小说家」
+ * 重开面板后不见了，只会以为选择丢了/被覆盖（真机 2026-12-22 复现，`ASSISTANT-PACK-SILENT-RESET-1`）。
+ *
+ * 与回落提示的分工：`rolePackFallbackNotice` 说「你选的包**不可用**」，本条说「你选的包
+ * **可用，但这个席位不用它**」——两件事的用户可行动作相反（前者该重选包，后者不该再试），
+ * 合并成一句会让用户反复切换一个永远不会生效的角色。
+ *
+ * @param requested 会话记录里用户选的包名（undefined / 与助手包相同 ⇒ 未发生纠正）
+ * @param packName 助手席位固定包名（真源 `shared/rolePackKind.ASSISTANT_ROLE_PACK`）
+ * @returns info 级 notice；无需告知时返回 null
+ */
+export function assistantRolePackResetNotice(
+  requested: string | undefined,
+  packName: string,
+): ExtensionToWebviewMessage | null {
+  const asked = normalizeRolePackName(requested);
+  if (!asked || asked === packName) return null;
+  return {
+    type: 'notice',
+    level: 'info',
+    message: vscode.l10n.t(
+      'The assistant session always runs role pack "{1}", so your choice "{0}" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.',
+      asked,
+      packName,
+    ),
+  };
+}
+
+/**
  * 读回某会话记录的角色包名
  *
  * @param store 会话存储（宿主单例）

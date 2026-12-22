@@ -1653,5 +1653,9 @@
   "Delete the <strong>entire user data root</strong> (<code>~/.memora</code>): session records and memories of every project, plus any leftovers outside the known layout — and also clear <strong>all configuration and credentials</strong> (API keys, user settings, user skills and role packs). The project config (<code>.memora/</code>) and project settings of each workspace survive, as do the device identity key and the extension audit log (neither is user data). The window reloads automatically after clearing; in-progress conversations are interrupted. <strong>This is the last resort; prefer the two narrower buttons above when they suffice.</strong>": "删除<strong>整个用户数据根</strong>（<code>~/.memora</code>）：所有项目的会话记录与记忆，以及任何不在已知布局内的残留；同时清空<strong>全部配置与凭据</strong>（API Key、用户设置、用户技能与角色包）。各工作区的项目配置（<code>.memora/</code>）与项目设置会保留，设备身份密钥与扩展审计日志同样保留（两者都不属于用户数据）。清空后窗口会自动重新加载；进行中的对话会被中断。<strong>这是最后手段，够用时请优先用上面两个范围更小的按钮。</strong>",
   "Directory \"{0}\" is not empty after clearing; leftover: {1}": "目录「{0}」清理后仍不为空，残留：{1}",
   "Clear everything…": "全部清空…",
-  "Message may not have reached the extension host (panel disconnected). Run \"Developer: Reload Webviews\" from the Command Palette, then resend.": "消息可能没有送达扩展宿主（面板与宿主失联）。请用命令面板运行「Developer: Reload Webviews」，然后重发。"
+  "Message may not have reached the extension host (panel disconnected). Run \"Developer: Reload Webviews\" from the Command Palette, then resend.": "消息可能没有送达扩展宿主（面板与宿主失联）。请用命令面板运行「Developer: Reload Webviews」，然后重发。",
+  "The assistant session always runs role pack \"{1}\", so your choice \"{0}\" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.": "助手会话固定使用角色包「{1}」，你选择的「{0}」已被改回。助手席位是协调员身份，角色包不可更换。",
+  "Memora reloaded the chat panel automatically ({0}); what you saw before may have been stale.": "Memora 已自动重载对话面板（{0}），此前显示的内容可能已滞后。",
+  "the panel stopped answering host messages": "面板长时间未应答宿主消息",
+  "host messages could not be delivered to the panel": "宿主消息无法投递到面板"
 }

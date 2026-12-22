@@ -127,8 +127,15 @@ import ts from 'typescript';
  *  2026-12-14 停止撤回排队（`INPUT-DUAL-TRACK-1` · A9）：复用输入区预填通道的 `append`
  *  写入方式分流（缺省 = 覆盖，供角色 handoff；`append:true` = 追加，供停止撤回），
  *  **零新 type** ⇒ 实测仍 151，阈值不动（不为一处"把文本放进输入框"的语义再开通道）。
+ *  2026-12-22 下行存活探针 +1（`WEBVIEW-RENDER-STALL-1`）：新增**同名双向** `webview_liveness`
+ *  （E→W `phase:'ping'` / W→E `phase:'pong'`）。治理评估：这条探针不能搭任何业务通道的便车——
+ *  业务消息会被气泡过滤（`BUBBLE_DENIED_TYPES`）与会话路由挡掉，而探针必须**无条件到达**
+ *  且不改任何 UI 状态；也不能只在宿主侧自证（`postMessage` 的 thenable 只证明交给了 webview
+ *  宿主进程，不证明页面脚本读到了），所以必须有一条脚本会回答的通道。问答两向共用同一 type
+ *  字面量（`general_setting` 先例：方向由发送方隐含、`phase` 分流），按既有「同名共用一条」
+ *  口径只占 1 条 ⇒ 实测 152，阈值同口径重算 153（当前计数 + 1 余量）。
  */
-const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 152;
+const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 153;
 
 /** 从 protocol.ts 源码提取去重消息类型集合（过滤注释，仅统计 `type: '...'` 字面量） */
 function extractMessageTypes(source: string): Set<string> {
@@ -872,6 +879,12 @@ const EVENT_EMITTER_PATH = join(__dirname, '../../../../../src/utils/eventEmitte
 const CHAT_PANEL_PATH = join(__dirname, '../../webview/panels/chatPanel.ts');
 /** settingsPanel.ts 路径（同上） */
 const SETTINGS_PANEL_PATH = join(__dirname, '../../webview/panels/settingsPanel.ts');
+/**
+ * 会话级事件装订表（E5 外置）：`chatPanel.ts` 因 `max-lines: 2200` 闸把 `on('event', handler)`
+ * 清单整体搬到本文件（只搬清单，幂等绑定器与作用域仍在面板），故对账范围必须跟着搬——
+ * 漏掉这里，清单里的订阅在本守卫眼里等同「没人听」，会报 19 条假缺口。
+ */
+const AGENT_NOTICE_BINDINGS_PATH = join(__dirname, '../../webview/helpers/agentNoticeBindings.ts');
 
 /**
  * 切出 AGENT_EVENTS 的对象字面量（含最外层花括号）。
@@ -957,8 +970,12 @@ describe('Agent 事件宿主消费对账守卫（V-2）', () => {
     );
     expect(allEvents, 'AGENT_EVENTS 源码提取结果必须与运行时键集完全一致').toEqual(runtimeEvents);
 
-    // 宿主消费：chatPanel + settingsPanel 两个核心入口
-    const consumedFromHost = extractHostConsumedEvents([CHAT_PANEL_PATH, SETTINGS_PANEL_PATH]);
+    // 宿主消费：chatPanel + settingsPanel + 外置装订表（三处任一即可）
+    const consumedFromHost = extractHostConsumedEvents([
+      CHAT_PANEL_PATH,
+      SETTINGS_PANEL_PATH,
+      AGENT_NOTICE_BINDINGS_PATH,
+    ]);
 
     // 求交集得到宿主消费的 agent 事件名（自动排除 Node 原生事件 close/data/error 等）
     const consumedAgentEvents = new Set<string>();
@@ -976,7 +993,7 @@ describe('Agent 事件宿主消费对账守卫（V-2）', () => {
 
     expect(
       missingConsumption,
-      `以下 Agent 事件定义在 eventEmitter.ts 中但宿主未消费（chatPanel + settingsPanel 均无 on 订阅）：[${missingConsumption.join(', ')}]。新增事件时需同步宿主订阅入口。`,
+      `以下 Agent 事件定义在 eventEmitter.ts 中但宿主未消费（chatPanel + settingsPanel + agentNoticeBindings 均无 on 订阅）：[${missingConsumption.join(', ')}]。新增事件时需同步宿主订阅入口。`,
     ).toEqual([]);
   });
 });

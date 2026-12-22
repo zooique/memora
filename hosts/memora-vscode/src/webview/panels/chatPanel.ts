@@ -96,8 +96,15 @@ import { dedupeRefs } from '../../shared/refKey.js'; // 引用去重判据单点
 import { createComposerDrafts, persistDraftPageMark } from '../helpers/composerDrafts.js';
 import { draftProjectionOf } from '../helpers/draftProjection.js';
 // 多视图广播（HOSTED-UI-SEAT-DECOUPLE-1）：同一会话的侧栏 + 托管编辑器页共用一份状态机，
-// 本器只扇出 postMessage；后台闸判据由本类现场提供，器内不复制任何状态。
-import { createViewBroadcaster, type ViewBroadcaster } from '../helpers/viewBroadcaster.js';
+// 本器只扇出 postMessage；后台闸判据由本类现场提供，器内不复制任何状态。下行存活
+// （WEBVIEW-RENDER-STALL-1）也归它：探针、投递失败记账、说明补发都在器内，本文件只起探针。
+import {
+  armPanelLiveness,
+  createViewBroadcaster,
+  type ViewBroadcaster,
+} from '../helpers/viewBroadcaster.js';
+// 会话级事件装订清单（E5）：外置守 max-lines，绑定器与作用域仍由本面板提供
+import { registerAgentNoticeHandlers } from '../helpers/agentNoticeBindings.js';
 // 助手窗编排（HOSTED-SEAT-SESSION-1）：上行分流 / 就绪回放 / 首次建会话 / 空态，外置守 max-lines
 import { createHostedSeat } from '../helpers/hostedSeat.js';
 // 输入路由（按目标会话的四入口判据链）：外置守 max-lines，执行面仍由本面板注入
@@ -155,8 +162,9 @@ import { flowError } from '../../extension/host/windowNotices.js';
 import {
   readSessionRolePackName,
   sessionRolePackFallbackNotice,
-  // 旧版助手会话可能落着工作角色包：装配前矫正回内置助手包（身份由归属决定，2026-11-17）
-  ensureAssistantRolePack,
+  // 旧版助手会话可能落着工作角色包：装配前矫正回内置助手包（身份由归属决定，2026-11-17）；
+  // 矫正必须可感知（ASSISTANT-PACK-SILENT-RESET-1：静默改回 = 用户以为选择被吞），合成一口
+  ensureAssistantRolePackWithNotice,
 } from '../../extension/host/sessionRolePack.js'; // 角色包回落判据 / 文案单点
 // 用户级「新建会话默认角色包」的单点读口（配置键只在那里被读取；装配链禁止引用）
 import { resolveDraftRolePackName } from '../../extension/host/rolePackDefault.js';
@@ -224,9 +232,8 @@ import type { DispatchWriteLease } from '../helpers/hostedDispatchLock.js';
 // 会话作答域（用户作答 + 主控代答）：两条入口共用同一条执行链，判据与回执形态在 helper
 import { createChatAnswerOps } from './chatAnswerOps.js';
 // 会话活跃度纯计算（与工作台共用同一份判据；外置防两处各写一套 Set 遍历）
-import { pushPanelSessionActivity } from '../helpers/sessionActivity.js';
 // 盖章会话列表（对话流内穿插会话卡的存在性真源；本进程账本 ∪ 轮次反查，外置守面板行数上限）
-import { collectDispatchedSessions } from '../helpers/dispatchedSessions.js';
+import { refreshPanelSessionActivity } from '../helpers/sessionActivityRefresh.js';
 // 提示文案（快照降级 / 启动让位）：函数而非常量，l10n 必须在调用时刻取（见模块头）
 import {
   sessionDisplacedNewNotice,
@@ -1539,6 +1546,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 图片拾取（Q3）：无 paths = 开框拾取（按钮 / 命令面板）；有 paths = 拖入 URI 报送（IMG-13）
       // 或右键真图（IMG-12）直入同一摄取面。URI→fsPath 换算收在宿主（webview 零 vscode API）
       this.pickAndAttachImages(msg.paths?.map((u) => vscode.Uri.parse(u).fsPath));
+    } else if (msg.type === 'webview_liveness') {
+      // 下行存活回音（WEBVIEW-RENDER-STALL-1）：脚本真的读到并处理了探针。判据在广播器里，
+      // 这里只转交——不驱动任何 UI 状态（探针不得改变界面）。
+      this._views.onPong();
     } else {
       // 未知消息类型（HOST-CTX-12）：**不静默丢弃**。正常不可能到达——两侧编译自同一份
       // protocol.ts；一旦出现 = webview 脚本与宿主**不是同一版本**（最常见：改 src 后重编译
@@ -1596,6 +1607,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 开关态 `_attachActiveFile` **不重置**：它是会话级用户意图，折叠一次不该被悄悄改回开。
     webviewView.onDidDispose(() => {
       if (this._view === webviewView) this._view = undefined;
+      // 探针定时器不随视图自动释放，必须显式撤（否则对已销毁视图发 ping、自跑一张表）
+      this._views.stopLiveness();
       this._activeFile.disposeActiveFileTracking();
       // E5：面板销毁时解绑本面板在所属 Agent 上的全部会话级订阅（A 事件不再流向已销毁面板；
       // 共享 Agent 不因面板生命周期而累积监听器）。
@@ -1736,47 +1749,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         agent.on(event, handler);
         unsubscribers.push(() => agent.off(event, handler));
       };
-      on('sessionError', notice.onSessionError);
-      on('sessionResumeFailed', notice.onSessionResumeFailed);
-      on('sessionResumeBlocked', notice.onSessionResumeBlocked);
-      on('sessionPauseTimedOut', notice.onSessionPauseTimedOut);
-      // 低扰信息（截断/压缩/归档失败）→ info 级提示条
-      on('contextTruncated', notice.onContextTruncated);
-      // LLM 主动压缩事件订阅（与 contextTruncated 的内核自动截断区分）
-      on('contextCompressed', notice.onContextCompressed);
-      on('archiveFailed', notice.onArchiveFailed);
-      // 会话归档写入成功（内核异步归档完成后发）→ 重拉会话列表：历史条目摘要/keyTopics
-      // 即时更新，否则条目停留在切走时的快照、悬停 tooltip 恒空
-      on('sessionArchived', notice.onSessionArchived);
-      // 角色包切换 → UI 角色选择器实时对齐（内核粘性切换/显式激活）
-      on('rolePackSwitched', notice.onRolePackSwitched);
-      // 后台任务自然终态 → 推 UI 快照（脱管后 turn 已结束：周期性推送点（step_boundary /
-      // background_report）都已过、也没有 kill 动作，覆盖不到「任务自然跑完」⇒ 条会一直
-      // 显示假活跃的「运行中」。主动 kill 不发本事件。见方案文档 §5.2.2）
-      on('backgroundTaskSettled', this._snapshots.onTaskSettled);
-      // 项目切换：projectSwitched 事件随内核 PR-SWITCH-1 一并删除（多项目改为宿主各建一个
-      // Agent 实例，内核不再切换项目）⇒ 此处原订阅为僵尸（永不触发），已移除。
-      on('workProjectionGenerated', notice.onWorkProjectionGenerated);
-      // 后台事件 → info 级提示条（调试可观测性）
-      on('configReloaded', notice.onConfigReloaded);
-      on('archiveModeChanged', notice.onArchiveModeChanged);
-      // 角色包切换锁定事件（补全 rolesView 点设为当前被锁时的 silent failure）
-      on('rolePackSwitchLocked', notice.onRolePackSwitchLocked);
-      // memoryRecalled：LLM 回答前召回 N 条记忆 → info 级感知提示
-      on('memoryRecalled', notice.onMemoryRecalled);
-      // 高价值事件：输入过大预警
-      on('inputTooLarge', notice.onInputTooLarge);
-      // 中价值事件：分叉完成 + 去重完成 + 槽位澄清
-      on('sessionForked', notice.onSessionForked);
-      // 删后注记（2026-10-18 · 5.0.0）：曾订阅内核 `dedupCompleted` 弹 notice，该事件随内核
-      // 治理链退役（GOVERNANCE-SRC-1）一并拆除——留着就是僵尸订阅（永不发射 ⇒ 静态检查恒过）。
-      // 勿加回；内核 `AgentEventMap` 已无此键。
-      // 低价值事件：会话状态冗余确认
-      on('sessionPaused', notice.onSessionPaused);
-      on('sessionResumed', notice.onSessionResumed);
-      on('sessionRecovered', notice.onSessionRecovered);
-      // SSOT 会话标题同步：LLM 自动生成标题后，刷新 webview 顶部标题
-      on('sessionTitleUpdated', notice.onSessionTitleUpdated);
+      // 装订清单外置（agentNoticeBindings）：本处只提供幂等绑定器与作用域
+      registerAgentNoticeHandlers(notice, this._snapshots.onTaskSettled, on);
       return unsubscribers;
     });
     // 角色包**激活态**变更（含删激活包后的兜底回退）→ 复用同一条 UI 更新路径；防双发在处理器内
@@ -2096,14 +2070,17 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     if (!this._getAgent) throw new Error(l10n.t('Memora: Agent factory is not injected'));
     const cached = this._sessionAgents.get(sessionId);
     if (cached) return cached;
-    // 旧版助手会话落工作角色包（真机 2026-11-17 自称「小说创作助手」）：装配前矫正到
-    // 助手包 memora宝；用户手动切包也由本矫正写回（ASSISTANT-PACK-SILENT-RESET-1 语义不变）
-    ensureAssistantRolePack(
+    // 旧版助手会话落工作角色包（真机 2026-11-17 自称「小说创作助手」）：装配前矫正到助手包
+    // memora宝；用户手动切包也由本矫正写回——**但必须说出来**（ASSISTANT-PACK-SILENT-RESET-1：
+    // 静默纠正让用户以为自己的选择被吞了）。矫正与提示同源成对，规则在 sessionRolePack 单点。
+    const resetNotice = ensureAssistantRolePackWithNotice(
       this.sessionStore,
       sessionId,
       this.getAssistantSessionId(),
       ASSISTANT_ROLE_PACK,
     );
+    // 按会话投递：谁是这条会话的视图就投给谁（侧栏 / 助手窗由广播器路由）
+    if (resetNotice) this.postToSession(sessionId, resetNotice);
     const agent = await this._getAgent(this.workspacePath, sessionId);
     this._sessionAgents.set(sessionId, agent);
     // 装配即绑定确认回调（按会话）：后台会话的确认请求也必须能入队并标待处理；
@@ -2212,6 +2189,16 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 回放通道（否则与 _viewEpoch 折叠重建回放产生双重复放）。
    */
   private async handleWebviewReady(): Promise<void> {
+    // ⓪ 下行存活探针开工（WEBVIEW-RENDER-STALL-1）：脚本就绪才有回音，故挂在这里；每次就绪都
+    //    复位，重建后的新脚本重新计时，不吃上一个文档的旧账。判据与「已自动重载」说明的补发
+    //    全在广播器，本面板只交代「怎么重建文档」「说明写什么」两件事。
+    if (this._view)
+      armPanelLiveness(
+        this._views,
+        this._view,
+        () => this.render(),
+        (m, a) => l10n.t(m, a),
+      );
     // ⓪′ 输入框打字态复位：webview 重建 = 新页面，宿主这枚布尔只在 `composer_state` 翻转时写入
     //     ⇒ 不在重建 / 重开时复位，就会一直以为用户在打字，落定汇报被压到用户下次输入才浮现。
     //     回放会**填回**该会话留存的草稿（composer_draft_restore），但那只是文本、不是「正在打字」
@@ -2362,7 +2349,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       });
       if (upgraded > 0) console.info(`Memora 已恢复 ${upgraded} 个中断轮为普通会话回合`);
     } catch (err) {
-      console.warn('Memora 中断轮升级恢复失败（不影响历史回放；未恢复轮待该会话下次打开按 roundIds 再收场）', err);
+      console.warn(
+        'Memora 中断轮升级恢复失败（不影响历史回放；未恢复轮待该会话下次打开按 roundIds 再收场）',
+        err,
+      );
     }
   }
 
@@ -2714,37 +2704,25 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * @param force true = 忽略去重强制重发（视图重建 / webview ready 时必须：新 webview 内存无旧快照）
    */
   private refreshSessionActivity(force = false): void {
-    const assistantId = this.getAssistantSessionId();
-    // 盖章会话列表：本进程账本（实时）∪ 轮次反查（重启后）。助手会话未建时无归属锚点 ⇒ 空。
-    // 逐条取 sessionTitleFor 真名（不依赖遍历面，后台/已收场会话也有真名）。
-    const dispatchedSessions = assistantId
-      ? collectDispatchedSessions({
-          orchestratorId: assistantId,
-          childrenOf: (id) => this._hostedNotifier.childrenOf(id),
-          readRoundIds: (id) => this.sessionStore.getRoundIds(id),
-          readRound: (rid) => this._eventLogRoundStore?.getById(rid) ?? undefined,
-          listSessionIds: () => this.sessionStore.listSessions(),
-          titleFor: (sid) => sessionTitleFor(this.sessionStore, sid, vscode.l10n),
-          // 会话列表同源时间真源：最近 turn 时间 = SessionMeta.updatedAt（DISPATCH-CARD-SORT-1）
-          lastTurnAt: (sid) => this.sessionStore.getSessionMeta(sid)?.updatedAt ?? '',
-        })
-      : [];
-    // 遍历面拼装 + 排除项 + 判据 + 去重全部外置（sessionActivity 单点）
-    const pushed = pushPanelSessionActivity({
+    // 读口装配在本文件（存储归面板），流水线编排与判据全在 helper（sessionActivityRefresh 单点）
+    const pushed = refreshPanelSessionActivity({
+      assistantId: this.getAssistantSessionId(),
+      childrenOf: (id) => this._hostedNotifier.childrenOf(id),
+      readRoundIds: (id) => this.sessionStore.getRoundIds(id),
+      readRound: (rid) => this._eventLogRoundStore?.getById(rid) ?? undefined,
+      listSessionIds: () => this.sessionStore.listSessions(),
+      titleFor: (sid) => sessionTitleFor(this.sessionStore, sid, vscode.l10n),
+      // 会话列表同源时间真源：最近 turn 时间 = SessionMeta.updatedAt（DISPATCH-CARD-SORT-1）
+      lastTurnAt: (sid) => this.sessionStore.getSessionMeta(sid)?.updatedAt ?? '',
       currentSessionId: this._currentSessionId,
       agentSessionIds: this._sessionAgents.keys(),
       askSessionIds: this._asks.keys(),
-      excludeSessionIds: [assistantId],
       isStreaming: this.workbench.isStreaming,
       isWaiting: this.workbench.isWaiting,
-      titleFor: (sid) => sessionTitleFor(this.sessionStore, sid, vscode.l10n),
-      dispatchedSessions,
       lastSerialized: this._lastSessionActivity,
-      force,
-      // 派活集合签名变化才回调远程桥重推列表（pending / 无关标题变化不触发）
-      assistantSid: assistantId,
       lastDispatchSignature: this._lastDispatchSignature,
       onDispatchSetChanged: this.onDispatchSetChanged,
+      force,
       // 跨会话全局信号：刻意绕过 `post()`（不进任何单流的界面投影）；多视图走 postRaw 扇出
       post: (snapshot) =>
         this._views.postRaw({ type: 'session_activity', ...snapshot }, this._view?.webview),
@@ -3878,36 +3856,37 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       changedFiles,
     );
     // 看门狗已强制收场 → 只补数据面，不重复投递「已停止」
-    if (runtime.forceSettledController !== controller) finishFlowPresentation({
+    if (runtime.forceSettledController !== controller)
+      finishFlowPresentation({
         roundId: latestRoundId,
-      settledRound,
-      flowFailed,
-      flowSucceeded,
-      aborted: controller.signal.aborted,
-      paused: pausedOnPurpose,
-      changedFilesField: settledFilesField,
-      post: (message) => this.postToSession(sessionId, message),
-      postTurnUpdate: () => this.postTurnUpdateFor(sessionId, liveTurn),
-      onSuccess: () => {
-        if (latestRoundId) this._attention.onRoundSettled({ roundId: latestRoundId });
-        // 按 seq 合并盘面与本流事件，防漏判末段派活回执。
-        this._runOps.maybeWakeDispatchRepair(sessionId, settledRound, latestRoundId, liveTurn);
-        // 本流 agent 已捕获；闭包不读 this._agent，避免切会话后串台。
-        armSummaryDoneGate(agent, {
-          sessionId,
-          isStreaming: () => runtime.streaming,
-          viewsMayShow: () => this.viewsMayShow(sessionId),
-          postDone: () => this.postToSession(sessionId, { type: 'status', state: 'done' }),
-          postErrorNotice: (message) => this.post({ type: 'notice', level: 'error', message }),
-          warnBackground: (sid) =>
-            console.warn('Memora background session memory summary failed', sid),
-          isCurrentSession: () => sessionId === this._currentSessionId,
-          summaryFailureText: l10n.t(
-            'Failed to generate the memory summary for this turn; its content will not be persisted automatically (the conversation itself is unaffected)',
-          ),
-        });
-      },
-    });
+        settledRound,
+        flowFailed,
+        flowSucceeded,
+        aborted: controller.signal.aborted,
+        paused: pausedOnPurpose,
+        changedFilesField: settledFilesField,
+        post: (message) => this.postToSession(sessionId, message),
+        postTurnUpdate: () => this.postTurnUpdateFor(sessionId, liveTurn),
+        onSuccess: () => {
+          if (latestRoundId) this._attention.onRoundSettled({ roundId: latestRoundId });
+          // 按 seq 合并盘面与本流事件，防漏判末段派活回执。
+          this._runOps.maybeWakeDispatchRepair(sessionId, settledRound, latestRoundId, liveTurn);
+          // 本流 agent 已捕获；闭包不读 this._agent，避免切会话后串台。
+          armSummaryDoneGate(agent, {
+            sessionId,
+            isStreaming: () => runtime.streaming,
+            viewsMayShow: () => this.viewsMayShow(sessionId),
+            postDone: () => this.postToSession(sessionId, { type: 'status', state: 'done' }),
+            postErrorNotice: (message) => this.post({ type: 'notice', level: 'error', message }),
+            warnBackground: (sid) =>
+              console.warn('Memora background session memory summary failed', sid),
+            isCurrentSession: () => sessionId === this._currentSessionId,
+            summaryFailureText: l10n.t(
+              'Failed to generate the memory summary for this turn; its content will not be persisted automatically (the conversation itself is unaffected)',
+            ),
+          });
+        },
+      });
     // 本轮流式结束 → 推送活动指标快照（指纹 + 累计指标，默认折叠展示）
     this.postMetrics();
     // 预算可视化：推送上下文占用快照（输入区常驻指示器，脱离 showMetrics 独立常驻）

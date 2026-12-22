@@ -1653,5 +1653,9 @@
   "Delete the <strong>entire user data root</strong> (<code>~/.memora</code>): session records and memories of every project, plus any leftovers outside the known layout — and also clear <strong>all configuration and credentials</strong> (API keys, user settings, user skills and role packs). The project config (<code>.memora/</code>) and project settings of each workspace survive, as do the device identity key and the extension audit log (neither is user data). The window reloads automatically after clearing; in-progress conversations are interrupted. <strong>This is the last resort; prefer the two narrower buttons above when they suffice.</strong>": "",
   "Directory \"{0}\" is not empty after clearing; leftover: {1}": "",
   "Clear everything…": "Clear everything…",
-  "Message may not have reached the extension host (panel disconnected). Run \"Developer: Reload Webviews\" from the Command Palette, then resend.": ""
+  "Message may not have reached the extension host (panel disconnected). Run \"Developer: Reload Webviews\" from the Command Palette, then resend.": "",
+  "The assistant session always runs role pack \"{1}\", so your choice \"{0}\" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.": "",
+  "Memora reloaded the chat panel automatically ({0}); what you saw before may have been stale.": "",
+  "the panel stopped answering host messages": "",
+  "host messages could not be delivered to the panel": ""
 }
