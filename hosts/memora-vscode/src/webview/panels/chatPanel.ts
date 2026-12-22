@@ -2196,7 +2196,15 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       armPanelLiveness(
         this._views,
         this._view,
-        () => this.render(),
+        () => {
+          // 两道动作都要：`render()` 换 HTML 骨架（活视图当场生效）；再走 VS Code 官方的
+          // `Developer: Reload Webviews` 同一路径——真机 2026-12-22 亲见：脚本挂起的帧会吞掉
+          // 宿主侧的 html 赋值（文档不换、时间戳不动），而这条命令走的是视图级重载。
+          this.render();
+          void vscode.commands
+            .executeCommand('workbench.action.webview.reloadWebviewAction')
+            .then(undefined, () => undefined);
+        },
         (m, a) => l10n.t(m, a),
       );
     // ⓪′ 输入框打字态复位：webview 重建 = 新页面，宿主这枚布尔只在 `composer_state` 翻转时写入
