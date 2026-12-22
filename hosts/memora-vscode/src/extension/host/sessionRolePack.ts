@@ -85,7 +85,7 @@ export function ensureAssistantRolePackWithNotice(
  *
  * 为什么必须有这一条：助手会话的身份由「它是不是助手会话」决定，用户在里面选的包会被
  * 装配期纠正回助手包（{@link ensureAssistantRolePack}）。纠正本身是**有意设计**（助手席位
- * 是协调员身份，工具面固定），但旧实现纠正完**不说话**——用户看到自己刚选的「共鹊小说家」
+ * 是协调员身份，工具面固定），但旧实现纠正完**不说话**——用户看到自己刚选的「共鸣小说家」
  * 重开面板后不见了，只会以为选择丢了/被覆盖（真机 2026-12-22 复现，`ASSISTANT-PACK-SILENT-RESET-1`）。
  *
  * 与回落提示的分工：`rolePackFallbackNotice` 说「你选的包**不可用**」，本条说「你选的包

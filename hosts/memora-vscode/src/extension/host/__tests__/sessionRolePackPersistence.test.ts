@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 会话级角色包：落盘 → 重启读回 → 实际写工具仍被拒（方案 A 回归）
  *
  * 背景（为什么必须实测）：方案 A 把角色选择从「用户级全局激活态」改为「随会话文件落盘」。
@@ -424,16 +424,16 @@ describe('接线守卫：extension.ts 两处注入不得丢失（该文件零测
  * ASSISTANT-PACK-SILENT-RESET-1（2026-12-22 真机复现）
  *
  * 助手会话的身份固定 = 用户选的包会被装配期纠正回助手包。纠正本身**有意**，但必须说出来：
- * 真机上「切成共鹊小说家 → 重开面板 → 变回 memora宝」全程零提示，用户只会以为选择被吞。
+ * 真机上「切成共鸣小说家 → 重开面板 → 变回 memora宝」全程零提示，用户只会以为选择被吞。
  */
 describe('助手会话角色包纠正的可见告知', () => {
   it('纠正发生时产出 info 提示，文案点名「你的选择」与「固定包」', () => {
-    const notice = assistantRolePackResetNotice('共鹊小说家', 'memora宝');
+    const notice = assistantRolePackResetNotice('共鸣小说家', 'memora宝');
     expect(notice).toEqual({
       type: 'notice',
       level: 'info',
       message:
-        'The assistant session always runs role pack "memora宝", so your choice "共鹊小说家" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.',
+        'The assistant session always runs role pack "memora宝", so your choice "共鸣小说家" was changed back. The assistant seat is the coordinator identity and its role pack is fixed.',
     });
   });
 
@@ -454,7 +454,7 @@ describe('助手会话角色包纠正的可见告知', () => {
       updatedAt: '2026-12-22T10:00:00.000Z',
       messageCount: 0,
     });
-    store.updateSessionMeta('2026-12-22-sassistant', { activeRolePackName: '共鹊小说家' });
+    store.updateSessionMeta('2026-12-22-sassistant', { activeRolePackName: '共鸣小说家' });
 
     // 装配前读到的「用户选择」= 提示文案里的那个名字（顺序不可换：写回后就读不到了）
     const asked = readSessionRolePackName(store, '2026-12-22-sassistant');
