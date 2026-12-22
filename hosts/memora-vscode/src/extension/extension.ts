@@ -1362,12 +1362,28 @@ export function activate(context: vscode.ExtensionContext): void {
   // 没有「停内核」入口，故此处把「逐个注销 + close」作为 releaseHandles 注入数据层
   // （生产同款原语：agentRegistry.unregister → agent.close，见面板 deleteSession）。
   // close 抛错即中止（数据层契约：抛错 = 零删除），放在任何 rm 之前正是为此。
+  //
+  // 三个持有面都要落到地面（真机实测 2026-12-22 补第 ② 项）：
+  // ① 登记表（`hostAgentRegistry`）——面板登记过的实例逐个 unregister + close；
+  // ② 宿主记忆库单例（`hostMemoryStorage`，所有权归宿主，`agent.close()` 只借用不关）——
+  //    漏了这条，当前工作区的 `memories.db` 永远删不掉：实测清理在「本项目有会话」时稳定
+  //    失败在 EBUSY，且失败前已把同项目里排在前面的附件删掉（半删现场）。
+  // ③ 面板缓存（`chatPanel._sessionAgents` / `_agent`）不在这里清：任何清理无论成败都会
+  //    重载窗口（见 `commands/userDataReset.ts` 的失败分支），面板随重载重建。
   const releaseAgentHandles = async (): Promise<void> => {
     const registry = hostAgentRegistry;
-    if (!registry) return;
-    for (const entry of registry.listEntries()) {
-      registry.unregister(entry.sessionId);
-      await entry.agent.close();
+    if (registry) {
+      for (const entry of registry.listEntries()) {
+        registry.unregister(entry.sessionId);
+        await entry.agent.close();
+      }
+    }
+    if (hostMemoryStorage) {
+      try {
+        hostMemoryStorage.close?.();
+      } finally {
+        hostMemoryStorage = null;
+      }
     }
   };
 

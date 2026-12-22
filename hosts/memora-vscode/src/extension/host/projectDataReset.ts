@@ -93,10 +93,37 @@ function assertSafeHome(home: string): void {
   if (basename(abs).length === 0) throw new Error(`Refusing to reset drive root: ${abs}`);
 }
 
+/**
+ * 「打开中会 EBUSY」的条目：`memories.db` 及其 WAL 侧文件。
+ *
+ * 真机实测（2026-12-22，Windows）：`listRuntimeEntries` 走 `readdirSync`，枚举顺序等于
+ * NTFS 名字序 ⇒ `attachments` 排在 `memories.db` 之前。句柄没关干净时，本轮先把附件删掉、
+ * 再在库上 EBUSY 中止 —— 用户看到的是「失败了，但附件已经没了」的半删现场。
+ * 故删之前把这些条目重排到最前：库删得掉，后面才可能删掉；库删不掉，其它条目一个不少。
+ */
+const OPEN_HANDLE_ENTRIES: ReadonlySet<string> = new Set([
+  'memories.db',
+  'memories.db-wal',
+  'memories.db-shm',
+  'memories.db-journal',
+]);
+
+/**
+ * 把打开中的库条目排到最前（其余保持原枚举顺序，稳定排序）
+ *
+ * 排序是「失败零删除」的可见判据：EBUSY 只会发生在这一组条目上，让它先撞，
+ * 才不会留下「删了一半」的现场。
+ */
+export function orderRuntimeEntries(entries: readonly string[]): string[] {
+  const locked = entries.filter((name) => OPEN_HANDLE_ENTRIES.has(name));
+  const rest = entries.filter((name) => !OPEN_HANDLE_ENTRIES.has(name));
+  return [...locked, ...rest];
+}
+
 /** 删一批条目（白名单内、确实存在的），返回实际删掉的条目名 */
-async function removeListedEntries(dir: string, entries: string[]): Promise<string[]> {
+async function removeListedEntries(dir: string, entries: readonly string[]): Promise<string[]> {
   const removed: string[] = [];
-  for (const entry of entries) {
+  for (const entry of orderRuntimeEntries(entries)) {
     await rm(join(dir, entry), { recursive: true, force: true });
     removed.push(entry);
   }

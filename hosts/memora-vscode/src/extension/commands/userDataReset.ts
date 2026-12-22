@@ -17,8 +17,10 @@
  * （`memories.db` 是打开中的 WAL 库，Windows 删打开中文件必 EPERM）；本模块只负责把
  * 宿主注入的释放函数原样传下去，句柄收集（`agentRegistry`）在 `extension.ts` 接线。
  *
- * 失败语义：任一步失败即抛出，**不 reload**（reload 会让用户以为已经成功）。删除不可回滚
- * ⇒ 错误信息如实带出已完成部分（数据层负责）；`config` 各步骤幂等、可安全重试。
+ * 失败语义：任一步失败即抛出，错误信息如实带出已完成部分（数据层负责），且**同样重载窗口**
+ * （提示先弹出、4 秒后重载）：句柄已被释放、登记表已清空，不重载就留下一个「发消息必报
+ * Agent 未初始化」的死面板（真机实测 2026-12-22）。删除不可回滚 ⇒ 失败摘要同时落输出通道。
+ * `config` 各步骤幂等、可安全重试。
  */
 import * as vscode from 'vscode';
 import { resetUserData, type UserDataResetScope } from '../host/userDataReset.js';
@@ -31,6 +33,9 @@ import type { UserDataResetKind } from '../../shared/protocol.js';
 import { toNoticeText } from '../host/noticeText.js';
 // 模态确认框唯一入口（禁自开 showWarningMessage + modal: true，见 scripts/verify-modal-cancel.mjs 严闸）
 import { confirmModal } from '../host/ui/confirmModal.js';
+
+/** 失败提示的可见时长（毫秒）：到点重载窗口，把「句柄已释放」的现场收敛回干净运行时 */
+const FAILURE_RELOAD_DELAY_MS = 4000;
 
 /** 处理器返回结构（与 settingsPanel.setResetHandler 的结构化契约同形） */
 export interface UserDataResetResult {
@@ -76,7 +81,16 @@ async function confirmAndRun(
     const detail = toNoticeText(err);
     const message = failureNote ? `${failureNote()}: ${detail}` : detail;
     output.appendLine(`Memora reset failed: ${message}`);
-    return { ok: false, message: vscode.l10n.t('Reset failed: {0}', message) };
+    const notice = vscode.l10n.t('Reset failed: {0}', message);
+    // 失败也重载：`releaseHandles` 已经把内核句柄关掉、登记表清空，面板缓存里还留着指向
+    // 已关闭实例的引用——真机实测（2026-12-22）失败后再发消息直接撞「Agent 未初始化 /
+    // 请先调用 init()」，用户只能自己关窗。重载是唯一干净的恢复态。
+    // 先弹提示、留 4 秒给用户看见，再重载；完整原因已落输出通道（不靠 toast 持久化）。
+    void vscode.window.showErrorMessage(notice);
+    setTimeout(() => {
+      void vscode.commands.executeCommand('workbench.action.reloadWindow');
+    }, FAILURE_RELOAD_DELAY_MS);
+    return { ok: false, message: notice };
   }
 }
 

@@ -172,6 +172,19 @@ describe('projectDataReset · 按项目清会话与记忆', () => {
     rmSync(ws2, { recursive: true, force: true });
   });
 
+  it('库条目排最前：库删不掉时同项目其它条目一个不少（失败零删除）', async () => {
+    // 真机实测（2026-12-22）：按目录枚举序，attachments 排在 memories.db 之前 ⇒ 句柄没关净时
+    // 会先删附件再在库上 EBUSY，留下「报错了但附件已经没了」的半删现场
+    rmFault.failOn = '/memories.db';
+
+    await expect(resetProjectRuntimeData()).rejects.toThrow(/EBUSY/);
+    // 库本身删不掉（意料之中的那一步），其余条目必须原样：失败不得留半删现场
+    expect(existsSync(join(dataDir, 'sessions', 's1.json'))).toBe(true);
+    expect(existsSync(join(dataDir, 'rounds', 'r1.json'))).toBe(true);
+    expect(existsSync(join(dataDir, 'attachments', 'a.png'))).toBe(true);
+    expect(existsSync(join(dataDir, 'outputs'))).toBe(true);
+  });
+
   it('防手滑：homeDir 指向盘符根或用户主目录一律拒绝且不删', async () => {
     const root = parse(home).root;
     await expect(resetProjectRuntimeData({ homeDir: root })).rejects.toThrow(/Refusing to reset/);
