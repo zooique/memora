@@ -35,6 +35,19 @@ describe('needsPlanning · 确定性判定', () => {
     expect(detectNeedsPlanning('现在几点了')).toBe(false);
   });
 
+  it('括号/引号内的禁止清单不算并列动作 → false（真机误触发回归）', () => {
+    // 2026-12-22 第八批 A 的取数指令原文：单条命令 + 括号里的「不要…、不要…、」禁止清单
+    const realPrompt =
+      '用 run_command 原样执行这一整行（不要改写、不要拆成多条、不要换引号、不要加 -File）：' +
+      'powershell -Command "Start-Sleep -Seconds 5; Write-Output DONE-QUOTE-OK" —— 只执行一次，' +
+      '然后把工具返回的 stdout 与耗时原样贴出来，不要自己总结。';
+    expect(detectNeedsPlanning(realPrompt)).toBe(false);
+    // 引号内的并列命令原文同样不该被算成动作序列
+    expect(detectNeedsPlanning('只执行这一条："构建、测试、发布" 是一个字符串常量，别当三步')).toBe(
+      false,
+    );
+  });
+
   it('空输入 → false', () => {
     expect(detectNeedsPlanning('')).toBe(false);
     expect(detectNeedsPlanning('   ')).toBe(false);

@@ -426,6 +426,36 @@ describe('WorkspaceSessionStore ISessionStore 契约', () => {
     expect(store.getSessionMeta('2026-08-17-main')?.displayName).toBe('改名');
   });
 
+  it('appendRoundId 后 meta 的 updatedAt/messageCount 当场落盘（重启不回退）', () => {
+    // 2026-12-22 真机：杀扩展宿主重启后会话列表从「刚刚」回退到会话创建时刻（14:23），
+    // 而盘上末轮是 17:08——appendRoundId 只刷内存 meta、不落盘。判据：新实例 load 后
+    // 读到的 updatedAt / messageCount 必须等于旧实例内存里的最新值。
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T06:23:20.206Z'));
+      seedRound(store, roundStore, '2026-12-22', 'smxybi4y3', {
+        content: '第一轮',
+        ts: '2026-12-22T06:23:20.000Z',
+      });
+      vi.setSystemTime(new Date('2026-12-22T09:08:28.000Z'));
+      seedRound(store, roundStore, '2026-12-22', 'smxybi4y3', {
+        content: '第二轮',
+        ts: '2026-12-22T09:08:28.000Z',
+      });
+      const live = store.getSessionMeta('2026-12-22-smxybi4y3');
+      expect(live?.updatedAt).toBe('2026-12-22T09:08:28.000Z');
+      expect(live?.messageCount).toBe(4);
+
+      const reopened = new WorkspaceSessionStore(dir);
+      reopened.load();
+      const afterRestart = reopened.getSessionMeta('2026-12-22-smxybi4y3');
+      expect(afterRestart?.updatedAt).toBe(live?.updatedAt);
+      expect(afterRestart?.messageCount).toBe(live?.messageCount);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('listSessionMetas 按 updatedAt 降序（最新在前）', () => {
     // updatedAt = 写入时刻（new Date().toISOString()），非消息 timestamp——
     // 用 fake timers 确定性制造两次写入的时间差，避免毫秒级竞态导致排序不稳定

@@ -908,8 +908,31 @@ export class WorkspaceSessionStore implements ISessionStore {
       sessionId,
       mergeRoundIds(this.roundIdsStore.get(sessionId) ?? [], incoming),
     );
-    // 更新元数据（roundIds 真源为 roundIdsStore，读时派生；计数随下一次属性写落盘）
+    // 更新元数据（roundIds 真源为 roundIdsStore，读时派生）
     this.updateRoundBasedMessageCount(sessionId);
+    // 刷新后的 updatedAt / messageCount 必须当场落盘（见 persistMetaAfterActivity 论证）
+    this.persistMetaAfterActivity(sessionId);
+  }
+
+  /**
+   * 把活跃事件刷新的 meta 落盘（appendRoundId 之后调用）
+   *
+   * 病根（2026-12-22 真机）：`commitFreshRoundIds` 只追加 journal，meta 的 updatedAt /
+   * messageCount 仅在内存刷新（旧注释写「等下一次属性写落盘」，而属性写可能整轮不来），
+   * 于是「本进程看列表是最新的、盘上还是会话创建那一刻」——杀掉扩展宿主重启后，
+   * 手机列表从「刚刚 · 已完成」回退成「今天 14:23」，而盘上末轮实际是 17:08。
+   * 会话列表时间戳是**盘上事实**，不能只活在内存里。
+   *
+   * 写盘纪律沿用 `updateSessionMeta` 同一套：不持锁 → 交给持短锁的补写排队，
+   * 绝不无锁整写（同文件会被另一窗口的轮次追加覆盖）。
+   */
+  private persistMetaAfterActivity(sessionId: string): void {
+    if (!this.metas.has(sessionId)) return; // 占位 meta 在读点派生，不落一份假 meta
+    if (this.resolveWriteScope(sessionId) === 'denied') {
+      this.scheduleMetaFlush(sessionId, {});
+      return;
+    }
+    this.writeSessionFile(sessionId);
   }
 
   appendRoundId(sessionId: string, roundId: string): void {

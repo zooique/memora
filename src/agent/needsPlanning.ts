@@ -45,6 +45,41 @@ const MULTI_STEP_PATTERNS = [
 ];
 
 /**
+ * 剥掉「约束说明 / 命令原文」区段（括号内、引号内）。
+ *
+ * 为什么必须剥：2026-12-22 真机轮给的单步取数指令
+ * 「用 run_command 原样执行这一整行（不要改写、不要拆成多条、不要换引号、不要加 -File）：powershell …」
+ * 被第 4 条顿号信号判成多步任务——括号里的**禁止清单**本身就是「、…、」并列结构。
+ * 代价可观测：模型首迭代收到「任务表强制提示」后连写两段 thought 自争（任务本就一步），
+ * 还存在照注入去建表、把单条命令拆散的风险。括号/引号里是约束或命令原文，不是动作序列。
+ */
+const SPAN_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['（', '）'],
+  ['(', ')'],
+  ['「', '」'],
+  ['“', '”'],
+  ['"', '"'],
+];
+
+/** 逐对挖掉成对包夹的区段（不闭合的开括号视作普通字符，交还给原文） */
+function stripPairedSpans(text: string, open: string, close: string): string {
+  let out = '';
+  let cursor = 0;
+  for (;;) {
+    const start = text.indexOf(open, cursor);
+    if (start < 0) return out + text.slice(cursor);
+    const end = text.indexOf(close, start + open.length);
+    if (end < 0) return out + text.slice(cursor);
+    out += `${text.slice(cursor, start)} `;
+    cursor = end + close.length;
+  }
+}
+
+function stripNonActionSpans(text: string): string {
+  return SPAN_PAIRS.reduce((acc, [open, close]) => stripPairedSpans(acc, open, close), text);
+}
+
+/**
  * 判断一次用户输入是否需要启动任务表规划。
  *
  * @param text 用户输入（turn 起始的原始指令）
@@ -52,10 +87,11 @@ const MULTI_STEP_PATTERNS = [
  */
 export function detectNeedsPlanning(text: string): boolean {
   if (!text) return false;
-  // 1) 强命令词表：命中即判规划（工程创建/重构类任务几乎必然多步）
+  // 1) 强命令词表：命中即判规划（工程创建/重构类任务几乎必然多步）——用原文，括号里提到「重构」也算要事
   if (STRONG_COMMAND_KEYWORDS.some((kw) => text.includes(kw))) return true;
-  // 2) 多步结构信号：承接词或并列动作 → 判规划
-  return MULTI_STEP_PATTERNS.some((re) => re.test(text));
+  // 2) 多步结构信号：承接词或并列动作 → 判规划（先剥约束/命令原文，避免禁止清单被当动作序列）
+  const structural = stripNonActionSpans(text);
+  return MULTI_STEP_PATTERNS.some((re) => re.test(structural));
 }
 
 /**
