@@ -1346,7 +1346,7 @@ export type ExtensionToWebviewMessage =
   /**
    * 下行存活探针（E→W，WEBVIEW-RENDER-STALL-1）
    *
-   * 宿主定时发一条，webview 原样回同名 `phase: 'pong'`。用途**只有一个**：发现「宿主已
+   * 宿主按固定间隔发一条，webview 原样回同名 `phase: 'pong'`。用途**只有一个**：发现「宿主已
    * 收场、面板一帧都不上屏」时到底是下行没了还是脚本不消费了——两种成因都表现为回音
    * 断流，宿主据此自动重载面板（重载后脚本就绪发 `ready`，回放补齐现场）。
    *

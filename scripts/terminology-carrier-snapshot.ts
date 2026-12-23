@@ -569,6 +569,9 @@ const BASELINE_TEXT: readonly string[] = [
   // stepTimeout.mjs 头部「阈值取值」与测试 SOP §3 引用该常量名说明 15→20 分钟依据，属 text 层
   // 对现行符号的引用非误用，2026-12-18 补基线（code 层同符号已在册，见 GATE-HOST-TEST-BUDGET-1）
   'DEFAULT_STEP_TIMEOUT_MS',
+  // 台账 RUN-COMMAND-WIN-QUOTE-1 如实引用本常量说明顿号信号误判真因，属 text 层对现行符号的合法引用
+  // （code 层已在册），2026-12-23 补基线
+  'MULTI_STEP_PATTERNS',
   // loop.ts 现行方法名（触顶收尾消费点）：审查方案文档 §10.2 合法引用其「不消费 command-result」
   // 语义以说明修复范围，属 text 层对现行符号的引用非误用，2026-12-13 补基线（code 层 468 行已在册）
   'emitMaxIterationsReached',

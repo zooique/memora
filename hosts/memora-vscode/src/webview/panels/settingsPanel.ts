@@ -971,7 +971,6 @@ export class MemoraSettingsPanel {
     // 不写 globalState；必须在 ensureAgent 之前——命令路径会把「当前会话」解析成上一个停留会话，
     // 放行就会把角色切到**错误的会话**上（静默改错目标）。
     if (this._isDraftSession?.()) return this.selectDraftRolePack(name);
-    if (this._isDraftSession?.()) return this.selectDraftRolePack(name);
     // 席位固定包：**切之前就问**（助手席位的角色包不可换）
     //
     // 为什么不能只靠写入点的强制（那边已经保证盘上不落非法值）：切包是「先改活实例、再写盘」

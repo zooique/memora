@@ -376,7 +376,7 @@ function createOutputCollector(limitBytes: number) {
  * @param cwd 子进程工作目录（可选）
  * @param stdinPipe 是否需要可写的 stdin（角色包工具用它收 JSON 参数；缺省 `ignore`）
  * @param windowsVerbatimArguments 命令行是否已按平台规则自行成串（缺省 false）。
- *        `resolveShellCommand` 返回的形态自带引号包裹，必须配 veratim 直传，
+ *        `resolveShellCommand` 返回的形态自带引号包裹，必须配 verbatim 直传，
  *        否则 Node 会二次转义命令里的引号（见 `resolveShellCommand` 注释）。
  */
 function buildSpawnOptions(
@@ -610,7 +610,7 @@ function attachGovernance(
 /**
  * 裸命令 → shell 派发形态（纯函数，平台参数化可测）
  *
- * Windows 经 `cmd /d /s /c "<command>"`（veratim 直传），类 Unix 经 `sh -c`。
+ * Windows 经 `cmd /d /s /c "<command>"`（verbatim 直传），类 Unix 经 `sh -c`。
  * **不在此引入 powershell/bash 第二档**——
  * 那是宿主 shell 选型的议题，内核只做「命令 → 平台默认 shell」的单点映射。
  *
@@ -634,9 +634,6 @@ export function resolveShellCommand(
   // 拿到 `ok:true` + 命令文本当 stdout = **假成功**（比崩溃更难发现）。
   // `/s` + 外层一对引号 = 只让 cmd 剥掉这一层，命令内部的引号原样抵达目标程序
   // （`"C:\Program Files\x.exe" -v` 这种自带引号的命令也不会被剥坏）。
-  //
-  // 保留三元形态：宿主 `environmentProvider.test.ts` 按源码文本读这个分支的 shell 名
-  // 做「内核派发 vs 宿主上报」同源守卫，改成 if/return 会让那条守卫取不到真源。
   return platform === 'win32'
     ? {
         command: 'cmd',
