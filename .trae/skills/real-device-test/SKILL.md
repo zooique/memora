@@ -181,7 +181,7 @@ code --install-extension .\memora-vscode.vsix --force
 | `keybd_event` 组合键（`Ctrl+Shift+P`、`Enter`=0x0D、`Esc`=0x1B） | 可靠 | 命令面板、回车、取消都走它；`SendKeys`/`act.ps1 -Combo` 那类封装本轮多次空发 |
 | `Set-Clipboard` + `Ctrl+V` 粘贴命令名 | **时灵时不灵** | 本轮两次粘贴进命令面板无任何反应、第三次成功 ⇒ 先截图看输入框是否真出现文字，再按回车 |
 | 鼠标点击（`SetCursorPos` + `mouse_event`） | 可用但需坐标 | 坐标必须**当帧截图**后取，不要跨帧复用 |
-| 面板 DevTools（`Developer: Open Webview Developer Tools`） | **可能根本打不开** | 本轮重装 vsix 后连点两次，`EnumWindows` 里没有任何 `Developer Tools` 窗口，命令面板回车也无反应 ⇒ **判据不得只依赖 DevTools** |
+| 面板 DevTools（`Developer: Open Webview Developer Tools`） | **可能根本打不开** | 本轮重装 vsix 后连点两次，`EnumWindows` 里没有任何 `Developer Tools` 窗口，命令面板回车也无反应 ⇒ 面板取数走 `Memora: 面板自检`（落 `remote-audit.log`），DevTools 只作补充 |
 
 ### 脚本入口（唯一，别再在 %TEMP% 里手搓）
 
@@ -205,7 +205,12 @@ $s = ".trae\skills\real-device-test\scripts\win-ui.ps1"
 - **DevTools 抢焦点**：焦点还在 DevTools 窗口时发命令面板指令，指令会打进 DevTools 自己的命令面板（表现为「找不到任何命令」），主窗口毫无变化。
 - **DevTools 关闭连带**：`Developer: Reload Window` 会顺带关掉已开的 webview DevTools，重载后要重新打开再取数。
 
-缺口（如实记，别假装已有）：面板内部的「探针有没有回音 / 文档有没有被换掉」目前只能靠 DevTools 读 `performance.timeOrigin`、`body.innerText`。若要摆脱这个通道，应新增宿主的自检命令让 webview 自报（本轮未做，属功能面）。
+面板取数通道（优先用第一条，DevTools 只作补充）：
+
+| 通道 | 用法 | 判据 |
+| --- | --- | --- |
+| **`Memora: 面板自检`**（`memora.panelSelfCheck`） | 命令面板执行，输入阻塞秒数（空 = 0，只收事实；上限 120） | 报告落 `%APPDATA%\Code\User\globalStorage\zooique.memora-vscode\remote-audit.log`；**`timeOrigin` 早于下发时刻 ⇒ 文档没被换掉** |
+| DevTools（`Developer: Open Webview Developer Tools`） | 切 `active-frame (index.html)` 上下文再跑 JS | 只在自检不够（要看 DOM / 网络 / 异常栈）时用；它本轮被实测过「打不开」 |
 
 ## 已知噪声签名
 
