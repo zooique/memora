@@ -2172,8 +2172,14 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    */
   /** 仅渲染 HTML 骨架（历史/Provider 在 webview 就绪后经 replaySession 回放）；
    *  脚本由外部 chatView.js 提供（经 asWebviewUri 引用）
-   *  @param reload true = 自愈重建：换一份**内容不同**的文档（同一串 html 重复赋值不重置文档） */
-  private render(reload = false): void {
+   *
+   * **每次装配都烙身份戳**（2026-12-23 真机定案，见 `STALE-DOC-AFTER-HOST-RESTART-1`）：
+   * VS Code 对**同一串** html 的重复赋值不重置文档。宿主重启后 `resolveWebviewView` 会重跑，
+   * 若这里产出与旧文档一模一样的串，VS Code 就保留旧文档 ⇒ 旧文档再也不会发 `ready`、
+   * 宿主也不会回放，于是「宿主记 A 会话、页面还停在旧内容」，新轮**送达却不上屏**
+   * （真机：回复已落盘 `complete`，面板纹丝不动，整窗 Reload 才补出来）。
+   * 每次装配带 `Date.now()` ⇒ 每次装配必得一份新文档，新文档必发 `ready`，握手走回放。 */
+  private render(): void {
     if (!this._view) return;
     const scriptUri = this._view.webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'scripts', 'chatView.js'),
@@ -2184,8 +2190,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 侧栏恒自助：form 是挂载常量（托管走独立编辑器页，见 HOSTED-UI-SEAT-DECOUPLE-1），
     // 不再随运行时切换。buildHtml 的 form 参数保留给托管页复用同一骨架。
     const cspSource = this._view.webview.cspSource;
-    const stamp = reload ? Date.now() : undefined;
-    this._view.webview.html = buildChatHtml(scriptUri, cspSource, 'self', stamp);
+    this._view.webview.html = buildChatHtml(scriptUri, cspSource, 'self', Date.now());
   }
 
   /**
@@ -2205,9 +2210,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         (reason) => {
           // 自愈是**已发生的事实**，必须落盘（控制台易失，真机上 devtools 时好时坏）
           this._selfCheck.noteRepair(reason);
-          // 唯一动作 = 换一份**内容不同**的文档（`render(true)` 烙时间戳）。旧实现的第二道
-          // 「官方 Reload Webviews」内部命令真机实测同样没换文档，且失败被 `.then` 吞掉，已撤。
-          this.render(true);
+          // 唯一动作 = 换一份**内容不同**的文档（`render()` 恒烙时间戳，见其注释）。旧实现的
+          // 第二道「官方 Reload Webviews」内部命令真机实测同样没换文档，且失败被 `.then` 吞掉，已撤。
+          this.render();
         },
         (m, a) => l10n.t(m, a),
       );

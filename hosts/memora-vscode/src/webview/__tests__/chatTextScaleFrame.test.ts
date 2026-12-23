@@ -9,6 +9,7 @@
  */
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { buildHtml } from '../panels/chatPanelHtml.js';
 import { buildChatHtml } from '../panels/chatHtmlFrame.js';
 
@@ -62,5 +63,40 @@ describe('面板 wrapper：读配置 → 传骨架（两入口同源）', () => 
   it('配置非法值回退 normal（wrapper 与消息面共用同一归一化）', () => {
     scaleState.value = 'huge';
     expect(buildChatHtml(fakeUri, csp, 'self')).not.toMatch(/<body[^>]*data-text-scale/);
+  });
+});
+
+/**
+ * 装配身份戳（`STALE-DOC-AFTER-HOST-RESTART-1`）
+ *
+ * 判据只有一条：**带不同的戳 ⇒ 产出不同的文档串**。VS Code 对同一串 html 的重复赋值
+ * 不重置文档，故「串不同」是「换了一份文档」的唯一充分条件（真机两处实测见 chatHtmlFrame 注释）。
+ */
+describe('装配身份戳：不同戳必须产出不同文档', () => {
+  it('带戳 ⇒ 烙注释；两个戳产出的串互不相同（去掉注释后正文一致）', () => {
+    const a = buildChatHtml(fakeUri, csp, 'self', 1_000);
+    const b = buildChatHtml(fakeUri, csp, 'self', 2_000);
+    expect(a).toContain('<!-- memora-rebuild:1000 -->');
+    expect(b).toContain('<!-- memora-rebuild:2000 -->');
+    expect(a).not.toBe(b);
+    expect(a.replace('<!-- memora-rebuild:1000 -->', '')).toBe(
+      b.replace('<!-- memora-rebuild:2000 -->', ''),
+    );
+  });
+
+  it('不带戳 ⇒ 与既往逐字等价（托管页那条路不受影响）', () => {
+    expect(buildChatHtml(fakeUri, csp, 'assistant')).not.toContain('memora-rebuild:');
+  });
+
+  /**
+   * 面板侧这一半也要锁住：`chatPanel.render()` 必须**恒**传 `Date.now()` 作戳。
+   * 为什么用源码扫描而不是实例断言：`render()` 是私有方法，构造一个真面板要拖起整个宿主面
+   * （Agent 装配 / Provider），为一条「装配纪律」建那么重的夹具，成本与收益不成比例；
+   * 而把「render 的调用形态」写死成字符串，改动一旦退回 `render(reload)` 的旧形态就真红。
+   */
+  it('面板装配入口恒带戳（源码级约束，防退回「首帧不烙」）', () => {
+    const panelSource = readFileSync(new URL('../panels/chatPanel.ts', import.meta.url), 'utf8');
+    expect(panelSource).toContain("buildChatHtml(scriptUri, cspSource, 'self', Date.now())");
+    expect(panelSource).not.toContain('const stamp = reload ? Date.now() : undefined');
   });
 });

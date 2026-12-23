@@ -11,11 +11,16 @@ import type { UiForm } from '../../shared/protocol.js';
 import { readChatTextScale } from '../../extension/host/chatTextScaleConfig.js';
 
 /**
- * @param reloadStamp 自愈重建用：带上它才烙一枚时间戳注释，使这次构建产出的**文档内容不同**。
- *   VS Code 对**同一串** html 的重复赋值不重置文档 —— 真机 2026-12-23 实测：45 秒受控阻塞档
- *   自愈已触发（`panel_repair` 落盘），但页面自报 `report.timeOrigin` 与阻塞前完全一致，
- *   即「文档没换」。内容不同的串才等于换了一份文档，故重建必须带戳。
- *   （首帧照常不烙：正常解析期只需一份文档，烙了会让「同一面板的两次首帧」也被判成两次换文档。）
+ * @param reloadStamp 装配身份戳：带上它才烙一枚时间戳注释，使这次构建产出的**文档内容不同**。
+ *   VS Code 对**同一串** html 的重复赋值不重置文档 —— 真机 2026-12-23 两处实测：
+ *   ① 45 秒受控阻塞档，自愈已触发（`panel_repair` 落盘），但页面自报 `report.timeOrigin`
+ *     与阻塞前完全一致，即「文档没换」；
+ *   ② 扩展宿主重启后 `resolveWebviewView` 重跑，若产出的串与旧文档一模一样，旧文档被保留 ⇒
+ *     它再也不会发 `ready`、宿主也不会回放，宿主与页面各记一条会话，新轮**送达却不上屏**
+ *     （`STALE-DOC-AFTER-HOST-RESTART-1`）。
+ *   因此**侧栏每次装配都必须带戳**（`chatPanel.render()` 恒传 `Date.now()`）：每次装配
+ *   ⇒ 一份新文档 ⇒ 一次新 `ready` ⇒ 一次回放握手。不带戳只留给托管页（编辑器页自有一套
+ *   就绪时序，尚未按同一判据验证过，不在此处顺带改）。
  */
 export function buildChatHtml(
   scriptUri: vscode.Uri,
