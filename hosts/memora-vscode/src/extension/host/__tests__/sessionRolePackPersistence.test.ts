@@ -506,6 +506,48 @@ describe('助手会话角色包纠正的可见告知', () => {
     expect(store.ensureSeatRolePack(assistantId)).toBeUndefined();
   });
 
+  it('冷启动读入非法包（没有任何一次写携带过它）⇒ 显示期纠正也要交出原值', () => {
+    // 真机 2026-12-23 的漏法：盘上被外部写成非法值 → 冷启动直接读进内存 → 显示该会话时
+    // `ensureSeatRolePack` **自己**把值改成固定包（写点收到的是合法值）⇒ 写点没有「非法值」
+    // 可留痕 ⇒ 提示素材恒空、界面零提示。判据必须落在「纠正的人自己留痕」。
+    const projectPath = makeTempDir('memora-assistant-pack-cold-');
+    const roundStore = new WorkspaceRoundStore(projectPath);
+    roundStore.load();
+    const store = new WorkspaceSessionStore(projectPath, roundStore);
+    store.load();
+    const assistantId = '2026-12-22-sassistant-cold';
+    store.createSession({
+      sessionId: assistantId,
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      messageCount: 0,
+    });
+    // 外部把手改（等价于旧版本/另一窗口写坏了盘，绕过写点）
+    const sessionFile = join(
+      resolveProjectDataDir(projectPath),
+      'sessions',
+      `${encodeURIComponent(assistantId)}.json`,
+    );
+    const raw = JSON.parse(readFileSync(sessionFile, 'utf-8')) as {
+      meta: { activeRolePackName?: string };
+    };
+    raw.meta.activeRolePackName = '共鸣小说家';
+    writeFileSync(sessionFile, JSON.stringify(raw), 'utf-8');
+
+    const roundStore2 = new WorkspaceRoundStore(projectPath);
+    roundStore2.load();
+    const cold = new WorkspaceSessionStore(projectPath, roundStore2);
+    cold.load();
+    cold.setSeatRolePackPin({ resolveSessionId: () => assistantId, packName: 'memora宝' });
+
+    const asked = cold.ensureSeatRolePack(assistantId);
+    expect(asked, '显示期纠正跑了却没交出原值 ⇒ 用户永远看不到那句话').toBe('共鸣小说家');
+    // 盘上当场改回（不是只改内存）
+    const after = JSON.parse(readFileSync(sessionFile, 'utf-8')) as {
+      meta: { activeRolePackName?: string };
+    };
+    expect(after.meta.activeRolePackName).toBe('memora宝');
+  });
+
   it('非席位会话不受影响：各自保留自己的包（不变式不能顺手改别人）', async () => {
     const projectPath = makeTempDir('memora-assistant-pack-scope-');
     const configDir = join(projectPath, 'config');
@@ -546,19 +588,27 @@ describe('助手会话角色包纠正的可见告知', () => {
       /^\s*resolveSessionId: \(\) => sessionModes\.listManagedSessionIds\(\)\[0\],/m,
     );
     expect(extensionSrc).toMatch(/^\s*packName: ASSISTANT_ROLE_PACK,/m);
-    // ② 显示时纠正 + 说明：必须在 replay 入口（此刻视图已绑定，提示不会被会话路由丢掉）
-    //    取原值 / 产文案 / 投递合成一口（`postSeatRolePackResetNotice`），拆开就有一处会忘清
-    expect(panelSrc).toMatch(
-      /^\s*postSeatRolePackResetNotice\(this\.sessionStore, sessionId, this\._replayDeps\.post\);/m,
-    );
+    // ② 显示时纠正 + 说明：面板只调一口「取纠正 → 回放 → 提示」，次序由那个 helper 固化
+    //    （提示必须晚于回放：回放首行 resetChatView 会整屏复位，先投的 info 条会被抹掉——
+    //    真机 2026-12-23 连拍未见提示、盘上却已纠正）
+    expect(panelSrc).toMatch(/^\s*return replaySessionThenNotice\(\{/m);
+    expect(panelSrc).not.toMatch(/postSeatRolePackResetNotice/);
     //    提示生成器自己也不许再被面板直接调用（否则「取走即清」会被绕开，每开一次弹一条）
     expect(panelSrc).not.toMatch(/assistantRolePackResetNotice\(resetAsked/);
+    const beanSrc = readFileSync(
+      join(__dirname, '..', '..', '..', 'webview', 'helpers', 'seatPackReplay.ts'),
+      'utf8',
+    );
+    expect(beanSrc).toMatch(/const reset = deps\.takeNotice\?\.\(\);/);
+    // 次序守卫：回放先于投递（源码顺序即运行顺序，这里守的就是它）
+    expect(beanSrc.indexOf('deps.replay()')).toBeLessThan(beanSrc.indexOf('deps.post('));
     const packSrc = readFileSync(
       join(HOST_ROOT, 'src', 'extension', 'host', 'sessionRolePack.ts'),
       'utf8',
     );
     expect(packSrc).toMatch(/^\s*const asked = store\.ensureSeatRolePack\?\.\(sessionId\);/m);
-    expect(packSrc).toMatch(/^\s*if \(notice\) post\(sessionId, notice\);/m);
+    // 反证：占位的「一步到位投递口」不许留在模块里（两套入口 = 有人会绕开次序守卫）
+    expect(packSrc).not.toMatch(/export function postSeatRolePackResetNotice/);
     // ③ 反证：装配函数里**不许**再出现装配期矫正（缓存命中的支路正是它的缺口）
     expect(panelSrc).not.toMatch(/ensureAssistantRolePack/);
   });

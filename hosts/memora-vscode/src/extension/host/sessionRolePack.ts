@@ -75,29 +75,34 @@ export function readSessionRolePackName(
   return normalizeRolePackName(store.getSessionMeta(sessionId)?.activeRolePackName);
 }
 
+/** 一次「被写点纠正」的事实：原值 + 该说的那句话（同一个判据的两个产出，不许分家） */
+export interface SeatRolePackReset {
+  /** 用户原本选的包名（纠正后盘上已读不到，故必须当场取走） */
+  asked: string;
+  /** 要投给该会话视图的 info 级提示 */
+  notice: ExtensionToWebviewMessage;
+}
+
 /**
- * 显示某会话时把「被写入点纠正掉的角色包」说出来（一次调用做完三件事）
+ * 就地纠正某会话的角色包，并取出「被纠正掉的原值 + 提示」（取走即清）
  *
- * 判据不在这里：纠正由会话存储的席位不变式做（`WorkspaceSessionStore.ensureSeatRolePack`），
- * 本函数只负责「取走原值 → 产文案 → 投递」。合成一口的理由与提示文案同源：
- * 取走即清（`ensureSeatRolePack` 的语义），拆成两处就会有一处忘了清 ⇒ 每次回放都弹。
+ * 为什么与投递分开：**投递时机是消费方的事**（面板要在回放之后投，否则整屏重建会把提示
+ * 抹掉），而「纠正 + 取原值」必须紧贴显示动作发生一次。合成一个 `post` 入口会在「取到的
+ * 提示该什么时候投」上偷偷替调用方做决定（真机 2026-12-23：先投的提示被回放重建抹掉）。
  *
- * @param store 会话存储（需要 `ensureSeatRolePack` 这一窄口）
+ * @param store 会话存储（需要 `ensureSeatRolePack` 这一窄口；缺席 = 无席位能力，零打扰）
  * @param sessionId 正在显示的会话
- * @param post 按会话投递（视图已在回放期绑定，提示不会被路由丢掉）
+ * @returns 纠正事实；未发生纠正（或该宿主无席位能力 / 原值本就是固定包）返回 undefined
  */
-export function postSeatRolePackResetNotice(
-  // 可选：**缺席 = 该宿主没有席位能力**（未注入 `setSeatRolePackPin` 的面板替身 / 无助手席位的工作区）
-  // ⇒ 无事可做，不是错误。写入点的不变式仍在存储里，与本函数的在场与否无关。
+export function takeSeatRolePackResetNotice(
   store: { ensureSeatRolePack?: (sessionId: string) => string | undefined },
   sessionId: string,
-  post: (sessionId: string, msg: ExtensionToWebviewMessage) => void,
-): void {
+): SeatRolePackReset | undefined {
   const asked = store.ensureSeatRolePack?.(sessionId);
-  if (asked === undefined) return;
+  if (asked === undefined) return undefined;
   // 包名真源 = 共享常量（席位策略归宿主）；文案生成器仍按入参工作，不硬编码第二份
   const notice = assistantRolePackResetNotice(asked, ASSISTANT_ROLE_PACK);
-  if (notice) post(sessionId, notice);
+  return notice ? { asked, notice } : undefined;
 }
 
 /**

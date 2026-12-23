@@ -846,15 +846,22 @@ export class WorkspaceSessionStore implements ISessionStore {
     // 补写都经它），故在这里压一次 = 没有任何调用点能把非法值写进内存或盘上。
     const pin = this.pinnedSeatRolePack(sessionId);
     if (pin && normalizeRolePackName(merged.activeRolePackName) !== pin) {
-      if (!this.seatRolePackCorrections.has(sessionId)) {
-        this.seatRolePackCorrections.set(
-          sessionId,
-          normalizeRolePackName(merged.activeRolePackName) ?? '',
-        );
-      }
+      this.noteSeatRolePackRejection(sessionId, merged.activeRolePackName);
       merged.activeRolePackName = pin;
     }
     return merged;
+  }
+
+  /**
+   * 记下「这个席位会话的角色包被拒过的原值」（同一会话只留第一次，取走即清）
+   *
+   * 为什么留痕点必须与强制点同一处：**两个会强制**的入口（写入点合并、显示期就地纠正）
+   * 都要能被用户看见。真机 2026-12-23 实测的漏法就是「纠正跑了、话没说」——`ensureSeatRolePack`
+   * 自己把值改成固定包（传入的是**合法值**），写入点因此没有「非法值」可留痕，提示素材恒空。
+   */
+  private noteSeatRolePackRejection(sessionId: string, rejected: string | undefined): void {
+    if (this.seatRolePackCorrections.has(sessionId)) return;
+    this.seatRolePackCorrections.set(sessionId, normalizeRolePackName(rejected) ?? '');
   }
 
   /**
@@ -888,7 +895,9 @@ export class WorkspaceSessionStore implements ISessionStore {
     const pin = this.pinnedSeatRolePack(sessionId);
     const meta = this.metas.get(sessionId);
     if (pin && meta && normalizeRolePackName(meta.activeRolePackName) !== pin) {
-      // 经唯一写点写入：写入点自己会用同一个判据纠正并留痕，这里不另算一遍「是否合法」
+      // 先留痕（原值当场就看不见了）再写：写入点自己也会强制，但它这轮收到的是**合法值**，
+      // 它那边没有「非法值」可留痕 —— 漏掉这一句就是真机 2026-12-23 的「盘上改了、界面不说话」。
+      this.noteSeatRolePackRejection(sessionId, meta.activeRolePackName);
       this.updateSessionMeta(sessionId, { activeRolePackName: pin });
     }
     const asked = this.seatRolePackCorrections.get(sessionId);

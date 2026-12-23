@@ -164,10 +164,11 @@ import { flowError } from '../../extension/host/windowNotices.js';
 import {
   readSessionRolePackName,
   sessionRolePackFallbackNotice,
-  // 助手席位纠正的「取走原值 → 产文案 → 按会话投递」合成一口（判据下沉到会话存储写入点
-  // `setSeatRolePackPin`；本文件只负责「显示该会话时说一句」——ASSISTANT-PACK-SILENT-RESET-1）
-  postSeatRolePackResetNotice,
+  // 席位角色包纠正的取数口：就地纠正 + 取走「原值 + 那句话」（判据在会话存储写点不变式里）
+  takeSeatRolePackResetNotice,
 } from '../../extension/host/sessionRolePack.js'; // 角色包回落判据 / 文案单点
+// 助手席位的「纠正事实 → 回放 → 提示」次序（次序即判据，提示晚于整屏重建才看得见）
+import { replaySessionThenNotice } from '../helpers/seatPackReplay.js';
 // 用户级「新建会话默认角色包」的单点读口（配置键只在那里被读取；装配链禁止引用）
 import { resolveDraftRolePackName } from '../../extension/host/rolePackDefault.js';
 // 新建会话角色决策（显式选择 > 全局默认 > 兜底包；校验真源 = 角色包目录编目，见模块头）
@@ -387,10 +388,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   /** 右键「添加到对话」引用缓冲：对话视图未就绪时暂存，ready 后补发（与 _pendingPrefill 同构） */
   private _pendingRefs?: ChatRef[];
   /** 面板自检编排（指令编号 / 下发 / 落盘口径全在 helpers/panelSelfCheckOps） */
-  private readonly _selfCheck = createPanelSelfCheckOps({
-    postPrimary: (msg) => this._views.postPrimary(msg, this._view?.webview),
-    hasView: () => Boolean(this._view),
-  });
+  // 自检编排只吃两个读口：面板视图 + 广播器本身（「主视图已解析」由视图判据给出，不另存布尔）
+  private readonly _selfCheck = createPanelSelfCheckOps(() => this._view, this._views);
   /** 自检指令下发（`Memora: 面板自检` 命令的唯一执行面；返回「发没发出」） */
   readonly runPanelSelfCheck = this._selfCheck.run;
   /** 驱动权 / 用户接管读盘判据共用的延迟读口（避开字段初始化顺序，两判据同源不分叉） */
@@ -2173,8 +2172,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 读取失败不阻塞面板展示（SSOT 不藏错，避免「历史空白」静默吞因）。
    */
   /** 仅渲染 HTML 骨架（历史/Provider 在 webview 就绪后经 replaySession 回放）；
-   *  脚本由外部 chatView.js 提供（经 asWebviewUri 引用） */
-  private render(): void {
+   *  脚本由外部 chatView.js 提供（经 asWebviewUri 引用）
+   *  @param reload true = 自愈重建：换一份**内容不同**的文档（同一串 html 重复赋值不重置文档） */
+  private render(reload = false): void {
     if (!this._view) return;
     const scriptUri = this._view.webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'scripts', 'chatView.js'),
@@ -2184,7 +2184,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 与 webview 文档自身 origin 不同，'self' 无法匹配 → 脚本被 CSP 拦截（历史加载/回放失效根因）
     // 侧栏恒自助：form 是挂载常量（托管走独立编辑器页，见 HOSTED-UI-SEAT-DECOUPLE-1），
     // 不再随运行时切换。buildHtml 的 form 参数保留给托管页复用同一骨架。
-    this._view.webview.html = buildChatHtml(scriptUri, this._view.webview.cspSource, 'self');
+    const cspSource = this._view.webview.cspSource;
+    const stamp = reload ? Date.now() : undefined;
+    this._view.webview.html = buildChatHtml(scriptUri, cspSource, 'self', stamp);
   }
 
   /**
@@ -2202,15 +2204,11 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         this._views,
         this._view,
         (reason) => {
-          // 自愈是**已发生的事实**，必须落盘（控制台易失，且真机上 devtools 是时好时坏的通道）
+          // 自愈是**已发生的事实**，必须落盘（控制台易失，真机上 devtools 时好时坏）
           this._selfCheck.noteRepair(reason);
-          // 两道动作都要：`render()` 换 HTML 骨架（活视图当场生效）；再走 VS Code 官方的
-          // `Developer: Reload Webviews` 同一路径——真机 2026-12-22 亲见：脚本挂起的帧会吞掉
-          // 宿主侧的 html 赋值（文档不换、时间戳不动），而这条命令走的是视图级重载。
-          this.render();
-          void vscode.commands
-            .executeCommand('workbench.action.webview.reloadWebviewAction')
-            .then(undefined, () => undefined);
+          // 唯一动作 = 换一份**内容不同**的文档（`render(true)` 烙时间戳）。旧实现的第二道
+          // 「官方 Reload Webviews」内部命令真机实测同样没换文档，且失败被 `.then` 吞掉，已撤。
+          this.render(true);
         },
         (m, a) => l10n.t(m, a),
       );
@@ -2390,10 +2388,15 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 不拿侧栏投影冒充（否则助手窗顶着工作会话的角色名，是另一种谎报）。
    */
   private replaySessionFor(sessionId: string, roundId?: string, text?: string): boolean {
-    // 助手席位角色包：显示即就地纠正（写点不变式保证盘上恒为固定包，这里只负责「不用等
-    // 下一次写」），并把被纠正掉的原值说出来——此处在视图已绑定之后，提示不会再被路由丢掉。
-    postSeatRolePackResetNotice(this.sessionStore, sessionId, this._replayDeps.post);
-    return replaySessionInto(this._replayDeps, sessionId, roundId, text);
+    // 纠正已在存储写入点完成（盘上恒为固定包），这里只负责「显示即说出来」；提示**必须晚于
+    // 回放**——回放首行 `resetChatView` 会整屏复位，先投的 info 条会被这次重建抹掉。
+    return replaySessionThenNotice({
+      takeNotice: () => takeSeatRolePackResetNotice(this.sessionStore, sessionId),
+      sessionId,
+      replay: () => replaySessionInto(this._replayDeps, sessionId, roundId, text),
+      post: this._replayDeps.post,
+      audit: (detail) => this._selfCheck.noteSeatPackReset(detail),
+    });
   }
 
   /** 润色固定使用发起会话的 Agent 与回执通道，不在 await 后改读侧栏当前会话。 */
