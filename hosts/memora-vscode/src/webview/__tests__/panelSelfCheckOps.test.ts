@@ -70,6 +70,50 @@ function reportOf(seq: number): {
   };
 }
 
+describe('panelSelfCheckOps —— 装配戳与握手留痕（`STALE-DOC-AFTER-HOST-RESTART-1`）', () => {
+  beforeEach(() => {
+    auditPanelMock.mockClear();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stamp 返回的戳与落盘载荷是同一个值（日志里的戳就是烙进 html 的那个）', () => {
+    vi.setSystemTime(1_700_000_000_123);
+    const ops = createPanelSelfCheckOps(() => undefined, makePoster());
+
+    const stamp = ops.stamp();
+
+    expect(stamp).toBe(1_700_000_000_123);
+    const assemblies = eventsOf('webview_assembly') as { stamp: number }[];
+    expect(assemblies).toHaveLength(1);
+    expect(assemblies[0]?.stamp).toBe(stamp);
+  });
+
+  it('noteReady 只落一行握手（不附带任何文档身份：页面自述不了它拿的是哪份）', () => {
+    const ops = createPanelSelfCheckOps(() => undefined, makePoster());
+
+    ops.noteReady();
+
+    const readies = eventsOf('webview_ready') as { at: number }[];
+    expect(readies).toHaveLength(1);
+    expect(Object.keys(readies[0] ?? {})).toEqual(['at']);
+    expect(typeof readies[0]?.at).toBe('number');
+  });
+
+  it('未解析视图也照记：装配/握手是「发生过的事实」，与能不能投递无关', () => {
+    const ops = createPanelSelfCheckOps(() => undefined, makePoster());
+
+    ops.stamp();
+    ops.noteReady();
+
+    expect(eventsOf('webview_assembly')).toHaveLength(1);
+    expect(eventsOf('webview_ready')).toHaveLength(1);
+  });
+});
+
 describe('panelSelfCheckOps —— 没收到 report 也要落盘', () => {
   beforeEach(() => {
     auditPanelMock.mockClear();

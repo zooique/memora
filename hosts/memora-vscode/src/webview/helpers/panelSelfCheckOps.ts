@@ -44,6 +44,22 @@ export interface PanelSelfCheckOps {
   /** 自愈动作留痕（判据在存活状态机，这里只记「发生了、是哪一档证据」） */
   noteRepair: (reason: string) => void;
   /**
+   * 给本次装配烙身份戳并留痕（`STALE-DOC-AFTER-HOST-RESTART-1` 的可观测面）
+   *
+   * @returns 本次装配的时间戳（调用方必须把它烙进 html，否则日志与文档对不上号）
+   *
+   * 只记「装配过一次、戳是多少」，不判文档换没换——那要看随后有没有 `webview_ready` 行。
+   * 单看这一行**不能**证明页面活着；两行成对才有意义。
+   */
+  stamp: () => number;
+  /**
+   * 页面握手留痕（每次 `ready` 一行）
+   *
+   * 为什么必须落盘：旧文档活过宿主重启时，页面**再也不发** `ready`——这条正是缺陷的唯一指纹。
+   * 不记它，就只能靠人肉盯面板有没有刷新（真机两次都是这么发现的，代价是半轮取证）。
+   */
+  noteReady: () => void;
+  /**
    * 席位角色包被纠正的留痕（`ASSISTANT-PACK-SILENT-RESET-1`）
    *
    * 与自愈同一条理由：纠正本身是**已发生的事实**，「用户没看见这句话」不该只留在内存里。
@@ -116,6 +132,14 @@ export function createPanelSelfCheckOps(
     },
     noteRepair(reason) {
       auditPanel('panel_repair', { reason });
+    },
+    stamp() {
+      const stamp = Date.now();
+      auditPanel('webview_assembly', { stamp });
+      return stamp;
+    },
+    noteReady() {
+      auditPanel('webview_ready', { at: Date.now() });
     },
     noteSeatPackReset(detail) {
       auditPanel('seat_pack_reset', detail);

@@ -2190,7 +2190,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     // 侧栏恒自助：form 是挂载常量（托管走独立编辑器页，见 HOSTED-UI-SEAT-DECOUPLE-1），
     // 不再随运行时切换。buildHtml 的 form 参数保留给托管页复用同一骨架。
     const cspSource = this._view.webview.cspSource;
-    this._view.webview.html = buildChatHtml(scriptUri, cspSource, 'self', Date.now());
+    // 身份戳由 `_selfCheck.stamp()` 现取现烙（它顺手写一行 `webview_assembly`）：戳必须与日志同一个值，
+    // 否则「装配了哪份文档」与「哪次装配没等到 ready」对不上号。
+    this._view.webview.html = buildChatHtml(scriptUri, cspSource, 'self', this._selfCheck.stamp());
   }
 
   /**
@@ -2200,6 +2202,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
    * 回放通道（否则与 _viewEpoch 折叠重建回放产生双重复放）。
    */
   private async handleWebviewReady(): Promise<void> {
+    // ⓪⁻ ready 先落一行（`STALE-DOC-AFTER-HOST-RESTART-1`）：与 `webview_assembly` 按序配对，
+    //    「装配了却没有 ready」就是旧文档没换的指纹——这条以前只能靠人肉盯面板。
+    this._selfCheck.noteReady();
     // ⓪ 下行存活探针开工（WEBVIEW-RENDER-STALL-1）：脚本就绪才有回音，故挂在这里；每次就绪都
     //    复位，重建后的新脚本重新计时，不吃上一个文档的旧账。判据与「已自动重载」说明的补发
     //    全在广播器，本面板只交代「怎么重建文档」「说明写什么」两件事。

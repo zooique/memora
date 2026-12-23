@@ -94,9 +94,17 @@ describe('装配身份戳：不同戳必须产出不同文档', () => {
    * （Agent 装配 / Provider），为一条「装配纪律」建那么重的夹具，成本与收益不成比例；
    * 而把「render 的调用形态」写死成字符串，改动一旦退回 `render(reload)` 的旧形态就真红。
    */
-  it('面板装配入口恒带戳（源码级约束，防退回「首帧不烙」）', () => {
+  it('面板装配入口恒带戳（源码级约束，防退回「首帧不烙」/「戳与日志不同值」）', () => {
     const panelSource = readFileSync(new URL('../panels/chatPanel.ts', import.meta.url), 'utf8');
-    expect(panelSource).toContain("buildChatHtml(scriptUri, cspSource, 'self', Date.now())");
+    // 正常路径：戳由 `_selfCheck.stamp()` 现取现烙——它顺手写一行 `webview_assembly`，
+    // 与 html 里那枚注释必须是同一个数，否则「装配了哪份文档」与「哪次装配没等到 ready」对不上。
+    expect(panelSource).toContain(
+      "buildChatHtml(scriptUri, cspSource, 'self', this._selfCheck.stamp())",
+    );
+    // 反例（两条都真出现过）：只给自愈烙戳 / 在这里就地 `Date.now()`（日志拿不到这个值）。
     expect(panelSource).not.toContain('const stamp = reload ? Date.now() : undefined');
+    expect(panelSource).not.toContain("buildChatHtml(scriptUri, cspSource, 'self', Date.now())");
+    // 就绪入口必须留一行握手（否则「装配了却没有 ready」这条判据无从判）。
+    expect(panelSource).toContain('this._selfCheck.noteReady();');
   });
 });
