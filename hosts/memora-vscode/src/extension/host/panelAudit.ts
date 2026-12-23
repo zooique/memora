@@ -25,10 +25,12 @@ let auditLog: RemoteAuditLog | undefined;
  * 初始化面板审计（激活期单点调用）
  *
  * @param globalStorageDir `context.globalStorageUri.fsPath`（与远程桥同一落盘目录）
- * @param log 写失败/超时的落点（激活期接 `memoraOutput`）：**必须给**，否则「没落盘」在
- *   `RemoteAuditLog` 里只进默认 noop，外部仍然看不见——2026-12-23 真机取证就卡在这
+ * @param log 写失败/超时的落点（激活期接 `memoraOutput`）：**必填**，不是「建议给」。缺它会
+ *   退进 `RemoteAuditLog` 的默认 noop，外部看不见任何失败——2026-12-23 真机取证就卡在这
+ *   （「写了」与「没写」完全同形）。这一位原本是可选形参，注释里写着「必须给」：注释不是判据，
+ *   类型才是。故改成必填，省略即编译失败。
  */
-export function initPanelAudit(globalStorageDir: string, log?: (message: string) => void): void {
+export function initPanelAudit(globalStorageDir: string, log: (message: string) => void): void {
   auditLog = new RemoteAuditLog(createAuditSink(globalStorageDir), undefined, log);
 }
 

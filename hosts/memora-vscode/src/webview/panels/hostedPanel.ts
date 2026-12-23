@@ -128,7 +128,14 @@ export class MemoraHostedPanel {
       vscode.Uri.joinPath(this._extensionUri, 'dist', 'webview', 'scripts', 'chatView.js'),
     );
     // 与侧栏唯一差异：form='assistant'（样式 / 文案 / 气泡取景全由这一常量驱动）
-    panel.webview.html = buildChatHtml(scriptUri, panel.webview.cspSource, 'assistant');
+    // 第二处差异是身份：托管页**点名叫它不带戳**（没有 serializer ⇒ 宿主重启后旧 WebviewPanel
+    // 无法还原成同一只文档，reveal 必是新文档、必发 ready；见 `ChatHtmlIdentity` 注释）。
+    panel.webview.html = buildChatHtml(
+      scriptUri,
+      panel.webview.cspSource,
+      'assistant',
+      'hosted-static',
+    );
 
     panel.webview.onDidReceiveMessage((message: WebviewToExtensionMessage) => {
       if (this._panel !== panel) return;
