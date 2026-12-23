@@ -51,3 +51,41 @@ export async function confirmModal(options: ConfirmModalOptions): Promise<boolea
   // 单向判据：严格等于确认文案才为 true（undefined / '取消' / 其它字符串均 false）
   return resolved === options.confirmLabel;
 }
+
+/** 模态二选一框入参（两个动作项；取消仍是系统自带的 Cancel，没有取消参数位） */
+export interface ChoiceModalOptions {
+  /** 主行文案：一句话说明这次选择是什么 */
+  message: string;
+  /** 主动作按钮文案（返回 'primary'） */
+  primaryLabel: string;
+  /** 次动作按钮文案（返回 'secondary'） */
+  secondaryLabel: string;
+  /** 附加行，透传 VS Code 原生 `MessageOptions.detail`；缺省则不带该键 */
+  detail?: string;
+}
+
+/**
+ * 弹出一个「两个动作项」的模态框（用于必须让用户在两个非取消动作里显式选一个的场景）
+ *
+ * 取消仍由 VS Code 自带 Cancel（Esc / 关闭 X）承担——与 {@link confirmModal} 同一红线：
+ * 只传动作项、不传取消项，否则必现双取消。返回 null = 用户未选择（取消 / 关闭），
+ * 调用方须把 null 当「未决定」处理，不得当默认动作（例如不得静默改行为）。
+ *
+ * @param options 文案与两个动作按钮名
+ * @returns 'primary' = 点了主项；'secondary' = 点了次项；null = 取消 / 关闭 / 其它
+ */
+export async function choiceModal(
+  options: ChoiceModalOptions,
+): Promise<'primary' | 'secondary' | null> {
+  const modalOptions = options.detail ? { modal: true, detail: options.detail } : { modal: true };
+  const resolved = await vscode.window.showInformationMessage(
+    options.message,
+    modalOptions,
+    // 只传两个动作项：系统自带 Cancel 自动追加
+    options.primaryLabel,
+    options.secondaryLabel,
+  );
+  if (resolved === options.primaryLabel) return 'primary';
+  if (resolved === options.secondaryLabel) return 'secondary';
+  return null;
+}

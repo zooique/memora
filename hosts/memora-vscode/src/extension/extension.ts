@@ -27,6 +27,8 @@ import { ensureProjectDataDir } from './host/projectDataMigration.js';
 import { WorkspaceSessionStore } from './host/sessionStore.js';
 import { SessionModeStore } from './host/sessionModeStore.js';
 import { readSessionRolePackName } from './host/sessionRolePack.js';
+import { readMounts } from './host/mounts.js';
+import { promptMcpMountMigration } from './host/mcpMountMigrationPrompt.js';
 // 托管发送者名（单一真源 = shared/constants 的 HOSTED_SENDER_NAME：授权叫醒与装配共用）
 import { HOSTED_SENDER_NAME } from '../shared/constants.js';
 // 会话标题口径（与历史列表 / 标题条同一回落链：工作台不另写一套）
@@ -392,6 +394,8 @@ function buildAssembleOptions(projectPath: string, deps: AssemblyDeps): Assemble
     scriptNodePath: scriptNodePath || undefined,
     // MCP server（用户级设置；装配末尾接入并注册工具，失败只影响该 server）
     mcpServers: readMcpServers(),
+    // 挂载表全量记录（S1a · 用户级 globalState；装配期按当前激活角色包解析，见 host/mounts.ts）
+    mounts: readMounts(deps.globalState),
     // MCP 工具免确认 allowlist（同名寻址键，按原名；空 = 全部逐次确认）
     mcpToolAllowlist: readMcpToolAllowlist(),
     extensionVersion: extensionVersion || undefined,
@@ -1489,6 +1493,9 @@ export function activate(context: vscode.ExtensionContext): void {
   //   - 新建会话「＋」/ 历史记录（模态浮层）/ 改名笔 均由 webview 内按钮触发（W→E 消息）
   // 故 memora.clearChat / memora.switchSession 两命令不注册（「清空对话」由「删除会话记录」
   // 覆盖，会话切换走标题条按钮 + 历史浮层）。
+
+  // MCP 挂载一次性迁移（S1a）：首次启动弹一次二选一（不阻塞激活；未选择下次启动再问）
+  void promptMcpMountMigration(context.globalState, sessionStore, memoraOutput);
 }
 
 /**

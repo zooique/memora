@@ -21,6 +21,8 @@ import {
   getSessionDisplayName,
   setLogger,
   resolveContextWindow,
+  // 挂载解析（S1a · 内核唯一解析点）：记录 → 该角色可见的池内物件引用
+  resolveMounts,
 } from '@zooique/memora';
 import type {
   ISessionStore,
@@ -33,6 +35,7 @@ import type {
   ArchiveMode,
   ImageResolver,
   ImageReadPort,
+  MountRecord,
 } from '@zooique/memora';
 import type { ILogger } from '@zooique/memora';
 import type { CustomSearchEngineConfig } from '../../shared/protocol.js';
@@ -369,6 +372,16 @@ export interface AssembleOptions {
    */
   mcpServers?: readonly McpServerConfig[];
   /**
+   * 挂载表全量记录（S1a · 用户级 globalState `memora.mounts`，宿主装配期读入）
+   *
+   * 装配期按**当前激活角色包**（meta.name）调内核 `resolveMounts` 解析一次：
+   *   - 技能面：有显式 skill 记录 ⇒ 注入 `skillMounts` 收窄（只约束用户级池内技能）；
+   *     无记录 ⇒ 不注入（默认全挂 = 现状等价）；
+   *   - 工具面：server 名交给 MCP runtime 在注册期展开成工具名（内核不认识 MCP）。
+   * 缺省/空数组 = 全部 MCP server 未挂载、技能默认全挂。
+   */
+  mounts?: readonly MountRecord[];
+  /**
    * MCP 工具免确认 allowlist 原值（用户级设置 memora.mcpToolAllowlist）
    *
    * 键格式 `mcp__<服务器名>__<工具名>`，按**原名**寻址（非清洗后的显示名）；
@@ -525,6 +538,7 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
     archiveMode,
     autoStartGc,
     mcpServers,
+    mounts,
     mcpToolAllowlist,
     extensionVersion,
     imageResolver,
@@ -881,6 +895,24 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
   // 「声明 ≠ 授权」（§8.9 R1：批准记录的唯一生产者入口在此 + 配置变更监听）。
   syncPackToolApprovals(agent);
 
+  // 6.3 挂载解析（S1a · 一次解析 → 工具面 / 技能面 / MCP 展开消费同一份注入清单）
+  //
+  // 按**当前激活角色包**（meta.name；未激活时由内核单链落兜底包）解析挂载表：
+  //   - 技能面：该角色有显式 skill 记录 ⇒ 注入 skillMounts（只约束用户级池内技能）；
+  //     无记录 ⇒ 不注入（挂载维度未启用 = 默认全挂，技能侧无迁移，§5.6）；
+  //   - 工具面：只取 server 名交给 runtime 展开（server → 工具名只在宿主完成，内核不认识 MCP）。
+  const mountRecords = mounts ?? [];
+  const activePackName = agent.rolePacks?.activeName ?? null;
+  const resolvedMounts = activePackName
+    ? resolveMounts(activePackName, mountRecords)
+    : { servers: [], skills: [] };
+  if (
+    activePackName &&
+    mountRecords.some((record) => record.rolePack === activePackName && record.kind === 'skill')
+  ) {
+    agent.skills?.setMountedSkills(resolvedMounts.skills);
+  }
+
   // 7. 接入 MCP server（用户级设置 memora.mcpServers）
   //
   // 放在 init 之后：工具注册走 agent.tools.registerTool（需要已初始化的执行器），
@@ -894,6 +926,8 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
     // 相对路径基准 = 工作区根（用户填 `./server.js` 时的直觉就是"我打开的这个项目"）。
     // 未打开工作区时退回 projectPath（memora 数据目录），至少是稳定的绝对路径而非宿主进程 cwd。
     baseDir: projectSearchRoot ?? projectPath,
+    // 当前角色挂载的 server 名（S1a）：runtime 注册期展开成工具名后经 setToolMounts 下穿内核
+    mountedServers: resolvedMounts.servers,
   });
 
   return agent;

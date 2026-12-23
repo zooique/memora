@@ -123,6 +123,7 @@ describe('真实 stdio 连接（fixtures/fakeMcpServer.mjs）', () => {
           definitions.delete(name);
           handlers.delete(name);
         },
+        setToolMounts: () => {},
       };
       registerServerTools(registrar, bindings, (originalName, args) =>
         connection.callTool(originalName, args),

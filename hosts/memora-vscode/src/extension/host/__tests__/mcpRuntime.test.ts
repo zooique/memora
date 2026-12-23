@@ -82,23 +82,40 @@ function fakeRegistrar(): {
   registrar: ToolRegistrar;
   names: () => string[];
   policyOf: (name: string) => ToolDefinition['confirmPolicy'];
+  /** 最近一次下穿的挂载展开集（S1a 断言用） */
+  lastMounts: () => string[];
+  /** 工具名 → 注册时声明的 source（缺省 = 未显式传） */
+  sourceOf: (name: string) => string | undefined;
 } {
   const defs = new Map<string, ToolDefinition>();
+  const sources = new Map<string, string | undefined>();
+  let mounts: string[] = [];
   const registrar: ToolRegistrar = {
-    registerTool(definition: ToolDefinition, _handler: ToolHandler) {
+    registerTool(
+      definition: ToolDefinition,
+      _handler: ToolHandler,
+      options?: { source?: 'host' | 'mcp' },
+    ) {
       if (defs.has(definition.name)) {
         throw new Error(`工具已注册：${definition.name}`);
       }
       defs.set(definition.name, definition);
+      sources.set(definition.name, options?.source);
     },
     removeTool(name: string) {
       defs.delete(name);
+      sources.delete(name);
+    },
+    setToolMounts(names: string[]) {
+      mounts = [...names];
     },
   };
   return {
     registrar,
     names: () => [...defs.keys()].sort(),
     policyOf: (name: string) => defs.get(name)?.confirmPolicy,
+    lastMounts: () => mounts,
+    sourceOf: (name: string) => sources.get(name),
   };
 }
 
@@ -318,6 +335,7 @@ describe('resyncServerTools（list_changed 整换）', () => {
         registrar.registerTool(definition, handler);
       },
       removeTool: (name) => registrar.removeTool(name),
+      setToolMounts: (names) => registrar.setToolMounts(names),
     };
 
     const after = await resyncServerTools(
@@ -1096,5 +1114,73 @@ describe('getMcpServerStatus.omitted（配置里存在、列表画不出来的�
       servers: [],
       omitted: { configured: 0, missingName: 0, duplicate: 0 },
     });
+  });
+});
+
+describe('挂载展开（S1a · 工具面挂载轴）', () => {
+  it('注册期 MCP 工具一律显式声明 source: mcp', async () => {
+    const { registrar, sourceOf } = fakeRegistrar();
+    const { factory } = fakeFactory([], { s1: [stubTool('a')] });
+    await startMcpServers(fakeAgent(registrar), [cfg('s1')], { allowlist: [], connect: factory });
+    expect(sourceOf('mcp__s1__a')).toBe('mcp');
+  });
+
+  it('startMcpServers 只把已挂载 server 的工具名下穿 setToolMounts（未挂载不展开）', async () => {
+    const { registrar, names, lastMounts } = fakeRegistrar();
+    const { factory } = fakeFactory([], { s1: [stubTool('a')], s2: [stubTool('b')] });
+    await startMcpServers(fakeAgent(registrar), [cfg('s1'), cfg('s2')], {
+      allowlist: [],
+      connect: factory,
+      mountedServers: ['s1'],
+    });
+    // 注册面照旧全注册（内核按 source='mcp' + 挂载集收窄可见性，不在注册期丢工具）
+    expect(names()).toEqual(['mcp__s1__a', 'mcp__s2__b']);
+    expect(lastMounts()).toEqual(['mcp__s1__a']);
+  });
+
+  it('list_changed 整换后重算挂载展开（派生名随工具集变化）', async () => {
+    const { registrar, lastMounts } = fakeRegistrar();
+    const { factory, connections } = fakeFactory([], { s1: [stubTool('a')] });
+    await startMcpServers(fakeAgent(registrar), [cfg('s1')], {
+      allowlist: [],
+      connect: factory,
+      mountedServers: ['s1'],
+    });
+    expect(lastMounts()).toEqual(['mcp__s1__a']);
+
+    connections[0].setTools([stubTool('a'), stubTool('b')]);
+    connections[0].onToolsChanged?.();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(lastMounts()).toEqual(['mcp__s1__a', 'mcp__s1__b']);
+  });
+
+  it('未挂载 server 的 list_changed 不进入挂载展开集', async () => {
+    const { registrar, lastMounts } = fakeRegistrar();
+    const { factory, connections } = fakeFactory([], { s1: [stubTool('a')] });
+    await startMcpServers(fakeAgent(registrar), [cfg('s1')], {
+      allowlist: [],
+      connect: factory,
+      mountedServers: [],
+    });
+    expect(lastMounts()).toEqual([]);
+
+    connections[0].setTools([stubTool('a'), stubTool('b')]);
+    connections[0].onToolsChanged?.();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(lastMounts()).toEqual([]);
+  });
+
+  it('无配置：挂载展开集归零（不留上一轮残留）', async () => {
+    const { registrar, lastMounts } = fakeRegistrar();
+    const { factory } = fakeFactory([], { s1: [stubTool('a')] });
+    const agent = fakeAgent(registrar);
+    await startMcpServers(agent, [cfg('s1')], {
+      allowlist: [],
+      connect: factory,
+      mountedServers: ['s1'],
+    });
+    expect(lastMounts()).toEqual(['mcp__s1__a']);
+    await startMcpServers(agent, [], { allowlist: [], connect: factory });
+    expect(lastMounts()).toEqual([]);
   });
 });

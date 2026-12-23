@@ -56,6 +56,15 @@ interface RunningServer {
 let running: Map<string, RunningServer> | null = null;
 
 /**
+ * 当前角色挂载的 MCP server 名集合（S1a · 工具面挂载轴）
+ *
+ * 由 `startMcpServers` 装配期注入（宿主按当前角色包从挂载表解析出 server 名）；
+ * 热更 / 重启 / `list_changed` 沿用同一集合。内核不认识 MCP——这里负责把挂载的 server
+ * 展开成工具名并经 `ToolRegistrar.setToolMounts` 下穿（展开单点 = `syncToolMounts`）。
+ */
+let mountedServers: ReadonlySet<string> = new Set();
+
+/**
  * 最近一次**应用**的配置原值（面板状态合并的「该有哪些」那一半）
  *
  * 由 startMcpServers / applyMcpConfigChange 唯一写入（它们是配置进运行时的唯一入口，
@@ -145,6 +154,27 @@ export function shouldWarnToolBudget(total: number, alreadyWarned: boolean): boo
   return total > MAX_TOTAL_MCP_TOOLS && !alreadyWarned;
 }
 
+/**
+ * 挂载展开同步（S1a）：把「该角色挂载的 server」展开成工具名清单并下穿内核
+ *
+ * 复用运行态 `bindings`（`buildToolBindings` 的派生名）——`server → 工具名` 展开的唯一
+ * 实现点；内核只收展开后的名字（`mcp__` 字面量只存在于宿主）。
+ * 未挂载的 server 工具不进清单 ⇒ 内核 `isToolExposed` 挡在 mount 层（D4）。
+ *
+ * @param registrar 内核注册面（`agent.tools`）
+ * @param state 运行态表；null = 无运行 server（清单为空）
+ */
+function syncToolMounts(registrar: ToolRegistrar, state: Map<string, RunningServer> | null): void {
+  const names: string[] = [];
+  if (state) {
+    for (const entry of state.values()) {
+      if (!mountedServers.has(entry.name)) continue;
+      for (const binding of entry.bindings) names.push(binding.derivedName);
+    }
+  }
+  registrar.setToolMounts(names);
+}
+
 /** 重算总量并按需提示（装配后 / 整换后 / 断线注销后 / 热更后调用） */
 function noteToolCount(logger?: ILogger): void {
   const total = running
@@ -204,6 +234,14 @@ export interface StartMcpOptions {
    * 缺省 = `process.cwd()`（扩展宿主进程目录，用户不可预期）⇒ 调用方应显式传工作区根。
    */
   baseDir?: string;
+  /**
+   * 当前角色挂载的 MCP server 名（S1a · 工具面挂载轴）
+   *
+   * 由宿主装配期按当前角色包从挂载表解析后传入；缺省 / 空 = 全部 server 未挂载
+   * （D4：装一台 server 不会自动出现在任何角色工具面）。挂载展开（server → 工具名）
+   * 由本模块在注册 / list_changed / 热更 / 重启后重算并下穿内核。
+   */
+  mountedServers?: readonly string[];
 }
 
 /**
@@ -329,6 +367,8 @@ async function startOneServer(config: McpServerConfig, ctx: StartOneServerContex
       const current = state.get(config.name);
       if (current) unregisterServerTools(current.registrar, current.bindings);
       state.delete(config.name);
+      // 断线即摘出挂载展开集（该 server 的工具已注销，展开清单同步收缩）
+      syncToolMounts(registrar, state);
       // 断线也是一种「用户需要知道」的状态：不留记录 = 卡片静默消失（台账缺口②）。
       // 文案按形态分派：HTTP 没有子进程，「子进程退出」对远程是谎报；且 S1 不自动重连，
       // 必须把恢复入口一并说清（改配置 / 重载窗口），否则用户只能干等它自己回来。
@@ -364,6 +404,8 @@ async function startOneServer(config: McpServerConfig, ctx: StartOneServerContex
         return;
       }
       latest.bindings = fresh;
+      // list_changed 整换后重算挂载展开（派生名可能随工具集变化）
+      syncToolMounts(registrar, state);
       noteToolCount(logger);
     });
     logger?.info(`[MCP] server「${config.name}」已接入，注册工具 ${bindings.length} 个`);
@@ -395,14 +437,19 @@ export async function startMcpServers(
   configs: readonly McpServerConfig[],
   options: StartMcpOptions,
 ): Promise<void> {
-  const { allowlist, logger, clientVersion, connect, baseDir } = options;
+  const { allowlist, logger, clientVersion, connect, baseDir, mountedServers: mounted } = options;
   lastLogger = logger;
   lastClientVersion = clientVersion;
   lastBaseDir = baseDir;
+  mountedServers = new Set(mounted ?? []);
 
   // 先停后起：见上方 JSDoc。无配置 = 停掉上一轮后完全不碰内核工具集（零行为变化）。
   await stopMcpServers();
-  if (configs.length === 0) return;
+  if (configs.length === 0) {
+    // 无 server ⇒ 挂载展开集归零（防上一轮残留清单）
+    agent.tools?.setToolMounts([]);
+    return;
+  }
 
   const registrar = agent.tools;
   if (!registrar) {
@@ -434,6 +481,8 @@ export async function startMcpServers(
     ),
   );
 
+  // 挂载展开同步（S1a）：注册期工具名才可知，装配末尾按当前角色挂载展开一次并下穿内核
+  syncToolMounts(registrar, state);
   // 装配完成后结算一次总量（收敛提示只在这里与整换/热更后出现，不随每次注册刷）
   noteToolCount(logger);
 }
@@ -721,6 +770,8 @@ async function restartInner(
         ...(baseDir ? { baseDir } : {}),
       },
     );
+    // 重启后重算挂载展开（工具名可能因重连变化；未挂载的 server 不产生挂载项）
+    syncToolMounts(registrar, state);
     noteToolCount(logger);
     notifyStatus();
     if (state.has(target)) return { ok: true };
@@ -927,6 +978,8 @@ async function applyConfigChangeInner(
     }
 
     activeAllowKeys = newKeys;
+    // 热更后重算挂载展开（新增 / 移除 / 重连 / 档位重算都可能改派生名或绑定集）
+    syncToolMounts(registrar, state);
     noteToolCount(logger);
     notifyStatus();
   } catch (err) {

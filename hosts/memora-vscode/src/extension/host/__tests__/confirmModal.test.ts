@@ -16,15 +16,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** vscode.window.showWarningMessage 的替身（每个用例前重置） */
 const showWarningMessage = vi.hoisted(() => vi.fn());
+/** vscode.window.showInformationMessage 的替身（choiceModal 用） */
+const showInformationMessage = vi.hoisted(() => vi.fn());
 
 vi.mock('vscode', () => ({
-  window: { showWarningMessage },
+  window: { showWarningMessage, showInformationMessage },
 }));
 
-import { confirmModal } from '../ui/confirmModal.js';
+import { choiceModal, confirmModal } from '../ui/confirmModal.js';
 
 beforeEach(() => {
   showWarningMessage.mockReset();
+  showInformationMessage.mockReset();
 });
 
 describe('confirmModal', () => {
@@ -65,5 +68,31 @@ describe('confirmModal', () => {
     await confirmModal({ message: '主行', confirmLabel: '覆盖', detail: '附行' });
     expect(showWarningMessage.mock.calls[1]![0]).toBe('主行');
     expect(showWarningMessage.mock.calls[1]![1]).toEqual({ modal: true, detail: '附行' });
+  });
+});
+
+describe('choiceModal（二选一：两个动作项 + 系统自带 Cancel）', () => {
+  it('严格等于主/次文案才返回对应动作；取消 / 近似字符串一律 null', async () => {
+    const opts = { message: 'x', primaryLabel: '保持现状', secondaryLabel: '重新分配' };
+    showInformationMessage.mockResolvedValue('保持现状');
+    await expect(choiceModal(opts)).resolves.toBe('primary');
+    showInformationMessage.mockResolvedValue('重新分配');
+    await expect(choiceModal(opts)).resolves.toBe('secondary');
+    showInformationMessage.mockResolvedValue(undefined);
+    await expect(choiceModal(opts)).resolves.toBeNull();
+    showInformationMessage.mockResolvedValue('保持现状 ');
+    await expect(choiceModal(opts)).resolves.toBeNull();
+  });
+
+  it('只传两个动作项（无取消项参数位），modal 恒 true', async () => {
+    showInformationMessage.mockResolvedValue(undefined);
+    await choiceModal({ message: '主行', primaryLabel: 'A', secondaryLabel: 'B' });
+    const args = showInformationMessage.mock.calls[0] as unknown[];
+    expect(args).toHaveLength(4);
+    expect(args[1]).toEqual({ modal: true });
+    expect(args[2]).toBe('A');
+    expect(args[3]).toBe('B');
+    // 反向守卫：任何取消类字面量都不得出现在实参里（取消由系统 Cancel 承担）
+    expect(args.some((arg) => typeof arg === 'string' && /取消|Cancel/i.test(arg))).toBe(false);
   });
 });

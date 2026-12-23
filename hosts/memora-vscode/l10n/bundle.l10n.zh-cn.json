@@ -1662,5 +1662,8 @@
   "Seconds to block the panel main thread before it reports back (empty = 0, just collect facts)": "回报前阻塞面板主线程的秒数（留空 = 0，只取数不阻塞）",
   "Enter a number between 0 and {0}": "请输入 0 到 {0} 之间的数字",
   "Open the Memora panel first, then run the self-check.": "请先打开 Memora 面板，再运行自检。",
-  "Self-check sent. The report lands in remote-audit.log (globalStorage); timeOrigin older than the send time means the document was not replaced.": "自检指令已发出。回报会写进 remote-audit.log（globalStorage）：若 timeOrigin 早于发送时刻，说明页面仍是旧文档、没有被换掉。"
+  "Self-check sent. The report lands in remote-audit.log (globalStorage); timeOrigin older than the send time means the document was not replaced.": "自检指令已发出。回报会写进 remote-audit.log（globalStorage）：若 timeOrigin 早于发送时刻，说明页面仍是旧文档、没有被换掉。",
+  "Memora: MCP tools now require mounting to a role. Mount the {0} existing MCP server(s) to role \"{1}\"?": "Memora：MCP 工具现在需要挂载到角色才能使用。是否把现有 {0} 个 MCP 服务器挂到角色「{1}」？",
+  "Keep current behavior (mount to current role)": "保持现状（挂到当前角色）",
+  "I will reassign them myself": "我自己重新分配"
 }

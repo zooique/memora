@@ -25,12 +25,20 @@ import { resolveConfirmPolicy, type McpToolAllowlist } from './policy.js';
 /**
  * 注册面结构契约
  *
- * 只取内核 `ToolExecutor` 的注册/注销两个方法（该类类型未在 `src/index.ts` 导出，
- * 宿主经 `agent.tools` 拿到实例）。宿主只依赖这两个方法的形状，不依赖其实现。
+ * 取内核 `ToolExecutor` 的注册 / 注销 / 挂载展开集三个方法（该类类型未在 `src/index.ts`
+ * 导出，宿主经 `agent.tools` 拿到实例）。宿主只依赖这些方法的形状，不依赖其实现。
+ * `source` 必填于宿主调用点：MCP 入口传 `'mcp'`、宿主原生注册传 `'host'`（覆盖率守卫钉住）。
  */
 export interface ToolRegistrar {
-  registerTool(definition: ToolDefinition, handler: ToolHandler): void;
+  /** 注册工具；`options.source` 缺省 `'host'`（宿主调用点一律显式传，缺传即红） */
+  registerTool(
+    definition: ToolDefinition,
+    handler: ToolHandler,
+    options?: { source?: 'host' | 'mcp' },
+  ): void;
   removeTool(name: string): void;
+  /** 设置挂载展开集（S1a）：只对 `source: 'mcp'` 的工具生效，传展开后的工具名清单 */
+  setToolMounts(names: readonly string[]): void;
 }
 
 /** 工具名前缀（事实标准 `mcp__<server>__<tool>`，权限规则按此寻址） */
@@ -44,7 +52,13 @@ export const MCP_TOOL_NAME_PREFIX = 'mcp__';
  */
 const MAX_TOOL_NAME_LENGTH = 64;
 
-/** 注册进内核的一条工具（派生名 ↔ 原始名的绑定，即派生缓存的基本单元） */
+/**
+ * 注册进内核的一条工具（派生名 ↔ 原始名的绑定，即派生缓存的基本单元）
+ *
+ * ⚠️ 刻意**不带 server 名字段**（S1a · §9-7）：server → 工具名的展开发生在
+ * `registerServerTools` 逐 server 调用点（调用方持有 server 名），内核只收展开后的名字；
+ * 在绑定里塞 server 名会诱使消费方按 server 反查，等于把 MCP 命名知识漏进内核边界。
+ */
 export interface McpToolBinding {
   /** 注册进内核的工具名（`mcp__<server>__<tool>`，已清洗） */
   derivedName: string;
@@ -458,10 +472,16 @@ export function registerServerTools(
   const done: McpToolBinding[] = [];
   try {
     for (const binding of bindings) {
-      registrar.registerTool(binding.definition, async (args) => {
-        const result = await callTool(binding.originalName, args);
-        return normalizeToolResult(result);
-      });
+      // source: 'mcp' 显式声明（S1a · D2 来源二分）：MCP 桥接工具须角色挂载才可见；
+      // 注册本身不影响审批档位（档位仍由 definition 内的 confirmPolicy 决定）
+      registrar.registerTool(
+        binding.definition,
+        async (args) => {
+          const result = await callTool(binding.originalName, args);
+          return normalizeToolResult(result);
+        },
+        { source: 'mcp' },
+      );
       done.push(binding);
     }
   } catch (err) {
