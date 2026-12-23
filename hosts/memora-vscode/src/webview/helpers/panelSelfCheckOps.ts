@@ -104,22 +104,26 @@ export function createPanelSelfCheckOps(
       const v = view();
       if (!v) return false;
       seq += 1;
-      auditPanel('panel_selfcheck_run', { seq, blockMs, sentAt: Date.now() });
+      const sentAt = Date.now();
+      auditPanel('panel_selfcheck_run', { seq, blockMs, sentAt });
       poster.postPrimary({ type: 'webview_selfcheck', phase: 'run', seq, blockMs }, v.webview);
       // 兜底等待：**没收到 report** 这件事本身也要落盘，否则「真死循环」与「还没跑到」
       // 在日志里长得一模一样（本轮真机取证就一直受这条限制：只能靠两段对照事后推）。
       // 快照 seq / blockMs：`seq` 会被下一次 run 改写，回调里不能读那个活变量。
       const idForRun = seq;
       const blockMsForRun = blockMs;
+      const sentAtForRun = sentAt;
       const timer = setTimeout(() => {
         pending.delete(idForRun);
         // 视图已销毁（折叠 / 关闭）⇒ 不写：那是页面被关掉，不是页面卡死。
         // 判据就地从 `view()` 现读，不另存「面板已销毁」的布尔（第三个状态源就是这么长出来的）。
         if (!view()) return;
+        // 记**实际**等了多久，不回填阈值常量：常量恒等于 `blockMs + 宽限`，读日志的人无法分辨
+        // 「准点触发」还是「定时器晚了三分钟」，那等于把取证面写成了复述判据。
         auditPanel('panel_selfcheck_timeout', {
           seq: idForRun,
           blockMs: blockMsForRun,
-          waitedMs: blockMsForRun + SELFCHECK_REPORT_GRACE_MS,
+          waitedMs: Date.now() - sentAtForRun,
         });
       }, blockMs + SELFCHECK_REPORT_GRACE_MS);
       pending.set(idForRun, timer);

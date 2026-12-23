@@ -12,7 +12,7 @@
 
 ### Added（宿主）
 
-- **面板装配与握手可观测**（`STALE-DOC-AFTER-HOST-RESTART-1` 的取证面）：审计日志新增 `webview_assembly{stamp}`（每次装配一行，戳与烙进 html 的是同一个值）与 `webview_ready{at}`（每次 `ready` 一行）。判据因此可机检：装配之后必须跟一条 ready；「装配了却没有 ready」就是旧文档没换、页面再也不会握手。两行都由 `panelSelfCheckOps` 写（唯一审计出口，不新增通道、不判 UI 状态）。**对消费者**：遇到「发了消息面板不动」，日志里能直接分辨是没装配、装配了没握手，还是握了手没回放，不必再靠人肉盯面板。
+- **面板装配与握手可观测**（`STALE-DOC-AFTER-HOST-RESTART-1` 的取证面）：审计日志新增 `webview_assembly{stamp}`（每次装配一行，戳与烙进 html 的是同一个值）与 `webview_ready{at}`（每次 `ready` 一行）。判据因此可机检：装配之后必须跟一条 ready；「装配了却没有 ready」就是旧文档没换、页面再也不会握手。两行都由 `panelSelfCheckOps` 写（唯一审计出口，不新增通道、不判 UI 状态）。另把 `panel_selfcheck_timeout` 的 `waitedMs` 从「回填阈值常量」改为**实际等待**（`Date.now() - sentAt`），这样「准点触发」与「定时器晚了几分钟」在日志里不再同形。**对消费者**：遇到「发了消息面板不动」，日志里能直接分辨是没装配、装配了没握手，还是握了手没回放，不必再靠人肉盯面板。
 
 - **「恢复初始状态」升级为三个清理范围（ADR-052）**（`USER-DATA-RESET-3BTN-1`）：设置页「安全」tab 与命令面板从 1 个入口变 3 个，各自是独立**端点**而非同一动作的粒度调节——① **配置与凭据**（原按钮，清理逻辑与四通道顺序逐字保留，只改文案说清真实范围）；② **项目会话与记忆**（清所有项目 `projects/<项目键>/` 下的会话 / 轮次 / 记忆库 / 附件 / 输出 / 投影 / 台账，并连带清旧布局目录的同一批条目，否则下次启动会被迁回来；配置与凭据、`meta.json` / `.lock` / `.memora/` 全部保留）；③ **全部清空**（删整个用户数据根 `~/.memora`，连同 `no-workspace/`、旧版 `<根>/.memora` 这类不在任何类别清单里的残留，并同时跑 ①，因为 globalState / SecretStorage / 用户设置 / globalStorage 不在根里）。新命令 `memora.resetProjectData` / `memora.resetAllUserData`。删除前先释放已装配实例的库句柄（`memories.db` 是打开中的 WAL 库，Windows 上删打开中的文件必 `EPERM`），句柄释放失败则一个字节都不删；`$MEMORA_HOME` 被设成盘符根 / 家目录 / 工作目录时拒绝执行。**对消费者**：想只清记忆和会话、保留模型配置与 API Key 时，不必再被迫「全清后重新配置」；原先那个按钮的文案不再声称「项目数据完全保留」——它只清配置与凭据，会话与记忆确实保留，但这句话在三档并存后必须说清是哪个范围。
 

@@ -143,6 +143,26 @@ describe('panelSelfCheckOps —— 没收到 report 也要落盘', () => {
     });
   });
 
+  it('timeout 记的是**实际**等了多久，不是回填阈值（时钟被推后 5s ⇒ 50.5s 而不是 45.5s）', () => {
+    const base = 1_798_000_000_000;
+    vi.setSystemTime(base);
+    const view = makeView();
+    const ops = createPanelSelfCheckOps(() => view as never, makePoster());
+
+    expect(ops.run(45_000)).toBe(true);
+    expect(eventsOf('panel_selfcheck_run')[0]).toMatchObject({ seq: 1, sentAt: base });
+
+    // 模拟定时器晚了 / 系统时钟被推后：回调跑起来时已经距发送过了 5 秒
+    vi.setSystemTime(base + 5_000);
+    vi.advanceTimersByTime(45_000 + SELFCHECK_REPORT_GRACE_MS);
+
+    expect(eventsOf('panel_selfcheck_timeout')[0]).toEqual({
+      seq: 1,
+      blockMs: 45_000,
+      waitedMs: 50_000 + SELFCHECK_REPORT_GRACE_MS,
+    });
+  });
+
   it('report 准时到达 ⇒ 撤等待，不写 timeout', () => {
     const view = makeView();
     const ops = createPanelSelfCheckOps(() => view as never, makePoster());
