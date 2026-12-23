@@ -4,6 +4,8 @@
  * 用户级（globalStorage/skills）与项目级（<workspace>/.memora/skills）。
  * 覆盖优先级 = **加载顺序**（内置 → 用户 → 项目，后加载者胜），与列表展示排序无关。
  * 三级渐进披露：L1 元数据常驻 / L2 read_skill 按需 / L3 resources+scripts。
+ * 池成员边界（S1a）：挂载维度只约束**用户级**技能；内置 / 项目级 / 运行时注入不在池内，
+ * 不受挂载过滤（§5.2 表）。
  */
 import { logger } from '@/logging/logger.js';
 import { configError } from '@/utils/errors.js';
@@ -29,11 +31,18 @@ import { readFileCapped, existsSyncSafe } from '@/utils/fileSafe.js';
 
 /**
  * L1 阈值保护：技能数超过此值时压缩 L1 描述为 20 字摘要。
+ *
  * SSOT：全局技能（SkillManager）与角色包内嵌技能（RolePackManager）共用同一渐进披露阈值。
+ * **计数口径（S1a 写死）**：当前装配视角下**可见的技能数**——SkillManager 侧取
+ * `listAvailable()` 产出（可用性 + disabledSkills + 挂载过滤之后）；RolePackManager 侧取
+ * 该装配视角下包内可见技能数（`assembly.skills`）。两处消费点同批共用本口径，不得改用扫描总数。
  */
 export const L1_COMPRESSED_THRESHOLD = 30;
 
-/** L1 阈值保护：技能数超过此值时切换为 list_skills 工具动态查询（SSOT 同一来源） */
+/**
+ * L1 阈值保护：技能数超过此值时切换为 list_skills 工具动态查询（SSOT 同一来源）。
+ * 计数口径同 {@link L1_COMPRESSED_THRESHOLD}（当前装配视角下可见的技能数）。
+ */
 export const L1_LIST_TOOL_THRESHOLD = 50;
 
 /**
@@ -125,6 +134,16 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
    * 「随角色启停、不可按名禁用」（见宿主 skillAggregation 定案声明）。
    */
   private readonly disabledNames = new Set<string>();
+
+  /**
+   * 挂载白名单（S1a · 技能面挂载轴）
+   *
+   * - `null`（默认）：挂载维度未启用 = 默认全挂（现状等价，技能侧无迁移）；
+   * - 非 null：仅集合内的**池内（用户级）**技能可见；内置 / 项目级 / 运行时注入不受影响。
+   *
+   * 与 `disabledNames` 是两个独立维度，互不覆盖、取交集（全局禁用优先）。
+   */
+  private mountedNames: ReadonlySet<string> | null = null;
 
   /**
    * @param configDir 配置目录（技能文件在 <configDir>/skills/ 下）
@@ -247,13 +266,16 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
    * 根据技能名获取技能
    */
   get(name: string): SkillEntry | null {
-    // 禁用技能对 LLM 不可见：get=null → read_skill 报未找到、L3 全链路短路
+    // 禁用 / 未挂载对 LLM 一律「不存在」：get=null → read_skill 报未找到、L3 全链路短路
     if (this.disabledNames.has(name)) return null;
+    if (!this.isMountedVisible(name)) return null;
     return this.items.find((s) => s.name === name) ?? null;
   }
 
   /**
    * 设置禁用技能清单（配置形态启停；装配期一次性注入，可由 reloadConfig 重设）
+   *
+   * 与挂载维度互不覆盖：本方法只写全局禁用集，不触碰 `mountedNames`（反之亦然）。
    *
    * @param names 禁用的技能名（命中者 L1/L2/L3 全不可用；对 LLM 语义 = 不存在）
    */
@@ -261,6 +283,43 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
     this.disabledNames.clear();
     for (const name of names) this.disabledNames.add(name);
     logger.info({ count: this.disabledNames.size }, '技能禁用集已设置');
+  }
+
+  /**
+   * 设置技能挂载清单（S1a · 装配期由宿主经 `AgentOptions.skillMounts` 注入）
+   *
+   * 只约束池内（用户级）技能：内置 / 项目级 / 运行时注入技能不在池内，不受挂载过滤。
+   * 与 `disabledNames` 取交集（全局禁用优先），二者互不覆盖。
+   *
+   * @param names 该角色挂载的池内技能名；`null` = 挂载维度未启用（默认全挂）
+   */
+  setMountedSkills(names: Iterable<string> | null): void {
+    this.mountedNames = names === null ? null : new Set(names);
+    logger.info({ count: this.mountedNames?.size ?? null }, '技能挂载集已设置');
+  }
+
+  /**
+   * 挂载过滤（listAvailable / get 共用单点）：维度未启用 / 非池内技能 / 命中挂载集 ⇒ 放行
+   *
+   * @param name 技能名
+   */
+  private isMountedVisible(name: string): boolean {
+    if (this.mountedNames === null) return true;
+    if (!this.isPoolSkill(name)) return true;
+    return this.mountedNames.has(name);
+  }
+
+  /**
+   * 是否属于用户级技能池（挂载维度只约束池内技能）
+   *
+   * 判据 = 该技能当前注入自 user 档额外目录（`injectedFrom` → `extraDirs` 档位）；
+   * 内置（无额外目录来源）/ 项目级 / 运行时注入均不在池内。
+   *
+   * @param name 技能名
+   */
+  private isPoolSkill(name: string): boolean {
+    const dir = this.injectedFrom.get(name);
+    return dir !== undefined && this.extraDirs.get(dir) === 'user';
   }
 
   /**
@@ -272,6 +331,8 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
    *
    * ⚠️ 对 **LLM** 仍然静默：本 getter 仅供宿主 UI 对照显示，
    * **不得**出现在工具返回、L1 清单或任何进入上下文的文本里（语义 = 技能不存在）。
+   * **只含全局禁用集（S1a）**：不含「未挂载」——挂载与禁用是两个独立维度（取交集、互不覆盖），
+   * 把未挂载并进本集合会让宿主 UI 把「没挂到这个角色」误标成「已禁用」。
    */
   get disabledSkillNames(): string[] {
     return [...this.disabledNames];
@@ -340,19 +401,23 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
   /**
    * 对 **LLM 可见**的技能条目——渐进披露可用性判据的**唯一真理源**。
    *
-   * 判据两条（缺一不可）：
+   * 判据三条（缺一不可）：
    *   ① 有 `description`（渐进披露的唯一依据：缺则模型不知何时激活）；
-   *   ② 未命中 `disabledNames`（启停：对模型语义 = 不存在）。
+   *   ② 未命中 `disabledNames`（启停：对模型语义 = 不存在）；
+   *   ③ 挂载可见（S1a：池内用户级技能须在 `mountedNames` 内；维度未启用时恒真）。
    *
    * ⚠️ **L1 枚举**（`buildSkillList`）与 **`list_skills` 工具侧**（assembler 注入回调）
    * 必须共用本方法：两者同为 **LLM 消费**、是同一份清单的两个交付通道，
    * 判据一旦分叉即「双轨镜像」（同一模型在两条路径看到不同技能集）。
-   * 教训：启停/可用性过滤须两侧同步——单侧漏改会让禁用技能在另一通道仍可见。
+   * 教训：启停/可用性/挂载过滤须两侧同步——单侧漏改会让禁用技能在另一通道仍可见。
    *
    * 注：本方法**不**过滤 L3 归属，也不做排序——排序由调用方决定（两通道排序本就不同）。
    */
   listAvailable(): SkillEntry[] {
-    return this.items.filter((s) => s.description?.trim() && !this.disabledNames.has(s.name));
+    return this.items.filter(
+      (s) =>
+        s.description?.trim() && !this.disabledNames.has(s.name) && this.isMountedVisible(s.name),
+    );
   }
 
   /**

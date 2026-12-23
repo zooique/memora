@@ -382,8 +382,9 @@ export interface RolePack {
   readonly tools?: readonly RolePackTool[];
   /**
    * 能力声明（manifest.capabilities 顶层数组，独立于 skills——「能力面（权限）」与「内容面（技能正文）」分离）。
-   * 🔴 三态（CAP-TRISTATE-1）：`undefined` = 未声明（放行全部）；`[]` = 显式空能力（仅常驻工具）；
-   * 非空数组 = 白名单。**不得**用 `?? []` 折叠（会把「显式空」误读成「全开」）。
+   * 🔴 三态（CAP-TRISTATE-1）：`undefined` = 未声明（**内置特权工具**放行全部；池内 MCP 工具仍须
+   * 角色挂载，不受能力位放行）；`[]` = 显式空能力（仅常驻工具）；非空数组 = 白名单。
+   * **不得**用 `?? []` 折叠（会把「显式空」误读成「全开」）。
    */
   readonly capabilities?: readonly RolePackCapability[];
 
@@ -432,7 +433,8 @@ export interface RolePackAssembly {
   readonly tools?: readonly RolePackTool[];
   /**
    * 能力声明列表（manifest 顶层 capabilities）。
-   * 🔴 三态（CAP-TRISTATE-1）原样透传：`undefined` = 未声明（放行全部）；`[]` = 显式空能力（仅常驻工具）。
+   * 🔴 三态（CAP-TRISTATE-1）原样透传：`undefined` = 未声明（**内置特权工具**放行全部；池内 MCP
+   * 工具仍须角色挂载）；`[]` = 显式空能力（仅常驻工具）。
    * 消费方必须判 `undefined`，**不得**判 `length > 0`（后者把两者折叠成「全开」）。
    */
   readonly capabilities?: readonly RolePackCapability[];

@@ -1178,4 +1178,116 @@ describe('SkillManager · 补充分支路径', () => {
       expect(manager.disabledSkillNames).toEqual(['only']);
     });
   });
+
+  // ─── 技能面挂载轴（S1a · 方案-MCP与全局技能归属治理）────────────
+  describe('挂载维度（S1a）', () => {
+    /** 建一个用户级技能目录，写入 n 个带描述的用户级技能（u0..u{n-1}） */
+    const makeUserSkills = (dir: string, n: number): void => {
+      for (let i = 0; i < n; i += 1) {
+        createSkillFile(
+          dir,
+          `u${i}.md`,
+          `---\nname: u${i}\ndescription: 用户技能${i}\n---\n正文${i}`,
+        );
+      }
+    };
+
+    it('未调用 setMountedSkills（维度未启用）⇒ 默认全挂，用户级技能全可见（现状等价）', async () => {
+      const userDir = join(testDir, 'user-skills');
+      makeUserSkills(userDir, 3);
+      const manager = new SkillManager(testDir);
+      await manager.load();
+      await manager.loadExtraDir(userDir, 'user');
+      expect(
+        manager
+          .listAvailable()
+          .map((s) => s.name)
+          .sort(),
+      ).toEqual(['u0', 'u1', 'u2']);
+      expect(manager.get('u0')).not.toBeNull();
+    });
+
+    it('60 个用户级技能只挂 10 个 ⇒ 可见集 10：既不进压缩档、也不触发 list_skills', async () => {
+      const userDir = join(testDir, 'user-skills');
+      makeUserSkills(userDir, 60);
+      const manager = new SkillManager(testDir);
+      await manager.load();
+      await manager.loadExtraDir(userDir, 'user');
+      const mounted = Array.from({ length: 10 }, (_, i) => `u${i}`);
+      manager.setMountedSkills(mounted);
+
+      expect(manager.listAvailable().map((s) => s.name)).toEqual(mounted);
+      // 计数口径 = 当前装配视角下可见的技能数（10 ≤ 30）：完整 L1，不压缩、不切 list_skills
+      const l1 = manager.buildSkillList();
+      expect(l1).not.toContain('使用 list_skills 工具查询');
+      expect(l1).not.toContain('描述已压缩');
+      expect(l1).toContain('- u0：用户技能0');
+      // 未挂载技能对 LLM 一律「不存在」（get=null → L2/L3 全链短路）
+      expect(manager.get('u10')).toBeNull();
+      expect(manager.get('u0')).not.toBeNull();
+    });
+
+    it('只约束池内（用户级）技能：内置 / 项目级 / 运行时注入不受挂载过滤', async () => {
+      // 内置技能（configDir/skills/）
+      createSkillFile(
+        skillsDir,
+        'builtin-a.md',
+        '---\nname: builtin-a\ndescription: 内置\n---\n正文',
+      );
+      // 项目级技能（tier = project）
+      const projectDir = join(testDir, 'project-skills');
+      createSkillFile(projectDir, 'proj-a.md', '---\nname: proj-a\ndescription: 项目级\n---\n正文');
+      // 用户级技能（tier = user）
+      const userDir = join(testDir, 'user-skills');
+      createSkillFile(userDir, 'u-a.md', '---\nname: u-a\ndescription: 用户级\n---\n正文');
+
+      const manager = new SkillManager(testDir);
+      await manager.load();
+      await manager.loadExtraDir(projectDir, 'project');
+      await manager.loadExtraDir(userDir, 'user');
+      manager.setMountedSkills([]); // 一个都不挂
+
+      const names = manager.listAvailable().map((s) => s.name);
+      expect(names).toContain('builtin-a');
+      expect(names).toContain('proj-a');
+      expect(names).not.toContain('u-a');
+      expect(manager.get('u-a')).toBeNull();
+      expect(manager.get('builtin-a')).not.toBeNull();
+    });
+
+    it('与 disabledSkills 互不覆盖、取交集（全局禁用优先），disabledSkillNames 不含未挂载项', async () => {
+      const userDir = join(testDir, 'user-skills');
+      makeUserSkills(userDir, 3);
+      const manager = new SkillManager(testDir);
+      await manager.load();
+      await manager.loadExtraDir(userDir, 'user');
+      manager.setMountedSkills(['u0', 'u1']);
+      manager.setDisabledSkills(['u0']);
+
+      expect(manager.listAvailable().map((s) => s.name)).toEqual(['u1']);
+      expect(manager.get('u0')).toBeNull();
+      expect(manager.get('u2')).toBeNull();
+      // 禁用集只含全局禁用，不把「未挂载」并进来（两个独立维度）
+      expect(manager.disabledSkillNames).toEqual(['u0']);
+
+      // 重设挂载集不清禁用集：清空挂载后禁用仍生效（互不覆盖）
+      manager.setMountedSkills(null);
+      expect(
+        manager
+          .listAvailable()
+          .map((s) => s.name)
+          .sort(),
+      ).toEqual(['u1', 'u2']);
+      expect(manager.get('u0')).toBeNull();
+      // 反向：重设禁用集不清挂载集
+      manager.setMountedSkills(['u1', 'u2']);
+      manager.setDisabledSkills([]);
+      expect(
+        manager
+          .listAvailable()
+          .map((s) => s.name)
+          .sort(),
+      ).toEqual(['u1', 'u2']);
+    });
+  });
 });

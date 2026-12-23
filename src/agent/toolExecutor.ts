@@ -536,7 +536,49 @@ interface CustomToolEntry {
   definition: ToolDefinition;
   /** 工具执行处理器 */
   handler: ToolHandler;
+  /**
+   * 工具来源（S1a · D2 来源二分）
+   *
+   * - `'host'`：宿主原生注册（含角色包专属工具）——注册即暴露，不受挂载约束；
+   * - `'mcp'`：MCP 桥接注册——仅当该工具名在本角色挂载展开集内才可见。
+   * 缺省 `'host'`（既有调用零改动）；MCP 唯一注册入口 `registerServerTools` 必须显式传 `'mcp'`。
+   */
+  source: 'host' | 'mcp';
 }
+
+/**
+ * 工具面判定链的「挡下层」标识（S0 诊断出口的层号直接取这些分支名，不另编层序）
+ *
+ * 与 `exposureBlockLayer` 的返回一一对应：前三个是组面前置否决的子分支，
+ * 其后依次是 allow-only 排他轴、deny 减法轴、挂载轴、能力位白名单轴。
+ */
+export type ExposureBlockLayer =
+  | 'group:disabledTools'
+  | 'group:disabledGroups'
+  | 'group:allowedGroups'
+  | 'allowOnly'
+  | 'deny'
+  | 'mount'
+  | 'whitelist';
+
+/** 工具面诊断出口的返回形状（S0 · R15）：可见清单 + 每项被挡的层号与原因 */
+export interface ToolSurfaceExplanation {
+  /** 当前装配态下对 LLM 可见的工具名（与 `list` 逐项相等、同序） */
+  visible: string[];
+  /** 已装配但被判定链挡下的工具（含被挡层号与可读原因） */
+  blocked: Array<{ name: string; layer: ExposureBlockLayer; reason: string }>;
+}
+
+/** 各挡下层的可读原因（S0 出口用；与层号一一对应，不参与任何判定） */
+const EXPOSURE_BLOCK_REASONS: Record<ExposureBlockLayer, string> = {
+  'group:disabledTools': '角色包组面显式禁用了该工具',
+  'group:disabledGroups': '角色包组面禁用了该工具所在组',
+  'group:allowedGroups': '该工具不在角色包正向组内',
+  allowOnly: '当前为 allow-only 排他工具面，该工具不在名单内',
+  deny: '该工具在 deny 清单内',
+  mount: 'MCP 桥接工具未挂载到当前角色',
+  whitelist: '该特权工具不在角色能力位白名单内',
+};
 
 /** plan_item_id 寻址解析结果（ok = 已解析为真实任务项 uuid；fail = 错误文案直接回 LLM，**不带前缀**——
  *  前缀由调用方经 `failedOutcomeWithCode('ARGUMENT_ERROR', …)` 统一派生，此处不手抄） */
@@ -780,6 +822,13 @@ export class ToolExecutor {
   /** 自定义工具注册表（宿主项目通过 registerTool 注册领域工具；角色包专属工具也进这张表） */
   private readonly customTools = new Map<string, CustomToolEntry>();
   /**
+   * 挂载展开集（工具面挂载轴 · 只对 `source: 'mcp'` 的自定义工具生效）
+   *
+   * 装配期由宿主经 `AgentOptions.toolMounts`（或运行期 `setToolMounts`）注入展开后的
+   * 工具名清单；内核不认识 MCP，只按名字收。默认空集 = 全部未挂载。
+   */
+  private toolMounts: ReadonlySet<string> = new Set();
+  /**
    * 当前已注册的**角色包专属工具名**（§8 · `customTools` 的子集索引）
    *
    * 只承担「切包时该清哪些名字」这一件事，不参与暴露判定（`isToolExposed` 仍只看
@@ -811,6 +860,8 @@ export class ToolExecutor {
    * 收窄为数组（常驻集 + 已登记能力映射出的工具），其他特权工具随之丢失；已登记的空映射键
    * （当前即 `llm:summarize`）同样只收窄、不解锁。本地只读/项目内/内核基建工具默认常驻，不受白名单过滤——
    * 修正「声明任意能力即误杀常驻工具」的暴露面不对称。
+   * **全开的边界（S1a）**：`null` 的全开只覆盖内置特权工具；池内 MCP 工具（`source: 'mcp'`）
+   * 不受本白名单放行，仍须角色挂载（见 `isToolExposed` 的来源二分）。
    * 白名单只控制**暴露面**（LLM 可见/可调），不改变 execute 路由。
    */
   private toolWhitelist: string[] | null = null;
@@ -819,8 +870,8 @@ export class ToolExecutor {
    * 工具 deny 集（工具面第二根轴 · 减法，默认空 ⇒ 父会话行为零变化）
    *
    * 白名单只能加不能减，deny 是唯一能把「已经可见」的工具拿掉的通道。
-   * 判定位置见 `isToolExposed` 的 deny 分支（必须早于 `customTools` / `projectSearchProvider` /
-   * `DEFAULT_EXPOSED_TOOLS` 恒暴露分支；组面前置否决与 allow-only 排他轴更前）。
+   * 判定位置见 `isToolExposed` 的 deny 分支（必须早于 `customTools` 来源二分 / `projectSearchProvider` /
+   * `DEFAULT_EXPOSED_TOOLS` 放行分支；组面前置否决与 allow-only 排他轴更前）。
    * 子会话 v1 由装配层在 `createSubagentToolExecutor` 里直接 `setDenyTools(SUBAGENT_DENIED_TOOLS)`。
    */
   private denyTools: ReadonlySet<string> = new Set();
@@ -1120,12 +1171,19 @@ export class ToolExecutor {
    * 这些名字**无条件拒绝**，与 provider / 端口是否注入无关），也不能重复注册。
    * 注册后工具会出现在 `tools.list` 列表中，
    * LLM 可通过 tool_call 调用，execute() 会路由到 handler。
+   * **注册 ≠ 可见（S1a）**：`source: 'mcp'` 的注册结果仍受角色挂载收窄（未挂载不进
+   * `list`、`execute` 闸同拒），只有 `source: 'host'`（缺省）才是注册即暴露。
    *
    * @param definition 工具定义（名称、描述、参数 schema）
    * @param handler 工具执行处理器
+   * @param options 注册选项：`source` 来源（缺省 `'host'`；MCP 唯一注册入口必须显式传 `'mcp'`）
    * @throws 工具名与内置工具冲突或已注册时抛错
    */
-  registerTool(definition: ToolDefinition, handler: ToolHandler): void {
+  registerTool(
+    definition: ToolDefinition,
+    handler: ToolHandler,
+    options?: { source?: 'host' | 'mcp' },
+  ): void {
     // 命名判据单点住在 strategyKeys.TOOL_NAME_PATTERN（与 validator / registerRolePackTools 同源）
     if (!definition.name || !TOOL_NAME_PATTERN.test(definition.name)) {
       throw configError(
@@ -1154,7 +1212,11 @@ export class ToolExecutor {
         '请使用不同的工具名称，或先注销已有工具',
       ]);
     }
-    this.customTools.set(definition.name, { definition, handler });
+    this.customTools.set(definition.name, {
+      definition,
+      handler,
+      source: options?.source ?? 'host',
+    });
     logger.info({ tool: definition.name }, '自定义工具已注册');
     // 触发 AgentLoop 刷新 toolDefinitions 快照 + system prompt
     // 未设置回调时（如单元测试）静默跳过
@@ -1189,9 +1251,10 @@ export class ToolExecutor {
    * 则**一个都不注册**并逐个报出冲突名——半注册会让「包声明了 3 个工具，实际只到 2 个」
    * 且没有任何地方能看出来。
    *
-   * 暴露语义与 MCP / 宿主动态工具同族（`isToolExposed` 的 `customTools` 分支）：
+   * 暴露语义与宿主原生工具同族（`isToolExposed` 的 `customTools` 分支 `source: 'host'`）：
    * 不受角色包能力位白名单过滤（包内工具进不了子会话，§8.1 #12），但**受**
-   * `disableGroups` / `disableTools` 约束（组面判据排在该分支之前）。
+   * `disableGroups` / `disableTools` 约束（组面判据排在该分支之前）。MCP 桥接工具走
+   * `source: 'mcp'` 分支（按角色挂载收窄），不属本方法的豁免面。
    *
    * @param entries 工具定义 + 处理器（处理器由 Agent 在装配期绑定执行器）
    * @returns 实际注册的工具名（冲突时为空数组）
@@ -1224,7 +1287,8 @@ export class ToolExecutor {
     }
 
     for (const { definition, handler } of entries) {
-      this.customTools.set(definition.name, { definition, handler });
+      // 角色包工具是内核/宿主注册面（非 MCP 桥接）⇒ source 恒 'host'（注册即暴露，受组面约束）
+      this.customTools.set(definition.name, { definition, handler, source: 'host' });
       this.rolePackToolNames.add(definition.name);
     }
     // 一次性触发刷新：逐个触发会让 loop 在中间态重建多次快照（无收益的抖动）
@@ -1236,7 +1300,8 @@ export class ToolExecutor {
   /**
    * 注销当前包的全部角色包专属工具（切包 / 清包时调用）
    *
-   * 只动 `rolePackToolNames` 里的名字——宿主注册的工具与 MCP 工具不受影响。
+   * 只动 `rolePackToolNames` 里的名字——宿主注册的工具与 MCP 工具不受影响
+   * （挂载轴 `toolMounts` 也不在此清理：挂载集属于角色配置，不随包内工具清空）。
    * 切走再切回时工具表逐项相等（§8.7 锚点 2）依赖「这里全量清干净」。
    */
   clearRolePackTools(): void {
@@ -1410,22 +1475,45 @@ export class ToolExecutor {
   }
 
   /**
+   * 设置挂载展开集（工具面挂载轴 · S1a）
+   *
+   * 只对 `source: 'mcp'` 的自定义工具生效（宿主原生 `source: 'host'` 不受挂载约束）。
+   * 装配期由宿主经 `AgentOptions.toolMounts` 注入初始值；MCP 连接后工具名才可知，
+   * 由宿主在 `registerServerTools` 逐 server 调用点展开后经本方法更新。
+   * 内核不认识 MCP：这里只收展开后的工具名，传空集 = 全部未挂载。
+   *
+   * @param names 该角色挂载展开后的工具名集合
+   */
+  setToolMounts(names: Iterable<string>): void {
+    const next = new Set(names);
+    // 内容未变不触发刷新（宿主在 list_changed / 热更后会重算展开，无变化时别白重建提示词）
+    if (next.size === this.toolMounts.size && [...next].every((n) => this.toolMounts.has(n))) {
+      return;
+    }
+    this.toolMounts = next;
+    this.onToolsChanged?.();
+  }
+
+  /**
    * 「某工具此刻是否暴露」的唯一判定（EXPOSURE-GATE-1 单点）
    *
    * 暴露面（`list`）与执行闸（`execute`）共用本方法：前者决定「摆给 LLM 看什么」，
-   * 后者决定「模型硬点名时放不放行」。只此一份规则，不并列第二套判据——四条收紧判据在此
-   * 汇合（组面 / allow-only 排他 / deny 减法 / 能力位白名单），除 allow-only 与 deny
+   * 后者决定「模型硬点名时放不放行」。只此一份规则，不并列第二套判据——五条收紧判据在此
+   * 汇合（组面 / allow-only 排他 / deny 减法 / 挂载轴 / 能力位白名单），除 allow-only 与 deny
    * 双向互斥外，其余各轴**取交集、互不清除**（方向恒朝拒绝）。
    *
-   * 判据分层（tool-exposure-model 特权声明模型）：
+   * 判据分层（tool-exposure-model 特权声明模型 + S1a 来源二分）：
    * - **组面：前置否决层，只挡不放行**——`toolGroupSurface` 非 null 时，先按显式禁用表 /
    *   禁用组 / `kind` 派生的正向组否决；**组内命中不直接放行**，继续走下面的链
    *   （否则助手包会绕过宿主 allow-only 封闭面与能力位白名单）。默认 null 不启用。
    * - **allow-only 集：第零层，排他**——非 null 时只有名单内工具可见 / 可执行，`customTools`
    *   与常驻集一律不豁免。封闭工具面（只给会话管理工具）唯一可表达的形态；默认 null 不启用。
-   * - **deny 集：第一层，且必须早于 `customTools.has(name)`**——宿主注册的自定义 / MCP 工具
-   *   在第一层之外是「注入即恒暴露」，deny 排在它后面就等于写工具绕过 deny（变异测试钉住）；
-   * - 自定义工具 / search_project：宿主能力面，注入即暴露（角色包能力声明不越权过滤）；
+   * - **deny 集：第一层，且必须早于 `customTools` 判定**——宿主注册的自定义工具在 deny 之外
+   *   本可放行，deny 排在它后面就等于写工具绕过 deny（变异测试钉住）；
+   * - **自定义工具按 `source` 二分（S1a · D2）**：`'host'`（宿主原生，含角色包工具）放行；
+   *   `'mcp'`（MCP 桥接）只有命中 `toolMounts`（角色挂载展开集）才放行，不落白名单 / 常驻豁免
+   *   ——`toolWhitelist === null` 的全开只覆盖内置特权工具，不构成对 MCP 的放行；
+   * - search_project：注入即暴露（宿主能力面，角色包能力声明不越权过滤）；
    * - DEFAULT_EXPOSED_TOOLS：常驻豁免集，无条件暴露（能力收窄只收窄特权工具）；
    * - 其余特权工具：`toolWhitelist === null` 全暴露；非 null 只在名单内暴露
    *   （`[]` 即仅常驻集：角色无任何特权能力时，本地能力仍完整可用）。
@@ -1438,33 +1526,78 @@ export class ToolExecutor {
    * @returns 此刻是否在 LLM 可见的工具面内
    */
   private isToolExposed(name: string): boolean {
+    return this.exposureBlockLayer(name) === null;
+  }
+
+  /**
+   * 暴露判定链的唯一实现：返回首个挡下 `name` 的层；`null` = 放行
+   *
+   * `isToolExposed` 是它的布尔投影，S0 诊断出口 `explainToolSurface` 的层号也取自这里——
+   * 链序只写这一份，任何地方复制层序都是第二真源（改链不会红，诊断开始说谎）。
+   *
+   * @param name 工具名
+   * @returns 首个挡下它的层标识；放行返回 null
+   */
+  private exposureBlockLayer(name: string): ExposureBlockLayer | null {
     const surface = this.toolGroupSurface;
     if (surface !== null) {
       // ① 显式禁用表（减法）：用户点名关掉的工具 / 组，任何轴都不得把它漏回来
-      if (surface.disabledTools.has(name)) return false;
+      if (surface.disabledTools.has(name)) return 'group:disabledTools';
       const group = this.groupOf(name);
-      if (surface.disabledGroups.has(group)) return false;
+      if (surface.disabledGroups.has(group)) return 'group:disabledGroups';
       // ② kind 派生的正向组：**只挡不放行**——组外挡掉，组内继续走下面的既有判据链。
-      //    刻意不在此 return true：`allowOnlyTools` / 角色包能力位白名单 / deny / 自定义工具
+      //    刻意不在此放行：`allowOnlyTools` / 角色包能力位白名单 / deny / 自定义工具
       //    必须仍然生效，否则助手包会绕过宿主的封闭面与包自身的能力声明（放宽 = fail-open）。
-      if (surface.allowedGroups !== null && !surface.allowedGroups.has(group)) return false;
+      if (surface.allowedGroups !== null && !surface.allowedGroups.has(group)) {
+        return 'group:allowedGroups';
+      }
     }
     // allow-only 排他轴：组面前置否决之后的第一道放行判据，先于自定义工具 / 常驻集 / deny
     // （封闭工具面的危险方向是漏：新工具默认进去，而不是缺）。null = 未启用，落到既有判据链。
-    if (this.allowOnlyTools !== null) return this.allowOnlyTools.has(name);
-    // deny 是唯一减法：必须早于 `customTools` 恒暴露分支（否则 MCP / 自定义写工具绕过）。
+    if (this.allowOnlyTools !== null) {
+      return this.allowOnlyTools.has(name) ? null : 'allowOnly';
+    }
+    // deny 是唯一减法：必须早于 `customTools` 判定（否则 MCP / 自定义写工具绕过）。
     // ⚠️ 这里**不是**「全方法第一行」：`allowOnlyTools` 是第零层排他轴，位置更前（两者互斥，
     // 守卫见 setToolAllowOnly）——旧注释写「必须排第一行」，会诱导后来者在 allow-only 之前插判据，
     // 反而破坏排他性（2026-12-13 订正）。
-    if (this.denyTools.has(name)) return false;
-    // 自定义工具（含 MCP 桥接注册）恒暴露：宿主注册属宿主能力面
-    if (this.customTools.has(name)) return true;
+    if (this.denyTools.has(name)) return 'deny';
+    // 自定义工具按来源二分（S1a · D2）：宿主原生恒放行；MCP 桥接只认挂载展开集
+    const custom = this.customTools.get(name);
+    if (custom) {
+      if (custom.source === 'host') return null;
+      return this.toolMounts.has(name) ? null : 'mount';
+    }
     // search_project 注入即暴露（方案乙）：本地只读，等价 read_file 的只读语义
-    if (this.projectSearchProvider && name === SEARCH_PROJECT_TOOL.name) return true;
+    if (this.projectSearchProvider && name === SEARCH_PROJECT_TOOL.name) return null;
     // 常驻豁免集恒暴露（LLM 工具面不因角色包能力声明收窄本地能力）
-    if (DEFAULT_EXPOSED_TOOLS.has(name)) return true;
-    // 特权工具按白名单过滤（null = 全暴露；数组 = 仅名单内）
-    return this.toolWhitelist === null || this.toolWhitelist.includes(name);
+    if (DEFAULT_EXPOSED_TOOLS.has(name)) return null;
+    // 特权工具按白名单过滤（null = 内置特权工具全暴露；数组 = 仅名单内）
+    return this.toolWhitelist === null || this.toolWhitelist.includes(name) ? null : 'whitelist';
+  }
+
+  /**
+   * 工具面诊断出口（R15 / S0）：给定当前装配态，输出最终可见清单 + 每项被挡的层号与原因
+   *
+   * 🔴 红线：本方法只读并解释——可见性直接调 `isToolExposed`，被挡层号来自同一条
+   * `exposureBlockLayer` 判定链（`isToolExposed` 即它的布尔投影），**不得在此复制层序**。
+   * 复制层序即第二个真源：链改了这里不会红，诊断会开始说谎。零运行时行为变化。
+   *
+   * @returns `visible` 与 `list` 逐项相等（同序）；`blocked` 列出已装配但被挡的工具
+   */
+  explainToolSurface(): ToolSurfaceExplanation {
+    const visible: string[] = [];
+    const blocked: ToolSurfaceExplanation['blocked'] = [];
+    for (const tool of this.assembledTools) {
+      if (this.isToolExposed(tool.name)) {
+        visible.push(tool.name);
+        continue;
+      }
+      // 未放行 ⇒ 判定链必返回了某个挡下层（`?? 'whitelist'` 只为类型收窄，不可达）
+      const layer = this.exposureBlockLayer(tool.name) ?? 'whitelist';
+      blocked.push({ name: tool.name, layer, reason: EXPOSURE_BLOCK_REASONS[layer] });
+    }
+    return { visible, blocked };
   }
 
   /**
@@ -1604,9 +1737,10 @@ export class ToolExecutor {
     //   （`loop.ts` 的 executeToolCalls 旁路分支），根本走不到本方法；
     // · `ask_user`：loop 在派发前经 `willSuspendForAsk` 收口挂起，同批其余调用补占位，
     //   也不会走本方法；
-    // · 自定义工具（含 MCP 桥接注册）：`isToolExposed` 在 deny 之后判 true（宿主能力面恒暴露）；
-    // · `search_project`：provider 注入即暴露（`isToolExposed` 第三层）；
-    // · 常驻豁免集 `DEFAULT_EXPOSED_TOOLS`：`isToolExposed` 第四层恒 true；
+    // · 宿主原生自定义工具（`source: 'host'`）：`isToolExposed` 在 deny 之后放行（注册即暴露）；
+    //   MCP 桥接（`source: 'mcp'`）不在此列：按挂载展开集判定，未挂载即未暴露，同样被本闸拒；
+    // · `search_project`：provider 注入即暴露（`isToolExposed` 的 search_project 分支）；
+    // · 常驻豁免集 `DEFAULT_EXPOSED_TOOLS`：`isToolExposed` 的常驻豁免分支恒放行；
     // · 未装配的 toolName：不是"未暴露"，保持原 `default` 分支的「未注册工具」报错。
     //
     // 已知代价（口径 b：执行时现算）：本闸只判「能力面是否暴露」，不消费 loop 的逐轮过滤
@@ -1614,13 +1748,13 @@ export class ToolExecutor {
     // 护栏挡下；若把逐轮屏蔽并入本闸，会出现「模型本轮刚看到、执行时却判未暴露」的假拒。
     if (this.assembledTools.some((t) => t.name === name) && !this.isToolExposed(name)) {
       // 文案构造收口到 notExposedOutcome（与 loop 的 read_image / remember_intel 旁路共用同一前缀）
-      // cause 给**中性归因**：`isToolExposed` 有四条收窄轴（组面 / allow-only / deny / 能力位白名单），
+      // cause 给**中性归因**：`isToolExposed` 有五条收窄轴（组面 / allow-only / deny / 挂载 / 能力位白名单），
       // 任一都能让本闸命中——单点写「白名单未开启」会把子会话只读、宿主封闭面的拒绝说成另一回事
       // （谎报位点：模型据错因去自查，方向必然错）。精确到轴的成本高于收益，故如实指路而非猜因。
       const outcome = notExposedOutcome(
         name,
-        '本轮工具面未包含它——可能因角色能力位未开启、所在工具组被禁用，或宿主 / 子会话按面禁用；' +
-          '以系统提示中的工具清单为准',
+        '本轮工具面未包含它——可能因角色能力位未开启、所在工具组被禁用、池内工具未挂载到当前角色，' +
+          '或宿主 / 子会话按面禁用；以系统提示中的工具清单为准',
       );
       emitOutcome?.(outcome);
       return outcome.text;

@@ -870,6 +870,8 @@ type AssembleRuntimeParams = Pick<
   | 'workspaceTrusted'
   | 'scriptNodePath'
   | 'disabledSkills'
+  | 'toolMounts'
+  | 'skillMounts'
 >;
 
 /** 组装器输入参数 */
@@ -1464,6 +1466,13 @@ export async function assembleComponents(
     toolExec.setToolAllowOnly(input.allowOnlyTools);
   }
 
+  // 工具挂载展开集（S1a · 工具面挂载轴）：只对 MCP 桥接（source: 'mcp'）生效。
+  // 空数组不调用（默认即空集，不触发一次多余的暴露面通知）；MCP 连接后工具名才可知，
+  // 宿主 runtime 会按当前角色挂载重算后经 setToolMounts 更新（展开在宿主单点完成）。
+  if (input.toolMounts && input.toolMounts.length > 0) {
+    toolExec.setToolMounts(input.toolMounts);
+  }
+
   // ── 会话管理器（先于 loop 创建）──
 
   // SessionManager 构造只存 getter（getHistory/getLoop 惰性取用），不访问 history/loop 本体——
@@ -1488,6 +1497,12 @@ export async function assembleComponents(
   // 顺序无冲突；复用 existingSkillManager 时若有旧禁用集会被本轮覆盖——装配期一次性注入）
   if (input.disabledSkills && input.disabledSkills.length > 0) {
     skillManager.setDisabledSkills(input.disabledSkills);
+  }
+  // 技能挂载清单（S1a · 技能面挂载轴）：判 undefined 而非 length——undefined = 挂载维度未启用
+  // （默认全挂 = 现状等价，技能侧无迁移）；传入（含空数组）= 仅这些池内（用户级）技能可见，
+  // 空数组是「一个都不给」的显式形态。与 disabledSkills 取交集（全局禁用优先）。
+  if (input.skillMounts !== undefined) {
+    skillManager.setMountedSkills(input.skillMounts);
   }
 
   // 角色包清单：创建角色包管理器，角色相关功能的唯一真理源

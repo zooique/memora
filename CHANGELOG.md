@@ -8,6 +8,12 @@
 >
 > 本文件 2026-10-19 起按 `CHLOG-TRIM-1` 精简：只记「改了什么 + 为什么 + 对消费者的影响」；逐批拍板过程、变异验证收据、台账叙事的 SSOT 在仓库台账 `tasks/待完成任务.md` 对应 ID 条目（npm 包不含），此处只留 ID 锚保交叉引用。
 
+## [Unreleased] · 内核
+
+### Changed（内核）
+
+- **BREAKING**：MCP 桥接工具不再「注册即暴露」——须由用户把对应 server 挂载到当前角色才可见（`docs/方案-MCP与全局技能归属治理-20261222.md` §5.1 / S1a）。`ToolExecutor.registerTool` 新增可选 `source: 'host' | 'mcp'`（缺省 `'host'`，既有宿主原生工具行为不变）；MCP 注册入口显式传 `'mcp'`，判定链按来源二分：`'mcp'` 未命中角色挂载展开集即对 LLM 不可见、执行闸同拒，`toolWhitelist === null` 不再构成对 MCP 的放行。新增 `AgentOptions.toolMounts` / `AgentOptions.skillMounts` 与 `resolveMounts(rolePack, mounts)`（宿主装配期唯一解析点）、`ToolExecutor.explainToolSurface()` 诊断出口；`SkillManager` 新增挂载维度（只约束用户级技能，未启用时默认全挂 = 现状等价，技能侧无迁移）。**对消费者**：升级后既有 MCP server 的工具默认不可见，首次启动弹一次二选一（保持现状：挂到当前角色 / 我自己重新分配）。
+
 ## [Unreleased] · 宿主
 
 ### Added（宿主）

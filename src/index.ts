@@ -61,6 +61,9 @@ export { listBuiltinToolFaces } from '@/agent/builtinTools.js';
 export type { RolePackMeta, RolePackTool, RolePackToolApproval } from '@/role-pack/types.js';
 export { BUILTIN_FALLBACK_PACK, MAX_TEAM_MEMBERS } from '@/role-pack/constants.js';
 export { RolePackManager } from '@/role-pack/rolePackManager.js';
+// 挂载解析（S1a）：宿主装配期唯一解析点（记录 → 该角色可见的池内物件引用）；内核只收展开后的名字
+export { resolveMounts } from '@/role-pack/mounts.js';
+export type { MountRecord } from '@/role-pack/mounts.js';
 // 技能管理器：宿主「无 Agent 的配置面编目」用（草稿页技能清单 / 冷启动无会话实例）。
 // 与 RolePackManager 同一先例：装配期 Agent 内部构造该类，宿主只读式独立构造（不碰会话/写盘）。
 export { SkillManager } from '@/skill/skillManager.js';

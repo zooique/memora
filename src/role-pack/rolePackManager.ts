@@ -230,7 +230,7 @@ async function scanPackSkills(
  * 从 manifest.capabilities 解析能力声明（能力面与技能内容分离，经 capabilityMap 映射为工具白名单）。
  *
  * 三态（真源 = tasks/待完成任务.md · CAP-TRISTATE-1）：
- *   - `undefined` = **未声明**（旧包无该字段 ⇒ 放行全部，向后兼容）；
+ *   - `undefined` = **未声明**（旧包无该字段 ⇒ 内置特权工具放行全部，向后兼容；池内 MCP 工具仍须角色挂载）；
  *   - `[]` = **显式空能力**（只给常驻工具，特权工具全关）；
  *   - 非空数组 = 白名单。
  * 🔴 `undefined` 与 `[]` 必须可区分——装配层任何 `?? []` 都会把「显式空」折叠成「未声明」→ 权限放大。
@@ -1214,6 +1214,8 @@ export class RolePackManager extends ConfigResourceManager<RolePack> {
     //   ≤ 30 技能：完整 L1（name + full description + L3 tag）
     //   31-50 技能：压缩 L1（name + 20 字摘要）
     //   > 50 技能：切换 list_skills 工具动态查询，不在 system prompt 枚举
+    // 计数口径（S1a）：当前装配视角下可见的技能数——包内侧 = assembly.skills（此处 skillCount），
+    // 与全局技能侧 listAvailable() 产出同口径定义（阈值常量 JSDoc 为唯一说明处）
     if (skillCount > L1_LIST_TOOL_THRESHOLD) {
       return (
         personaPrompt +

@@ -310,6 +310,9 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'Memory',
   'MemoryInspector',
   'MemorySnapshot',
+  // 挂载表记录形状（2026-12-23 · 方案-MCP与全局技能归属治理 S1a，非 Breaking）：
+  // 消费面 = 宿主挂载表读写（globalState）与 resolveMounts 入参；定性 = 真能力。
+  'MountRecord',
   'PROJECT_SEARCH_RESULT_MAX_LEN',
   'Permission',
   'PolishResult',
@@ -410,6 +413,9 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'parseFrontmatter',
   'parseMemory',
   'resolveContextWindow',
+  // 挂载解析（2026-12-23 · S1a）：宿主装配期唯一解析点（记录 → 该角色可见的池内物件引用）；
+  // 真消费者 = 宿主 host/assemble.ts 装配期；定性 = 真能力（纯函数，零副作用）。
+  'resolveMounts',
   'resolveShellCommand',
   'segmentLower',
   'sessionIdCreatedAt',

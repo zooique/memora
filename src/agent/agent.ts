@@ -287,6 +287,9 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       scriptNodePath: opts.scriptNodePath,
       // 禁用技能清单（配置形态启停）：透传装配 → SkillManager 过滤 L1/L2/L3
       disabledSkills: opts.disabledSkills ?? [],
+      // 挂载清单（S1a）：透传装配（undefined 原样保留——技能侧 undefined = 默认全挂，不得归一成 []）
+      toolMounts: opts.toolMounts,
+      skillMounts: opts.skillMounts,
       // 工作区信任态（宿主 vscode.workspace.isTrusted 的现读快照）：唯一消费面 = 常驻规则层
       // fail-closed 闸（判据见 residentRules.isResidentLayerEnabled）；非 true 一律按未信任。
       // 无默认值归一（保持 undefined 原样）——「缺省」必须与「false」同一结论，不得在配置层补 true。
@@ -1392,6 +1395,9 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       scriptNodePath: this.#config.scriptNodePath,
       // 禁用技能清单：透传装配 → SkillManager.setDisabledSkills
       disabledSkills: this.#config.disabledSkills,
+      // 挂载清单（S1a）：透传装配 → ToolExecutor.setToolMounts / SkillManager.setMountedSkills
+      toolMounts: this.#config.toolMounts,
+      skillMounts: this.#config.skillMounts,
       // 工作区信任态：透传装配 → ResidentRulesManager 的 fail-closed 闸（非 true = 整层不装配）
       workspaceTrusted: this.#config.workspaceTrusted,
       existingSkillManager: this.skillManager,

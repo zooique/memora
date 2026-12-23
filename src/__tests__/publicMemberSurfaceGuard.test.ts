@@ -531,8 +531,16 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'roundStore',
       'scriptNodePath',
       'sessionStore',
+      // 2026-12-23 新增（方案-MCP与全局技能归属治理 S1a · 技能面挂载轴，非 Breaking）：
+      // 定性 = 真能力（非 no-op 谎报）：唯一消费点 SkillManager.setMountedSkills（listAvailable /
+      // get 两个判据口都读它）；缺省 undefined = 挂载维度未启用（默认全挂，现状等价）。
+      'skillMounts',
       'storage',
       'strategyOverride',
+      // 2026-12-23 新增（方案-MCP与全局技能归属治理 S1a · 工具面挂载轴，非 Breaking）：
+      // 定性 = 真能力（非 no-op 谎报）：唯一消费点 ToolExecutor.setToolMounts（isToolExposed 的
+      // source='mcp' 分支）；缺省 / 空 = 全部 MCP 工具未挂载（显式优先于隐式）。
+      'toolMounts',
       'tracer',
       'webSearchProvider',
       // 2026-11-08 新增（常驻层 fail-closed 闸的快照入参）：宿主传入工作区信任态，
@@ -704,6 +712,13 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'setRolePackTeams',
       'setRoundAssemblyRole',
     ],
+  },
+  // 2026-12-23 新增（方案-MCP与全局技能归属治理 S1a · 挂载表记录形状，非 Breaking）：
+  // 定性 = 真能力（非 no-op 谎报）：消费面 = 宿主 host/mounts.ts 挂载表读写 + resolveMounts 入参；
+  // 只读三元组，无方法、无默认值语义。
+  MountRecord: {
+    kind: 'interface',
+    members: ['kind', 'ref', 'rolePack'],
   },
   StrategyKeyFace: {
     kind: 'interface',
@@ -1148,6 +1163,10 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'reload',
       'resyncUserSkills',
       'setDisabledSkills',
+      // 2026-12-23 新增（S1a · 技能面挂载轴，非 Breaking）：设置挂载白名单（只约束用户级技能），
+      // 真消费者 = assembler.assembleComponents（AgentOptions.skillMounts 透传）；缺省不调用 =
+      // 挂载维度未启用（默认全挂，现状等价）。与 setDisabledSkills 互不覆盖、取交集。
+      'setMountedSkills',
       'validateFile',
     ],
   }, // 来源 Agent.skills / 宿主草稿配置面 / 文件 src/skill/skillManager.ts
@@ -1330,6 +1349,10 @@ const REACHABLE_MEMBERS: Record<string, { kind: string; members: string[] }> = {
       // 真消费者 = Agent.applyRolePackTools（每轮 Prepare / 切包 / 批准变更时重放）。
       // 定性 = 真能力：不注册包内工具时该方法早退，既有自定义工具表逐字不变。
       'clearRolePackTools',
+      // 2026-12-23 新增（S1a · S0 诊断出口 / R15，非 Breaking）：只读解释当前工具面
+      // （visible 与 list 逐项相等 + blocked 层号/原因），直接调 isToolExposed、不复制层序。
+      // 真消费者 = 诊断与结构性守卫测试（内核 S0 验收）；零运行时行为变化。
+      'explainToolSurface',
       'execute',
       'get allToolDefinitions',
       // 删后注记（2026-11-05 · 6.0.0 废弃清账）：`get builtinDefinitions` 为 5.5.0 更名后的
@@ -1387,6 +1410,11 @@ const REACHABLE_MEMBERS: Record<string, { kind: string; members: string[] }> = {
       // 真消费者 = Agent.applyRolePackToolExposure（每轮 Prepare 按 kind 派生）。
       // 定性 = 真能力：不启用时 toolGroupSurface 恒 null，isToolExposed 既有判据链逐字不变。
       'setToolGroupSurface',
+      // 2026-12-23 新增（S1a · 工具面挂载轴，非 Breaking）：设置 MCP 挂载展开集（只对
+      // source='mcp' 生效）。真消费者 = assembler（AgentOptions.toolMounts 透传）与宿主
+      // mcp/runtime（registerServerTools 逐 server 展开后按 list_changed 重算）。
+      // 定性 = 真能力：空集 = 全部未挂载（默认态），宿主原生工具行为零变化。
+      'setToolMounts',
       'setToolWhitelist',
     ],
   }, // 来源 Agent.tools / 宿主调用 7 个 / 文件 F:\zooique\memora\src\agent\toolExecutor.ts
@@ -1485,7 +1513,7 @@ describe('公开成员面登记守卫（PUBLIC-MEMBER-SURFACE-1）', () => {
       `\nEXPECTED 符号数 = ${count}，与本用例期望不符。\n` +
         `若本次确有增删符号：先在 EXPECTED 表反映差异 + 完成 §3.2.1 定性，再同步本数字；\n` +
         `若未增删：说明改动误触了基线表，撤销。`,
-    ).toBe(82);
+    ).toBe(83); // 2026-12-23：+1 = MountRecord（S1a 挂载表记录形状，已按 §3.2.1 定性为真能力）
   });
 
   it('成员面与冻结基线一致（增删即红；红须按 §3.2.1 定性后显式更新 EXPECTED）', () => {

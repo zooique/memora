@@ -333,6 +333,35 @@ describe('assembleComponents', () => {
         await rm(home, { recursive: true, force: true });
       }
     });
+
+    it('技能挂载过滤在 list_skills 工具通道同样生效（与 L1 枚举同集合 · S1a）', async () => {
+      const home = await makeSkillHome();
+      const userDir = await mkdtemp(join(tmpdir(), 'memora-assembler-userskills-'));
+      writeFileSync(join(userDir, 'c.md'), '---\nname: c\ndescription: 技能C\n---\n正文C', 'utf-8');
+      writeFileSync(join(userDir, 'd.md'), '---\nname: d\ndescription: 技能D\n---\n正文D', 'utf-8');
+      try {
+        // 装配期注入挂载清单（生产顺序：宿主先装配、再 loadExtraDir 挂用户级目录）
+        const output = await assembleComponents(
+          createPctx(),
+          createInput({ existingSkillManager: new SkillManager(home), skillMounts: ['c'] }),
+        );
+        await output.skillManager.loadExtraDir(userDir, 'user');
+
+        // 通道 ②：真实工具链；通道 ①：L1 枚举——未挂载的用户级技能 d 两侧都不得出现
+        const listed = await output.toolExec.execute('list_skills', '{}');
+        expect(listed).toContain('- c：');
+        expect(listed).not.toContain('- d：');
+        const l1 = output.skillManager.buildSkillList();
+        expect(l1).toContain('- c：');
+        expect(l1).not.toContain('- d：');
+        // 内置技能 a/b 不在池内，不受挂载过滤（挂载只约束用户级）
+        expect(listed).toContain('- a：');
+        expect(l1).toContain('- a：');
+      } finally {
+        await rm(home, { recursive: true, force: true });
+        await rm(userDir, { recursive: true, force: true });
+      }
+    });
   });
 
   // ─── run_skill_script cwd 供给（SKILL-CWD-1 回归护栏）────

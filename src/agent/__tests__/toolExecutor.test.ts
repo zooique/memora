@@ -282,7 +282,7 @@ describe('工具执行器（6 个工具）', () => {
         },
         async () => 'ok',
       );
-      // 自定义工具在 isToolExposed 里恒暴露，故用 allow-only 轴收窄（排他，先于 customTools）
+      // 自定义工具（缺省 source='host'）在 isToolExposed 里放行，故用 allow-only 轴收窄（排他，先于 customTools）
       probeExec.setToolAllowOnly(['read_file']);
       const outcomes: ToolOutcome[] = [];
       const text = await probeExec.execute(
@@ -350,7 +350,7 @@ describe('工具执行器（6 个工具）', () => {
       expect(text).not.toContain('NOT_EXPOSED');
     });
 
-    it('自定义工具零变化：空白名单下仍可执行（宿主能力面恒暴露）', async () => {
+    it('自定义工具零变化：空白名单下仍可执行（宿主原生 source=host 注册即暴露）', async () => {
       const def = {
         name: 'exposure_probe_tool',
         description: '执行闸豁免探针',
@@ -372,7 +372,7 @@ describe('工具执行器（6 个工具）', () => {
       executor.setToolWhitelist([]);
       const visibleNames = executor.list.map((t) => t.name);
       for (const name of ['compress_context', 'remember_intel', 'ask_user']) {
-        expect(visibleNames, `${name} 应恒暴露`).toContain(name);
+        expect(visibleNames, `${name} 应放行（host 来源注册即暴露）`).toContain(name);
       }
     });
 
@@ -410,7 +410,7 @@ describe('工具执行器（6 个工具）', () => {
   });
 
   // ─── deny 轴（工具面第二根轴 · 减法；子 agent v1 第一刀）──────────────
-  describe('deny 轴（denyTools：唯一减法，必须压过自定义工具恒暴露）', () => {
+  describe('deny 轴（denyTools：唯一减法，必须压过自定义工具放行分支）', () => {
     afterEach(() => {
       // 复位 deny 集与白名单，避免用例间污染（默认 = 空 deny + null 白名单 = 父会话行为）
       executor.setDenyTools([]);
@@ -440,7 +440,8 @@ describe('工具执行器（6 个工具）', () => {
 
     it('变异钉：deny 必须早于 customTools.has(name)，否则自定义写工具绕过 deny', async () => {
       // 变异方向：把 deny 判断挪到 `customTools.has(name)` 之后 ⇒ 本用例必红。
-      // 自定义 / MCP 工具是「注入即恒暴露」分支，只测内置工具覆盖不到这条缝。
+      // 自定义 / MCP 工具都走 customTools 分支（host 放行 / mcp 按挂载；层序上 deny 早于该分支），
+      // 只测内置工具覆盖不到这条缝。
       const def = {
         name: 'deny_custom_write_probe',
         description: '宿主注册的写工具探针',
@@ -452,7 +453,7 @@ describe('工具执行器（6 个工具）', () => {
       };
       try {
         executor.registerTool(def as never, async () => 'custom-write-ok');
-        // 对照组：未 deny 时确实走「自定义工具恒暴露」分支（证明探针命中的是那条缝）
+        // 对照组：未 deny 时确实走「自定义工具放行」分支（证明探针命中的是那条缝）
         expect(executor.list.map((t) => t.name)).toContain('deny_custom_write_probe');
 
         executor.setDenyTools(['deny_custom_write_probe']);
@@ -601,7 +602,7 @@ describe('工具执行器（6 个工具）', () => {
 
     it('变异钉：allow-only 必须早于 customTools.has(name)，否则 MCP / 自定义写工具漏进封闭面', async () => {
       // 变异方向：把排他判定挪到 `customTools.has(name)` 之后 ⇒ 本用例必红。
-      // 自定义 / MCP 是「注入即恒暴露」分支，只测内置工具覆盖不到这条缝。
+      // 自定义 / MCP 都走 customTools 分支（host 放行 / mcp 按挂载），只测内置工具覆盖不到这条缝。
       const def = {
         name: 'allow_only_custom_write_probe',
         description: '宿主注册的写工具探针',
@@ -613,7 +614,7 @@ describe('工具执行器（6 个工具）', () => {
       };
       try {
         executor.registerTool(def as never, async () => 'custom-write-ok');
-        // 对照组：未启用排他时确实走「自定义工具恒暴露」分支（证明探针命中那条缝）
+        // 对照组：未启用排他时确实走「自定义工具放行」分支（证明探针命中那条缝）
         expect(executor.list.map((t) => t.name)).toContain('allow_only_custom_write_probe');
 
         executor.setToolAllowOnly(['read_file']);
