@@ -4,8 +4,7 @@
  * 为什么独立成文件：`remoteBridge.ts` 已贴 eslint `max-lines` 上限（只降不升），
  * 而本状态机是自足的一小段（签名去重 + 尾随节流 + 广播），与本文件头判据同源：
  *   - **不新造帧类型**：成帧仍走唯一构造点 `buildSessionListOkFrame`（与按需 `session_list` 同构）；
- *   - **签名只取派活卡依赖字段**：`sessions[].updatedAt` 每次都变，拿整帧当签名会让
- *     「无实质变化」也被判成变化，桥就会成串重推；
+ *   - **签名只取手机渲染面字段**：拿整帧当签名会让「与渲染无关的键」也触发重推；
  *   - **200~300ms 尾随节流**：多会话同时收场时只推一帧，且以窗口结束时的最新投影成帧。
  *
  * 边界：本模块只管「何时推、推不推」，不改按需请求语义（rid 匹配归桥）；
@@ -57,18 +56,23 @@ export function createSessionListRepush(deps: SessionListRepushDeps): SessionLis
   /**
    * 签名 = **手机列表真正渲染出来的每一格**
    *
-   * 取：`assistantSid` / 派活清单（sid + 标题）/ 在跑集合 / 每条会话的
-   * `[sid, 标题, updatedAt, lastOutcome]`。理由：手机 tile 只画这些字段
-   * （标题、相对时间、终态标签、来源图标），少取一个就等于「变了也不推」。
+   * 取：`assistantSid` / 派活清单（sid + 标题 + via）/ 在跑集合 / 每条会话的
+   * `[sid, 标题, updatedAt, 来源, 终态标签]`。理由：手机 tile 画这些字段（标题、相对时间、
+   * 终态标签、来源图标），少取一个就等于「变了也不推」。
    * 曾只取派活卡字段，结果**轮收场 / 标题生成都不重推**，手机一直停在旧结局与旧时间戳
    * （`SESSION-TILE-OUTCOME-STALE-1` 真机实测）。
+   *
+   * 2026-12-23 质量审查补两处：`origin`（来源标记，tile 图标据它区分用户会话 / 助手派发）
+   * 与 `via`（派发方式）原先不在签名里 —— 与本节自称的「少取一个就等于变了也不推」正相反，
+   * 属判据与实现不同步，补上即可（多取字段只会多推一帧、不会漏推）。
    *
    * 不取 `archivedIds` / `pendingConfirmCount`：前者是分组过滤，不改这一帧的渲染面；
    * 后者在本帧里恒写（含 0），角标的实时性由 `attention` 通道负责——本轮**不动**那条路径，
    * 若真机发现角标滞后另立条目，不在这里顺手改口径。
    *
-   * `updatedAt` 可以进签名：它来自 `SessionMeta`，只在「新轮登记 / 改名」时刷新，
-   * 不是每次读取都变；且 `notify()` 只在生命周期节点被调，不会造成空转重推。
+   * `updatedAt` 可以进签名：它来自 `SessionMeta`，只在「新轮登记 / 改名」时刷新
+   * （`persistMetaAfterActivity` 之后不再每次读取都变）；且 `notify()` 只在生命周期节点被调，
+   * 不会造成空转重推。
    *
    * @param frame 已构造的列表帧
    * @returns 稳定序列化签名
@@ -76,12 +80,13 @@ export function createSessionListRepush(deps: SessionListRepushDeps): SessionLis
   function signatureOf(frame: SessionListOkFrame): string {
     return JSON.stringify({
       assistantSid: frame.assistantSid ?? '',
-      dispatched: (frame.dispatchedSessions ?? []).map((item) => [item.sid, item.title]),
+      dispatched: (frame.dispatchedSessions ?? []).map((item) => [item.sid, item.title, item.via]),
       runningIds: frame.runningIds ?? [],
       sessions: frame.sessions.map((session) => [
         session.sessionId,
         session.title,
         session.updatedAt,
+        session.origin ?? '',
         session.lastOutcome ?? '',
       ]),
     });

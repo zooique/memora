@@ -114,6 +114,8 @@ import {
 import { selectDraftRolePack, setDefaultRolePack } from '../helpers/rolePackSelectionActions.js';
 // 角色包目录编目读面（与建会话同一份；类型来自决策模块，实现在 extension/host/rolePackCatalog.ts）
 import type { RolePackCatalogReader } from '../../extension/host/newSessionRolePack.js';
+// 席位固定包的「切换即被拒」提示（与写点纠正共用同一构造点：一句话只说一次，不许两处各写一份）
+import { assistantRolePackResetNotice } from '../../extension/host/sessionRolePack.js';
 // 技能数据源（有 Agent / 冷启动两态唯一入口：列表、正文共用同一份来源拼装）
 import {
   loadPanelSkills,
@@ -969,6 +971,25 @@ export class MemoraSettingsPanel {
     // 不写 globalState；必须在 ensureAgent 之前——命令路径会把「当前会话」解析成上一个停留会话，
     // 放行就会把角色切到**错误的会话**上（静默改错目标）。
     if (this._isDraftSession?.()) return this.selectDraftRolePack(name);
+    if (this._isDraftSession?.()) return this.selectDraftRolePack(name);
+    // 席位固定包：**切之前就问**（助手席位的角色包不可换）
+    //
+    // 为什么不能只靠写入点的强制（那边已经保证盘上不落非法值）：切包是「先改活实例、再写盘」
+    // 两步，写入点纠正盘上值时活实例**已经切过去了** —— 结果是内存里跑着新包、盘上写着固定包。
+    // 这个分裂由代码推演得出（`agent.switchRolePack` 在 `updateSessionMeta` 之前）；本轮
+    // 没有真机证词，故只按「盘上正确但行为不一致」记作潜在缺陷在本口封住。
+    const sessionIdBeforeSwitch = this._resolveSessionId?.();
+    const seatPin = sessionIdBeforeSwitch
+      ? this._sessionStore?.seatRolePackPinFor?.(sessionIdBeforeSwitch)
+      : undefined;
+    if (seatPin) {
+      // 与写点纠正共用同一个构造点：同一个事实（这个席位不用你选的包）只有一套文案
+      const notice = assistantRolePackResetNotice(name, seatPin);
+      if (notice) {
+        this.post(notice);
+        return false;
+      }
+    }
     const agent = await this.ensureAgent();
     if (!agent) return false;
     // 走内核「单一切换入口」agent.switchRolePack：activate + emit rolePackSwitched + 刷新 loop 前缀。

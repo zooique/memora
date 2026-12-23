@@ -8,19 +8,16 @@
  * 用 node 环境执行（探测真实 spawn node --version，CI 可跑）。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolveShellCommand } from '@zooique/memora';
 import { createVscodeEnvironmentProvider } from '../environmentProvider.js';
 
 describe('environmentProvider（§10.4-② 宿主环境快照）', () => {
   // 探测超时上限 5s，等待窗口略放余量
   const PROBE_WAIT_MS = 8_000;
 
-  // 内核 shell 派发真源（resolveShellCommand）—— 读源码文本提取，不重算映射
+  // 内核 shell 派发真源（resolveShellCommand）：判据经**调用**得到，不读源码文本
   // 宿主 shell 字段现经内核公开导出直接派生（单一真源无镜像）；本守卫仍保留：
   // ① 锁「宿主真的在消费内核函数」（改回手写三元且写错即红）；② 锁内核映射形态未漂移。
-  // __dirname = hosts/memora-vscode/src/extension/host/__tests__ → 6 次上跳抵仓库根
-  const KERNEL_SHELL_PATH = join(__dirname, '../../../../../../src/skill/skillScriptRunner.ts');
 
   it('getEnvironment 同步返回非 null 快照（OS/shell 基础字段先落）', () => {
     const provider = createVscodeEnvironmentProvider();
@@ -36,26 +33,20 @@ describe('environmentProvider（§10.4-② 宿主环境快照）', () => {
     // 谎报后果：shell 字段唯一用途是「供模型避坑」，报集成终端的 shell 而非实际派发 shell
     // ⇒ 模型按 PowerShell 语法写命令却由 cmd 执行，每次必败（本仓真实发生过的伤）。
     //
-    // 判据**取自内核源码文本**而非在本测试里重算一份映射：重算 = 复制第二份判据，
-    // 内核改映射而本测试的期望值不变 ⇒ 全绿而谎报已存在（「因错误的原因通过」）。
-    // 做法沿用 toolNameMap 双向闭合守卫的既有范式（读内核 src 文本提取真源）。
-    const src = readFileSync(KERNEL_SHELL_PATH, 'utf8');
-    // 提取 win32 分支派发的 shell 名（形如 `{ command: 'cmd', args: ['/c', command] }`）
-    const win32Match = /platform === 'win32'\s*\?\s*\{\s*command:\s*'([^']+)'/.exec(src);
-    expect(win32Match).not.toBeNull();
-    const kernelWin32Shell = win32Match![1]!;
-    // 提取 POSIX 分支派发的 shell 名（形如 `{ command: 'sh', args: ... }`）
-    const posixMatch = /:\s*\{\s*command:\s*'([^']+)',\s*args:\s*\['-c'/.exec(src);
-    expect(posixMatch).not.toBeNull();
-    const kernelPosixShell = posixMatch![1]!;
+    // 判据取自内核**行为**（调用公开导出、显式传平台），不读内核源码文本：
+    // 读文本 ＝ 拿实现的写法当第二份判据——内核改了写法而映射没变，本测试跟着红；
+    // 内核映射真漂移了，文本正则却可能照样匹配上（「因错误的原因通过」）。
+    // 旧实现（读 skillScriptRunner.ts + 正则提 shell 名）已在 2026-12-23 质量审查中撤除。
+    const win32Command = resolveShellCommand('echo 1', 'win32').command;
+    const posixCommand = resolveShellCommand('echo 1', 'darwin').command;
 
     const env = createVscodeEnvironmentProvider().getEnvironment()!;
     // 宿主上报值必须等于内核实际派发值（本平台）
-    expect(env.shell).toBe(process.platform === 'win32' ? kernelWin32Shell : kernelPosixShell);
+    expect(env.shell).toBe(process.platform === 'win32' ? win32Command : posixCommand);
     // 点名守卫：Windows 上尤其要防「PowerShell 回归」——这正是本条守卫点名的具体伤
     if (process.platform === 'win32') {
       expect(env.shell).not.toBe('PowerShell');
-      expect(env.shell).toBe(kernelWin32Shell);
+      expect(env.shell).toBe(win32Command);
     }
   });
 

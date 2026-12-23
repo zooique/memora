@@ -273,6 +273,70 @@ describe('settingsPanel.activateRole —— 会话级落盘（方案 A，切换�
   });
 });
 
+describe('settingsPanel.activateRole —— 席位固定包（切之前就拒）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('助手席位会话切到别的包 → 不调 switchRolePack、不写盘，弹与写点同一条纠正提示', async () => {
+    const { agent, switchRolePack } = agentStub({ switchOk: true, locked: false });
+    const { provider, posted } = setup(agent);
+    const updateSessionMeta = vi.fn();
+    provider.setAgentFactory(
+      async () => agent,
+      undefined,
+      () => '2026-12-23-seat',
+    );
+    provider.setSessionStore({ updateSessionMeta, seatRolePackPinFor: () => 'memora宝' } as never);
+
+    const ok = await activateRole(provider, '共鸣小说家');
+
+    // 关键：**活实例没被切**（写点只能保盘，保不了内存 ⇒ 分裂就出在这一步）
+    expect(ok).toBe(false);
+    expect(switchRolePack).not.toHaveBeenCalled();
+    expect(updateSessionMeta).not.toHaveBeenCalled();
+    const msgs = notices(posted);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]?.level).toBe('info');
+    expect(msgs[0]?.message).toContain('memora宝');
+    expect(msgs[0]?.message).toContain('共鸣小说家');
+  });
+
+  it('切到固定包本身 → 放行（不是「谁都拒」）', async () => {
+    const { agent, switchRolePack } = agentStub({ switchOk: true, locked: false });
+    const { provider, posted } = setup(agent);
+    const updateSessionMeta = vi.fn();
+    provider.setAgentFactory(
+      async () => agent,
+      undefined,
+      () => '2026-12-23-seat',
+    );
+    provider.setSessionStore({ updateSessionMeta, seatRolePackPinFor: () => 'memora宝' } as never);
+
+    const ok = await activateRole(provider, 'memora宝');
+
+    expect(ok).toBe(true);
+    expect(switchRolePack).toHaveBeenCalledWith('memora宝');
+    expect(notices(posted)).toEqual([]);
+  });
+
+  it('存储未提供席位读口（旧宿主形态）→ 不拦（新增判据不得让既有宿主切不动包）', async () => {
+    const { agent, switchRolePack } = agentStub({ switchOk: true, locked: false });
+    const { provider } = setup(agent);
+    provider.setAgentFactory(
+      async () => agent,
+      undefined,
+      () => '2026-12-23-plain',
+    );
+    provider.setSessionStore({ updateSessionMeta: vi.fn() } as never);
+
+    const ok = await activateRole(provider, 'writer');
+
+    expect(ok).toBe(true);
+    expect(switchRolePack).toHaveBeenCalledWith('writer');
+  });
+});
+
 describe('settingsPanel.setDefaultRole —— 新建会话默认角色包（用户级写入）', () => {
   beforeEach(() => {
     vi.clearAllMocks();

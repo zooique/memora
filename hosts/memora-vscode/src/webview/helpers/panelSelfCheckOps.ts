@@ -53,6 +53,15 @@ export interface PanelSelfCheckOps {
 }
 
 /**
+ * 回报宽限（毫秒）：超过「要求阻塞的时长 + 本宽限」仍未收到 report ⇒ 记 `panel_selfcheck_timeout`
+ *
+ * 取值理由：正常路径的 report 在与阻塞结束几乎同刻到达（真机 +27ms）；宽限只需覆盖
+ * 「页面忙但还活着」的排队延迟，不能大到让观测者以为自检根本没跑。30s ≫ 任何实测排队时间，
+ * 又远小于人愿意盯一行日志的耐心。
+ */
+export const SELFCHECK_REPORT_GRACE_MS = 30_000;
+
+/**
  * 创建自检编排
  *
  * @param view 面板视图读口（undefined = 未解析，指令不发；投递也用它取 webview）
@@ -64,6 +73,16 @@ export function createPanelSelfCheckOps(
 ): PanelSelfCheckOps {
   /** 指令序号（只用于日志对号；指令与回报共用同一个值，不看时钟） */
   let seq = 0;
+  /** 在途等待（seq → 超时定时器）：report 到了即撤（视图销毁的情形由回调内的视图判据兜住） */
+  const pending = new Map<number, ReturnType<typeof setTimeout>>();
+
+  /** 撤掉某条指令的等待（回报到达后调用） */
+  const settle = (id: number): void => {
+    const timer = pending.get(id);
+    if (timer) clearTimeout(timer);
+    pending.delete(id);
+  };
+
   return {
     run(blockMs) {
       const v = view();
@@ -71,9 +90,28 @@ export function createPanelSelfCheckOps(
       seq += 1;
       auditPanel('panel_selfcheck_run', { seq, blockMs, sentAt: Date.now() });
       poster.postPrimary({ type: 'webview_selfcheck', phase: 'run', seq, blockMs }, v.webview);
+      // 兜底等待：**没收到 report** 这件事本身也要落盘，否则「真死循环」与「还没跑到」
+      // 在日志里长得一模一样（本轮真机取证就一直受这条限制：只能靠两段对照事后推）。
+      // 快照 seq / blockMs：`seq` 会被下一次 run 改写，回调里不能读那个活变量。
+      const idForRun = seq;
+      const blockMsForRun = blockMs;
+      const timer = setTimeout(() => {
+        pending.delete(idForRun);
+        // 视图已销毁（折叠 / 关闭）⇒ 不写：那是页面被关掉，不是页面卡死。
+        // 判据就地从 `view()` 现读，不另存「面板已销毁」的布尔（第三个状态源就是这么长出来的）。
+        if (!view()) return;
+        auditPanel('panel_selfcheck_timeout', {
+          seq: idForRun,
+          blockMs: blockMsForRun,
+          waitedMs: blockMsForRun + SELFCHECK_REPORT_GRACE_MS,
+        });
+      }, blockMs + SELFCHECK_REPORT_GRACE_MS);
+      pending.set(idForRun, timer);
+      timer.unref?.();
       return true;
     },
     onReport(msg) {
+      settle(msg.seq);
       auditPanel('panel_selfcheck_report', msg);
     },
     noteRepair(reason) {

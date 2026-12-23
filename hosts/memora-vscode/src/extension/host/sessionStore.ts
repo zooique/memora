@@ -881,6 +881,22 @@ export class WorkspaceSessionStore implements ISessionStore {
   }
 
   /**
+   * 只读形态：某会话此刻的席位固定包（不是席位 ⇒ undefined）
+   *
+   * 为什么需要一个公开读口：**切包动作必须问在动作之前**。写入点的强制只能保证「盘上不落
+   * 非法值」，而切包是「先改活实例、再写盘」两步——写入点纠正盘上值时活实例已经切过去了，
+   * 结果是**内存跑非法包、盘上写固定包**的静默分裂（真机 2026-12-22/23 那条缺陷的另一半：
+   * 用户切完看着界面没变、盘上也没变，可这一轮的 Agent 行为已经按新包跑了）。
+   * 判据仍只有这一处实现，本口只把它露出来，不复制任何比较逻辑。
+   *
+   * @param sessionId 目标会话
+   * @returns 固定包名；不是席位会话 / 未注入席位判据 ⇒ undefined
+   */
+  public seatRolePackPinFor(sessionId: string): string | undefined {
+    return this.pinnedSeatRolePack(sessionId);
+  }
+
+  /**
    * 立即把某会话的角色包纠正到席位固定包，并交出「被纠正掉的原值」（未发生 ⇒ undefined）
    *
    * 与写入点强制的分工：写入点保证**任何一次写都不会把非法值落盘**；本口只解决「不用

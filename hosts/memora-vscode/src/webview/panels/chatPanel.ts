@@ -387,8 +387,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   private _pendingPrefill?: string;
   /** 右键「添加到对话」引用缓冲：对话视图未就绪时暂存，ready 后补发（与 _pendingPrefill 同构） */
   private _pendingRefs?: ChatRef[];
-  /** 面板自检编排（指令编号 / 下发 / 落盘口径全在 helpers/panelSelfCheckOps） */
-  // 自检编排只吃两个读口：面板视图 + 广播器本身（「主视图已解析」由视图判据给出，不另存布尔）
+  /** 面板自检编排（指令编号 / 下发 / 落盘口径全在 helpers/panelSelfCheckOps）；只吃视图 + 广播器两个读口 */
   private readonly _selfCheck = createPanelSelfCheckOps(() => this._view, this._views);
   /** 自检指令下发（`Memora: 面板自检` 命令的唯一执行面；返回「发没发出」） */
   readonly runPanelSelfCheck = this._selfCheck.run;

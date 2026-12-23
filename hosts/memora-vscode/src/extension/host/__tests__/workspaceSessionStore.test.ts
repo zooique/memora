@@ -1,4 +1,4 @@
-﻿/**
+/**
  * WorkspaceSessionStore 单元测试（ISessionStore 契约 + truncateFrom）
  *
  * 覆盖两类：
@@ -1447,4 +1447,63 @@ describe('历史只读闸（save 唯一写通道 / delete 引用即禁删）', (
     roundStore.save(roundStore.getByIdFresh(r1)!);
     expect(roundStore.getByIdFresh(r1)?.assistantMessage?.content).toBe('别窗口正文');
   });
+});
+
+/**
+ * 席位固定包的**只读读口**（`seatRolePackPinFor`）
+ *
+ * 为什么单列：切包路径要在「改活实例之前」拿到这个值（`settingsPanel.activateRole` 的
+ * 前置判据）。写成私有实现 + 别处再写一份比较逻辑，就是第二真源；这里锁的是
+ * 「读口只是同一判据的露出面」——指针换了，值跟着换（不缓存）。
+ */
+describe('seatRolePackPinFor —— 席位固定包的只读读口', () => {
+  let dir: string;
+  let roundStore: WorkspaceRoundStore;
+  let store: WorkspaceSessionStore;
+  /** 可变的「当前指针」（等价于 `sessionModes.listManagedSessionIds()[0]` 的现读形态） */
+  let pointer: string | undefined;
+
+  beforeEach(() => {
+    dir = makeTempDir('memora-seat-pin-test-');
+    roundStore = new WorkspaceRoundStore(dir);
+    roundStore.load();
+    store = new WorkspaceSessionStore(dir, roundStore);
+    store.load();
+    pointer = '2026-12-23-seat';
+    store.setSeatRolePackPin({ resolveSessionId: () => pointer, packName: 'memora宝' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('指针会话 ⇒ 返回固定包名（其他会话 ⇒ undefined）', () => {
+    expect(store.seatRolePackPinFor('2026-12-23-seat')).toBe('memora宝');
+    expect(store.seatRolePackPinFor('2026-12-23-other')).toBeUndefined();
+  });
+
+  it('指针换了 ⇒ 值跟着换（不缓存注入期的会话 id）', () => {
+    pointer = '2026-12-23-other';
+    expect(store.seatRolePackPinFor('2026-12-23-seat')).toBeUndefined();
+    expect(store.seatRolePackPinFor('2026-12-23-other')).toBe('memora宝');
+  });
+
+  it('指针为空（未打开任何会话）⇒ 任何会话都不是席位', () => {
+    pointer = undefined;
+    expect(store.seatRolePackPinFor('2026-12-23-seat')).toBeUndefined();
+  });
+
+  it('未注入席位判据（无助手席位的宿主）⇒ 恒 undefined，不误拦', () => {
+    setNewStore();
+    expect(store.seatRolePackPinFor('2026-12-23-seat')).toBeUndefined();
+  });
+
+  /** 换一个未注入判据的存储实例（独立临时目录，避免与上一个实例共用文件） */
+  function setNewStore(): void {
+    const otherDir = makeTempDir('memora-seat-pin-plain-');
+    const otherRoundStore = new WorkspaceRoundStore(otherDir);
+    otherRoundStore.load();
+    store = new WorkspaceSessionStore(otherDir, otherRoundStore);
+    store.load();
+  }
 });
