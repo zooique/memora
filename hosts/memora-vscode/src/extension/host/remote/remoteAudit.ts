@@ -10,6 +10,8 @@
  *
  * 边界：
  *   - **审计失败不得拖垮桥**：sink 抛错只记日志，`record()` 永不 reject；
+ *   - **卡住同样不许静默**：`sink.append` 超过 `AUDIT_WRITE_TIMEOUT_MS` 未返回即判「没落盘」，
+ *     走同一条「记日志」出口（卡住与成功外观相同，曾是取证链整条断掉的真因）；
  *   - 不做轮转 / 压缩 / 读取（那是运维面，不在本切片）；
  *   - 不 import vscode 与 fs：落盘目标经 `RemoteAuditSink` 注入。
  */
@@ -34,6 +36,20 @@ export interface RemoteAuditSink {
 }
 
 /**
+ * 单条审计写入的等待上限（毫秒）
+ *
+ * 存在的理由（2026-12-23 真机实测的直接教训）：`record` 原先只 `await sink.append`，
+ * 而 sink 内部第一句是 `await mkdir`。一旦这次 mkdir 在宿主里不 settle（既不 resolve 也不
+ * reject），append 就永远不返回，record 的 `catch` 也永远不触发 —— 于是「写进去了」与
+ * 「一个字节都没写」在外部**完全同形**。当天取证链就是这么断的：探针证明 append 被调用、
+ * 路径正确、没有任何异常，可日志文件一行都没有。
+ *
+ * 取值理由：正常 append 是毫秒级；磁盘/ACL 慢到 5s 已属异常。超过就判「这条没落盘」并
+ * 计入日志，不再无限等——审计是旁路证据，不能因为一条写不动就永远悬着。
+ */
+export const AUDIT_WRITE_TIMEOUT_MS = 5_000;
+
+/**
  * 审计日志（无状态，除注入的 sink / 时钟 / 日志口）
  */
 export class RemoteAuditLog {
@@ -41,21 +57,35 @@ export class RemoteAuditLog {
     private readonly sink: RemoteAuditSink,
     private readonly now: () => number = Date.now,
     private readonly log: (message: string) => void = () => undefined,
+    private readonly writeTimeoutMs: number = AUDIT_WRITE_TIMEOUT_MS,
   ) {}
 
   /**
    * 记录一条事件（一条一行 JSON）
    *
    * 永不抛出：审计是旁路证据，不能让「写日志失败」把桥的连接或握手判死。
+   * 也永不无限等待：超过 `writeTimeoutMs` 仍未返回即判「没落盘」并计入日志（见常量注释）。
    *
    * @param evt 事件内容（`at` 自动补齐）
    */
   async record(evt: Omit<RemoteAuditEvent, 'at'>): Promise<void> {
     const line = JSON.stringify({ at: this.now(), ...evt });
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.sink.append(line);
+      await Promise.race([
+        this.sink.append(line),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`append 超过 ${this.writeTimeoutMs}ms 未返回`)),
+            this.writeTimeoutMs,
+          );
+          timer.unref?.();
+        }),
+      ]);
     } catch (err) {
       this.log(`[REMOTE-AUDIT] 追加审计行失败：${String(err)}`);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 }

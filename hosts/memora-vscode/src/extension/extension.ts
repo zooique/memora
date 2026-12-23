@@ -672,7 +672,9 @@ export function activate(context: vscode.ExtensionContext): void {
     packName: ASSISTANT_ROLE_PACK,
   });
   // 面板取证落盘口（与远程桥同一目录同一文件：一条 JSON 一行，只追加）
-  initPanelAudit(context.globalStorageUri.fsPath);
+  // 审计写失败/超时必须进 memoraOutput：默认 noop 会让「一个字节都没落盘」与「写成功」外观相同
+  const panelAuditLogger = createVscodeLogger(memoraOutput);
+  initPanelAudit(context.globalStorageUri.fsPath, (message) => panelAuditLogger.warn(message));
 
   /**
    * 从代理会话历史重建「它开过哪些会话」

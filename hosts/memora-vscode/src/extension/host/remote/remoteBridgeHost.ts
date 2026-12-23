@@ -1072,10 +1072,23 @@ function createHostRemoteFs(): RemoteFs {
  */
 export function createAuditSink(dir: string): RemoteAuditSink {
   const file = path.join(dir, REMOTE_AUDIT_FILE_NAME);
+  /** 目录建过没有（只建一次，同步）：见下方 append 注释 */
+  let dirReady = false;
+  /**
+   * 建目录（同步、幂等）
+   *
+   * 为什么不在 `append` 里每次 `await mkdir`：那是「写不进去」被拖成「永远不返回」的唯一入口——
+   * 2026-12-23 真机实测中 append 被调用、路径正确、零异常，可文件一行都没有；把首个 await
+   * 换成同步建目录后，append 只剩一次 appendFile，失败必然落进 `RemoteAuditLog` 的 catch。
+   */
+  const ensureDir = (): void => {
+    if (dirReady) return;
+    fs.mkdirSync(dir, { recursive: true });
+    dirReady = true;
+  };
   return {
     append: async (line) => {
-      // 目录可能尚未创建（首次运行）；mkdir recursive 幂等
-      await fs.promises.mkdir(dir, { recursive: true });
+      ensureDir();
       await fs.promises.appendFile(file, `${line}\n`, 'utf8');
     },
   };

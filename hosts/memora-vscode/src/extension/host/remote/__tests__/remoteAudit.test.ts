@@ -53,4 +53,24 @@ describe('RemoteAuditLog — 追加式', () => {
     expect(logs.some((line) => line.includes('追加审计行失败'))).toBe(true);
     expect(logs.some((line) => line.includes('磁盘满'))).toBe(true);
   });
+
+  /**
+   * sink「永不返回」——比抛错更隐蔽的那一半
+   *
+   * 真机 2026-12-23 实证：append 被调用、路径正确、零异常，日志文件却一行都没有。
+   * 判据：卡住必须被超时判成「没落盘」并说出来，record 仍 resolve（审计不得拖垮调用方）。
+   */
+  it('sink 永不返回 → 超时后 record 仍 resolve，且把「没落盘」记进日志', async () => {
+    const hangingSink: RemoteAuditSink = {
+      // 永不 resolve / 永不 reject（模拟宿主里 append 内部 await 不 settle）
+      append: () => new Promise<void>(() => undefined),
+    };
+    const logs: string[] = [];
+    const log = new RemoteAuditLog(hangingSink, Date.now, (m) => logs.push(m), 30);
+
+    await expect(log.record({ event: 'panel_selfcheck_run' })).resolves.toBeUndefined();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('追加审计行失败');
+    expect(logs[0]).toContain('未返回');
+  });
 });

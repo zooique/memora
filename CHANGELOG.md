@@ -16,6 +16,8 @@
 
 ### Fixed（宿主）
 
+- **审计写入「卡住」与「写成功」外观完全一样**（`WEBVIEW-RENDER-STALL-1` 的取证链在 2026-12-23 真机上整条断在这里）：`RemoteAuditLog.record()` 只 `await sink.append()`，而 sink 的 append 第一句是 `await fs.promises.mkdir()`。当天窗口里 `remote-audit.log` 一行都写不出来，五层探针把范围压到底：`initPanelAudit` 被调用且目录正确、`auditPanel` 收到 `panel_selfcheck_run`/`panel_selfcheck_report`（`log=true`）、`append` 也被调用且目标路径正确，**却零异常零文件**；把写入换成同步直写同一路径仍然没有文件，后台 200 ms 轮询 20 s 也没捕捉到文件瞬间存在。唯一自洽解释是那个 `await` 没有 settle（探针证明了「进入了 append」，其后的同步写既没执行也没报错）——于是「写了」与「一个字节都没写」在外部没有任何差别，`record` 的 catch 永不触发，`log` 默认 noop 再把唯一线索吞掉。改法：① `createAuditSink` 的目录改成首次 append 时**同步建一次**（`mkdirSync` recursive + 一次性标志），`append` 只剩一次 `appendFile`；② `record` 给 append 加 `AUDIT_WRITE_TIMEOUT_MS = 5 s` 上限，超时即判「这条没落盘」并走既有日志出口（`record` 仍永不 reject，审计不拖垮桥）；③ `initPanelAudit` 增加日志落点参数，激活期接 `memoraOutput`。**对消费者**：审计一旦写不进去，「Memora」输出通道会留下明确的失败记录，不再出现「命令说已写出、文件里什么都没有」这种只能靠猜的状态。
+
 - **助手席位切角色包仍会被「切到内存里」**（`ASSISTANT-PACK-SILENT-RESET-1` 的另一半）：写入点的强制只保证**盘上**不落非固定包，而切包是「先改活实例、再写盘」两步——用户点选后 `agent.switchRolePack()` 已经生效，随后的 `updateSessionMeta` 才把盘上写回固定包，于是出现「盘上是 `memora宝`、这一轮的 Agent 却按新包作答」的分裂；旧实现连一句提示都不给，用户只看到「选了又变回去」。改法：切包动作在**动手之前**问席位判据（新增 `WorkspaceSessionStore.seatRolePackPinFor()`，只是既有私有判据的只读露出面，不复制比较逻辑），助手席位收到非固定包名即拒绝并向界面投同一条纠正提示（与写点共用 `assistantRolePackResetNotice` 这一个构造点），活实例与盘面因此天然一致。**对消费者**：在助手会话里切角色包会当场得到「这个席位固定用 `memora宝`」的说明，不再出现「切了好像生效、重开又变回来」。本条由代码推演定案（真机仅验过写点纠正，未验过切包前置拒绝）。
 
 - **面板自检「没收到回报」在日志里看不出来**（`WEBVIEW-RENDER-STALL-1` 取证面补口）：真死循环（页面永不返回）与「还没跑完」在 `remote-audit.log` 上同形——只有一行 `panel_selfcheck_run`，事后无从区分，只能靠两段对照反推。改法：每次下发指令同时武装一条 `blockMs + 30s` 的兜底等待，超时补写 `panel_selfcheck_timeout{seq,blockMs,waitedMs}`；回报到达即撤，视图已销毁则**不写**（页面被关掉不是卡死，判据就地从视图读口现读，不另存「面板已销毁」布尔）。**对消费者**：遇到真卡死时日志里会有一条明确的「这次的回报没来」证据，不必再依赖时好时坏的 Webview DevTools。

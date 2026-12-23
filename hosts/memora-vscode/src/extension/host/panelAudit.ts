@@ -25,9 +25,11 @@ let auditLog: RemoteAuditLog | undefined;
  * 初始化面板审计（激活期单点调用）
  *
  * @param globalStorageDir `context.globalStorageUri.fsPath`（与远程桥同一落盘目录）
+ * @param log 写失败/超时的落点（激活期接 `memoraOutput`）：**必须给**，否则「没落盘」在
+ *   `RemoteAuditLog` 里只进默认 noop，外部仍然看不见——2026-12-23 真机取证就卡在这
  */
-export function initPanelAudit(globalStorageDir: string): void {
-  auditLog = new RemoteAuditLog(createAuditSink(globalStorageDir));
+export function initPanelAudit(globalStorageDir: string, log?: (message: string) => void): void {
+  auditLog = new RemoteAuditLog(createAuditSink(globalStorageDir), undefined, log);
 }
 
 /**
