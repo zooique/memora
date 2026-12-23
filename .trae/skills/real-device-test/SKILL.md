@@ -183,6 +183,23 @@ code --install-extension .\memora-vscode.vsix --force
 | 鼠标点击（`SetCursorPos` + `mouse_event`） | 可用但需坐标 | 坐标必须**当帧截图**后取，不要跨帧复用 |
 | 面板 DevTools（`Developer: Open Webview Developer Tools`） | **可能根本打不开** | 本轮重装 vsix 后连点两次，`EnumWindows` 里没有任何 `Developer Tools` 窗口，命令面板回车也无反应 ⇒ **判据不得只依赖 DevTools** |
 
+### 脚本入口（唯一，别再在 %TEMP% 里手搓）
+
+`scripts/win-ui.ps1`——定位窗口、合成按键/点击、截图、跑命令面板指令，全在这一处。2026-12-23 实测通过（`list` / `find` / `shot` / `keys` / `palette`）。
+
+```powershell
+$s = ".trae\skills\real-device-test\scripts\win-ui.ps1"
+& $s -Action list -TitleLike "Visual Studio Code"        # 枚举可见窗口（HWND / PID / 标题）
+& $s -Action palette -TitleLike "memora_test - Visual Studio Code" -Text "Developer: Reload Window" -Shot "$env:TEMP\p.png"
+& $s -Action keys   -Text enter -TitleLike "memora_test - Visual Studio Code"
+& $s -Action run    -TitleLike "…" -Text "Memora: 打开助手对话" -WaitMs 1500 -Shot "$env:TEMP\after.png"
+& $s -Action shot   -Out "$env:TEMP\crop.png" -X 1400 -Y 40 -W 520 -H 1000
+```
+
+- `palette` 只打开并粘贴（**先看 `-Shot` 确认输入框里真有字**），`run` 才按回车执行；两步分开就是为了不再出现「以为发了其实没发」。
+- 组合键白名单：`enter` / `esc` / `tab` / `up` / `down` / `f12` / `ctrl+shift+p` / `ctrl+v` / `ctrl+l` / `ctrl+w` / `ctrl+shift+i` / `alt+f4`。
+- 脚本只驱动输入与取像素，**不判通过**；判据仍按 `rules/generic/real-device-acceptance-rules.md` 走世界态。
+
 已知失败模式（本轮踩到两次，记载以免重犯）：
 
 - **DevTools 抢焦点**：焦点还在 DevTools 窗口时发命令面板指令，指令会打进 DevTools 自己的命令面板（表现为「找不到任何命令」），主窗口毫无变化。
