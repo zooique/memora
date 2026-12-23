@@ -1,6 +1,6 @@
 ---
 name: real-device-test
-description: 把 memora 的 VS Code 宿主真正跑起来（F5 Extension Development Host）并按固定流程取证。当用户说「真机测试」「真机验收」「跑一下宿主看看」「F5 验一下」时使用。只管环境与取证，用例由调用方给出，不内置用例
+description: 把 memora 的 VS Code 宿主真正跑起来并按固定流程取证：模式 A 走 F5 开发宿主，模式 B 装 vsix 在真实窗口验；含无头 agent 的合成输入通道可靠性表。当用户说「真机测试」「真机验收」「跑一下宿主看看」「F5 验一下」「装包验一下」时使用。只管环境与取证，用例由调用方给出，不内置用例
 ---
 
 # memora 真机测试（VS Code 宿主）
@@ -147,6 +147,49 @@ Get-Item f:\zooique\memora\hosts\memora-vscode\dist\extension\extension.js |
 
    - 用例要触发工具调用时，先确认模型已配置（`Memora: 配置模型`）。模型不支持原生 function calling ⇒ 工具永不触发，记「前置能力缺失」，**不是本轮缺陷**。
 
+## 模式 B：安装态验收（装 vsix，不跑 F5）
+
+> 2026-12-22 实测补建。何时用：结论要对着**发出去的包**、或要在**真实用户窗口**（真实工作区、真实已装扩展、真实历史数据）里验。开发宿主（模式 A）验不了这些。
+
+1. 打包（宿主包内，三条打包闸自带）：
+
+```powershell
+cd f:\zooique\memora\hosts\memora-vscode; npm run package
+```
+
+必须看到 `verify-nls` / `verify-package-manifest` / `verify-vsix-paths` 全绿与 `Packaged: memora-vscode.vsix (N files, X MB)`；**把 N 与 X 记进报告头**（下一轮要确认装的就是这一份）。
+
+2. 安装 + 生效：
+
+```powershell
+code --install-extension .\memora-vscode.vsix --force
+# 然后：命令面板 → Developer: Reload Window
+```
+
+🔴 **装完不重载窗口 = 跑的还是旧代码**。报告必须写「装 vsix 的时刻」与「Reload Window 的时刻」。
+
+3. 日志落点的差别（别照抄模式 A 的路径）：安装态实测 `%APPDATA%\Code\logs\<启动时间戳>\` 下**可能只有 `cli.log`**，`exthost.log` 不落盘 ⇒ 本模式**必须自带落盘证据源**（被测项目内 `.memora\` 文件、审计日志、webview 自报数据），不能靠 exthost 日志。
+4. 判据与模式 A 相同；「判据落在世界态」见 [real-device-acceptance-rules.md](../../rules/generic/real-device-acceptance-rules.md) §八。
+
+## 无头 agent 的合成输入通道（2026-12-22 实测可靠性）
+
+只能靠键盘/鼠标合成驱动 GUI 时，按这张表选通道；**每一档失败都要截图确认后再换档**，不许盲发。
+
+| 通道 | 可靠性 | 实测备注 |
+| --- | --- | --- |
+| `EnumWindows` 取 HWND → `SetForegroundWindow` | 可靠 | 定位窗口的唯一正解；`Get-Process … MainWindowTitle` 会被子窗口（如 DevTools）顶替，本轮实测主窗口标题一度变成 `Developer Tools - …` |
+| `keybd_event` 组合键（`Ctrl+Shift+P`、`Enter`=0x0D、`Esc`=0x1B） | 可靠 | 命令面板、回车、取消都走它；`SendKeys`/`act.ps1 -Combo` 那类封装本轮多次空发 |
+| `Set-Clipboard` + `Ctrl+V` 粘贴命令名 | **时灵时不灵** | 本轮两次粘贴进命令面板无任何反应、第三次成功 ⇒ 先截图看输入框是否真出现文字，再按回车 |
+| 鼠标点击（`SetCursorPos` + `mouse_event`） | 可用但需坐标 | 坐标必须**当帧截图**后取，不要跨帧复用 |
+| 面板 DevTools（`Developer: Open Webview Developer Tools`） | **可能根本打不开** | 本轮重装 vsix 后连点两次，`EnumWindows` 里没有任何 `Developer Tools` 窗口，命令面板回车也无反应 ⇒ **判据不得只依赖 DevTools** |
+
+已知失败模式（本轮踩到两次，记载以免重犯）：
+
+- **DevTools 抢焦点**：焦点还在 DevTools 窗口时发命令面板指令，指令会打进 DevTools 自己的命令面板（表现为「找不到任何命令」），主窗口毫无变化。
+- **DevTools 关闭连带**：`Developer: Reload Window` 会顺带关掉已开的 webview DevTools，重载后要重新打开再取数。
+
+缺口（如实记，别假装已有）：面板内部的「探针有没有回音 / 文档有没有被换掉」目前只能靠 DevTools 读 `performance.timeOrigin`、`body.innerText`。若要摆脱这个通道，应新增宿主的自检命令让 webview 自报（本轮未做，属功能面）。
+
 ## 已知噪声签名
 
 | 项 | 内容 |
@@ -204,6 +247,8 @@ Get-Item f:\zooique\memora\hosts\memora-vscode\dist\extension\extension.js |
 - 测试期间**不许自己跑门禁 / 构建**（会重写宿主 `dist`，开发宿主打开与重载都读它）；也不许让别的会话跑（见 P2 第 1 条）。
 - 不许 `--no-verify`，不许关闸，不许降阈值，不许抬基线。
 - 测完**不自动提交、不推送、不发版**。
+- **不许把「动作已调用 / 日志已出现 / 命令返回成功」记成通过**——判据只认世界态变化（页面时间戳与文本、落盘文件 mtime 与哈希、端口与进程状态），见 `rules/generic/real-device-acceptance-rules.md` §八。
+- **一条判据被真机证否后，修完只能记「已改，复测未做」**——复测要重新取证，不许继承上一次的通过结论。
 
 ## 实测事实（2026-11-07 复核；这些配置文件一改本节即过期，引用前先看文件本身）
 
@@ -225,5 +270,10 @@ Get-Item f:\zooique\memora\hosts\memora-vscode\dist\extension\extension.js |
 | 宿主 watch | `npm run watch` = `tsc -watch -p ./`（**不产 bundle**） |
 | 同代校验 | 根 `npm run verify:dist-contract` |
 | 构建戳 | `hosts\memora-vscode\dist\.build-stamp.json`（`kernelDistHash` + `builtAt`） |
+| 安装态日志（2026-12-22 实测） | `%APPDATA%\Code\logs\<启动时间戳>\` 下**只有 `cli.log`**，无 `exthost.log` ⇒ 安装态取证必须自带落盘源 |
+| 安装态生效判据 | vsix `--force` 装完**必须 `Developer: Reload Window`**，否则跑的是旧代码 |
+| DevTools 可用性（2026-12-22 实测） | 重装 vsix 后连点两次 `Developer: Open Webview Developer Tools`，`EnumWindows` 无任何 `Developer Tools` 窗口、命令面板回车无反应 ⇒ 判据不得只依赖它 |
+| 主窗口标题（2026-12-22 实测） | 主窗口 `MainWindowTitle` 会被 DevTools 子窗口顶替成 `Developer Tools - …` ⇒ 必须 `EnumWindows` 取 HWND |
+| 剪贴板粘贴（2026-12-22 实测） | `Set-Clipboard` + `Ctrl+V` 打进命令面板：两次无反应、第三次成功 ⇒ 先截图确认再回车 |
 | 记忆锁 | `<项目>\.memora\.lock`（`{pid, acquiredAt, hostname}`；pid 已死则下次启动自动清理） |
 | 会话写锁 | Windows 命名管道 `\\.\pipe\memora-lock-<32 位 hex>`（进程退出即释放，无文件可删） |
