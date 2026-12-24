@@ -748,6 +748,9 @@ const lock = rp.getSwitchLockStatus(); // 切换防抖状态
 | `tools.registerTool(definition, handler)` | 注册自定义工具（会话级） |
 | `tools.list` | 所有工具定义（getter，`ToolDefinition[]`） |
 | `tools.execute(name, argsJson, extensions?)` → `Promise<string>` | 执行工具调用 |
+| `tools.setToolMounts(names)` | 注入工具挂载展开集（S1a；宿主对账唯一注入点，只影响 `source: 'mcp'` 工具） |
+| `tools.setSessionGrant(names)` | 注入本会话临时授权的 MCP 工具名集（S2 · 暴露面来源 a；只穿暴露面，不穿组面 / allowOnly / deny / 只读闸） |
+| `tools.explainToolSurface()` | 诊断出口（S0）：返回 `{ visible, blocked:[{name, layer, reason}] }`，与 `isToolExposed` 同一判定链 |
 
 ```typescript
 // 工具定义
