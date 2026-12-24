@@ -17,6 +17,7 @@
 ### Changed（内核）
 
 - **BREAKING**：MCP 桥接工具不再「注册即暴露」——须由用户把对应 server 挂载到当前角色才可见（`docs/方案-MCP与全局技能归属治理-20261222.md` §5.1 / S1a）。`ToolExecutor.registerTool` 新增可选 `source: 'host' | 'mcp'`（缺省 `'host'`，既有宿主原生工具行为不变）；MCP 注册入口显式传 `'mcp'`，判定链按来源二分：`'mcp'` 未命中角色挂载展开集即对 LLM 不可见、执行闸同拒，`toolWhitelist === null` 不再构成对 MCP 的放行。新增 `AgentOptions.toolMounts` / `AgentOptions.skillMounts` 与 `resolveMounts(rolePack, mounts)`（宿主对账唯一解析点）、`ToolExecutor.explainToolSurface()` 诊断出口；`SkillManager` 新增挂载维度（只约束用户级技能，未启用时默认全挂 = 现状等价，技能侧无迁移）；`ToolExecutor.setToolMounts` / `SkillManager.setMountedSkills` 支持运行期更新；`RolePackManager.onRolePackActivated` 由单槽改为多监听订阅（同一激活态可挂多个监听者，单个抛错不影响其余）——宿主据此在切角色包后即时重算挂载面。**对消费者**：升级后既有 MCP server 的工具默认不可见，首次启动弹一次二选一（保持现状：挂到当前角色 / 我自己重新分配）。
+- **未暴露工具的执行闸回喂改为按挡下层精确归因**（`MCP-MOUNT-GAP-1` · 方案 §8.3 #3）：此前五轴收窄共用一段笼统原因；现经唯一判定链 `exposureBlockLayer` 取首个挡下层，非 `mount` 层复用 S0 同源原因，`mount` 层回喂可操作提示（指路「设置 → 角色权限」或输入区「本会话 MCP」，仅提示、不自动挂载、不新增事件 / 控件）。**对消费者**：只改模型可见的拒绝文案，`[ERR:TOOL:NOT_EXPOSED]` 前缀与 `blocked / not_exposed` 语义不变。
 
 ## [Unreleased] · 宿主
 
@@ -30,6 +31,8 @@
 - **「恢复初始状态」升级为三个清理范围（ADR-052）**（`USER-DATA-RESET-3BTN-1`）：设置页「安全」tab 与命令面板从 1 个入口变 3 个，各自是独立**端点**而非同一动作的粒度调节——① **配置与凭据**（原按钮，清理逻辑与四通道顺序逐字保留，只改文案说清真实范围）；② **项目会话与记忆**（清所有项目 `projects/<项目键>/` 下的会话 / 轮次 / 记忆库 / 附件 / 输出 / 投影 / 台账，并连带清旧布局目录的同一批条目，否则下次启动会被迁回来；配置与凭据、`meta.json` / `.lock` / `.memora/` 全部保留）；③ **全部清空**（删整个用户数据根 `~/.memora`，连同 `no-workspace/`、旧版 `<根>/.memora` 这类不在任何类别清单里的残留，并同时跑 ①，因为 globalState / SecretStorage / 用户设置 / globalStorage 不在根里）。新命令 `memora.resetProjectData` / `memora.resetAllUserData`。删除前先释放已装配实例的库句柄（`memories.db` 是打开中的 WAL 库，Windows 上删打开中的文件必 `EPERM`），句柄释放失败则一个字节都不删；`$MEMORA_HOME` 被设成盘符根 / 家目录 / 工作目录时拒绝执行。**对消费者**：想只清记忆和会话、保留模型配置与 API Key 时，不必再被迫「全清后重新配置」；原先那个按钮的文案不再声称「项目数据完全保留」——它只清配置与凭据，会话与记忆确实保留，但这句话在三档并存后必须说清是哪个范围。
 
 ### Changed（宿主）
+
+- **角色权限页技能状态徽章区分「已禁用（全局）」/「未挂载（本角色）」**（`MCP-MOUNT-GAP-1` · 方案 §9-10）：全局停用的技能标「已禁用（全局）」；未全局停用但未挂载到当前角色的技能标「未挂载（本角色）」并取消绿色启用态，不再在未勾选复选框旁显示「Enabled」。另补真实 `assembleAgent` 挂载接线测试（6.3 装配期收窄 / 7.1 角色切换重算；`MCP-MOUNT-COVERAGE-1`）。**对消费者**：仅文案与测试，无行为变化。
 
 - **MCP 设置页只保留连接与审批，挂载归属移交「角色权限」页（S1b）**：MCP 页不再展示「哪个角色能用」，新增「管理角色挂载」跳转；空态文案改为指向 Settings → Role permissions 并说明未挂载工具不进模型工具列表。写口侧 `host/mounts.ts` 新增 `upsertMounts`（一次写盘批量记录级合并）、`removeMounts`（按主键删除并返回实际删除数）、`writeRoleSkillMounts`（替换某角色显式技能集，空集写 `NO_SKILL_MOUNT_REF`）；`mcpServerOps` 新增 `onServerAdded` 回调（新增 / 导入 server 成功后触发进池弹窗，编辑既有 server 不触发）。
 
