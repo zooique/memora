@@ -337,7 +337,8 @@ describe('工具执行器（6 个工具）', () => {
       const text = await exec.execute('web_search', JSON.stringify({ query: '不该执行' }));
       expect(text).toContain('[ERR:TOOL:NOT_EXPOSED]');
       // 旧文案把四轴收窄一律说成「角色包能力白名单未开启该能力」——错因会把模型
-      // 引向错误的排查方向；中性归因不得回潮
+      // 引向错误的排查方向；现在按唯一判定链精确归因到 deny 层，不得回退成白名单或笼统文案
+      expect(text).toContain('deny 清单');
       expect(text).not.toContain('白名单');
       expect(search).not.toHaveBeenCalled();
     });

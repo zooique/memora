@@ -93,11 +93,24 @@ describe('ToolExecutor 来源二分与挂载轴（S1a · D2）', () => {
   it('未挂载的 mcp 工具执行闸同拒（对 LLM 语义不存在，不穿透执行面）', async () => {
     executor.registerTool(POOL_TOOL_DEF, async () => 'ok', { source: 'mcp' });
     const out = await executor.execute(POOL_TOOL, '{}');
-    expect(out).toContain('本轮工具面未包含它');
+    expect(out).toContain('尚未挂载到当前角色');
 
     executor.setToolMounts([POOL_TOOL]);
     const ok = await executor.execute(POOL_TOOL, '{}');
     expect(ok).toBe('ok');
+  });
+
+  it('§8.3 #3 回喂：mount 层给出两个既有入口的可操作提示（只是入口，不是自动挂载）', async () => {
+    executor.registerTool(POOL_TOOL_DEF, async () => 'ok', { source: 'mcp' });
+    const outcomes: ToolOutcome[] = [];
+    const out = await executor.execute(POOL_TOOL, '{}', undefined, (o) => outcomes.push(o));
+
+    expect(out).toContain('[ERR:TOOL:NOT_EXPOSED]');
+    expect(out).toContain('尚未挂载到当前角色');
+    expect(out).toContain('设置 → 角色权限');
+    expect(out).toContain('本会话 MCP');
+    expect(out).not.toContain('已自动为你挂');
+    expect(outcomes[0]).toMatchObject({ status: 'blocked', blockedReason: 'not_exposed' });
   });
 
   it('toolWhitelist === null 不构成对 mcp 的放行（全开只覆盖内置特权工具）', () => {
@@ -152,7 +165,7 @@ describe('会话授权（来源 a · S2）', () => {
 
     executor.setSessionGrant([]);
     expect(executor.list.map((t) => t.name)).not.toContain(POOL_TOOL);
-    expect(await executor.execute(POOL_TOOL, '{}')).toContain('本轮工具面未包含它');
+    expect(await executor.execute(POOL_TOOL, '{}')).toContain('尚未挂载到当前角色');
   });
 
   it('会话授权不穿透三类前置否决：deny / allowOnly / 组面各自仍挡住', () => {

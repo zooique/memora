@@ -569,7 +569,7 @@ export interface ToolSurfaceExplanation {
   blocked: Array<{ name: string; layer: ExposureBlockLayer; reason: string }>;
 }
 
-/** 各挡下层的可读原因（S0 出口用；与层号一一对应，不参与任何判定） */
+/** 各挡下层的可读原因（S0 出口与执行闸 `not_exposed` 回喂共用同一映射；与层号一一对应，不参与任何判定） */
 const EXPOSURE_BLOCK_REASONS: Record<ExposureBlockLayer, string> = {
   'group:disabledTools': '角色包组面显式禁用了该工具',
   'group:disabledGroups': '角色包组面禁用了该工具所在组',
@@ -579,6 +579,21 @@ const EXPOSURE_BLOCK_REASONS: Record<ExposureBlockLayer, string> = {
   mount: 'MCP 桥接工具未挂载到当前角色',
   whitelist: '该特权工具不在角色能力位白名单内',
 };
+
+/**
+ * 未被挂载的 MCP 工具的执行闸回喂（§8.3 第 3 条：把配置时机挪到需要发生时）
+ *
+ * 只指路、不代做：指向 S1b「设置 → 角色权限」（长期挂载）与 S2 输入区「本会话 MCP」（临时授权）
+ * 两个既有入口，不自动挂载、不新增事件 / 控件（§10 反过检）；模型按文案提示用户操作后再试。
+ */
+const NOT_EXPOSED_MOUNT_CAUSE =
+  'MCP 工具尚未挂载到当前角色。请提示用户：打开「设置 → 角色权限」把对应服务器挂到当前角色，' +
+  '或在输入区点击「本会话 MCP」临时授权（仅本会话有效）；用户操作后再试，不要自行重试或声称已经挂载';
+
+/** 执行闸回喂原因：层号取唯一判定链，仅 mount 层换成可操作提示（其余层复用 S0 同源原因） */
+function notExposedCause(layer: ExposureBlockLayer): string {
+  return layer === 'mount' ? NOT_EXPOSED_MOUNT_CAUSE : EXPOSURE_BLOCK_REASONS[layer];
+}
 
 /** plan_item_id 寻址解析结果（ok = 已解析为真实任务项 uuid；fail = 错误文案直接回 LLM，**不带前缀**——
  *  前缀由调用方经 `failedOutcomeWithCode('ARGUMENT_ERROR', …)` 统一派生，此处不手抄） */
@@ -1778,18 +1793,17 @@ export class ToolExecutor {
     // 已知代价（口径 b：执行时现算）：本闸只判「能力面是否暴露」，不消费 loop 的逐轮过滤
     // （`searchDisabled`）。同批内搜索限额置真后，web_search 仍判 exposed，由 search_limit
     // 护栏挡下；若把逐轮屏蔽并入本闸，会出现「模型本轮刚看到、执行时却判未暴露」的假拒。
-    if (this.assembledTools.some((t) => t.name === name) && !this.isToolExposed(name)) {
-      // 文案构造收口到 notExposedOutcome（与 loop 的 read_image / remember_intel 旁路共用同一前缀）
-      // cause 给**中性归因**：`isToolExposed` 有五条收窄轴（组面 / allow-only / deny / 挂载 / 能力位白名单），
-      // 任一都能让本闸命中——单点写「白名单未开启」会把子会话只读、宿主封闭面的拒绝说成另一回事
-      // （谎报位点：模型据错因去自查，方向必然错）。精确到轴的成本高于收益，故如实指路而非猜因。
-      const outcome = notExposedOutcome(
-        name,
-        '本轮工具面未包含它——可能因角色能力位未开启、所在工具组被禁用、池内工具未挂载到当前角色，' +
-          '或宿主 / 子会话按面禁用；以系统提示中的工具清单为准',
-      );
-      emitOutcome?.(outcome);
-      return outcome.text;
+    if (this.assembledTools.some((t) => t.name === name)) {
+      // 层号取唯一判定链（与 S0 explainToolSurface 同源，不另抄层序）；未放行时 layer 必非 null
+      const layer = this.exposureBlockLayer(name);
+      if (layer !== null) {
+        // 文案构造收口到 notExposedOutcome（与 loop 的 read_image / remember_intel 旁路共用同一前缀）。
+        // 归因按挡下层精确给（K3-NOTEXPOSED-CAUSE-1 的中性笼统文案已退役）：mount 层给可操作提示
+        // 指向角色权限 / 本会话 MCP 两个既有入口；其余层复用 EXPOSURE_BLOCK_REASONS 同源原因。
+        const outcome = notExposedOutcome(name, notExposedCause(layer));
+        emitOutcome?.(outcome);
+        return outcome.text;
+      }
     }
 
     // 参数类型校验 + 自动修正
