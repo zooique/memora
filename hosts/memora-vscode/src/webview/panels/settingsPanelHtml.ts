@@ -27,6 +27,7 @@ import { buildMcpBodyHtml } from './settingsMcpHtml.js';
 import { buildWorksBodyHtml } from './settingsWorksHtml.js';
 import { buildGeneralBodyHtml } from './settingsGeneralHtml.js';
 import { buildRemoteBodyHtml } from './settingsRemoteHtml.js';
+import { buildPermissionsBodyHtml } from './settingsPermissionsHtml.js';
 import {
   DEFAULT_SETTINGS_TAB,
   SETTINGS_TABS,
@@ -63,6 +64,9 @@ const GENERAL_BODY_HTML = buildGeneralBodyHtml(vscode.l10n);
 /** Remote body built at import time with the host localizer (same reason as the works body). */
 const REMOTE_BODY_HTML = buildRemoteBodyHtml(vscode.l10n);
 
+/** Role permissions body built at import time with the host localizer (same reason as the works body). */
+const PERMISSIONS_BODY_HTML = buildPermissionsBodyHtml(vscode.l10n);
+
 /**
  * 各选项卡主体骨架（**不含外层 root 容器**——root 与 tab 按钮均由 {@link buildHtml} 统一生成）
  *
@@ -71,6 +75,7 @@ const REMOTE_BODY_HTML = buildRemoteBodyHtml(vscode.l10n);
 const TAB_BODY_HTML: Record<SettingsTab, string> = {
   memory: MEMORY_BODY_HTML,
   roles: ROLES_BODY_HTML,
+  permissions: PERMISSIONS_BODY_HTML,
   config: CONFIG_BODY_HTML,
   skills: SKILLS_BODY_HTML,
   mcp: MCP_BODY_HTML,

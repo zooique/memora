@@ -56,15 +56,19 @@ import type {
   UserDataResetKind,
   WebviewToExtensionMessage,
 } from '../../shared/protocol.js';
-// MCP 运行时状态（MCP 选项卡的观察面；真源 = 已应用配置 ∪ 运行态 ∪ 失败表）
-import {
-  getMcpServerStatus,
-  reconcileMcpConfig,
-  restartMcpServer,
-  setMcpStatusListener,
-} from '../../extension/host/mcp/runtime.js';
+// MCP 运行时状态监听器（MCP 状态快照 / 写操作接线已外置到 mcpPanelWiring，守 max-lines）
+import { setMcpStatusListener } from '../../extension/host/mcp/runtime.js';
 // MCP 写操作实现（`mcp_write` 全部 op 的唯一落点；写配置/回执/重启/接入都在那边）
 import { applyMcpWrite, type McpOpsDeps } from './mcpServerOps.js';
+// 面板 → MCP 页接线（状态推送 / 写操作依赖 / 进池弹窗；外置理由同 settingsStatusPush）
+import { mcpOpsDepsOf, pushMcpStatusOf, type McpPanelPort } from './mcpPanelWiring.js';
+// 角色权限页（S1b）：挂载表读写唯一实现（本文件只留委派，守 max-lines）
+import {
+  applyPermissionsAction,
+  promptMountNewServer,
+  pushPermissionsStatus,
+  type PermissionsDeps,
+} from './permissionsOps.js';
 // 记忆写操作（删除/恢复/永久删除/清空/编辑/清理）：面板只留一行委派，保住 max-lines 余量
 import {
   clearRecycleOp,
@@ -75,8 +79,6 @@ import {
   runCleanupOp,
   type MemoryOpsContext,
 } from './settingsMemoryOps.js';
-// 配置原值 = 面板列表的「有哪些」，只经唯一读取点（禁就地 getConfiguration，判据散点）
-import { readMcpServers, readMcpToolAllowlist } from '../../extension/mcpConfig.js';
 // 配置写入唯一通道（5s 超时兜底：只读/受管设置上 update 可能永不 settle ⇒ 静默吞输入）
 import { writeErrorText, writeSetting } from '../../extension/settingsWrite.js';
 // tab 标识 / 顺序 / 可见名唯一真源：本文件此前手写的两处联合都漏了 'security'
@@ -795,6 +797,8 @@ export class MemoraSettingsPanel {
       await applyMcpWrite(this.mcpOpsDeps(), msg);
       return;
     }
+    // 角色权限页（S1b）：只写挂载表；写后由 permissionsOps 重推快照
+    if (msg.type === 'role_permissions') return applyPermissionsAction(this.permissionsDeps(), msg);
     // 自定义搜索引擎清单：持久化 + 回显编辑器
     if (msg.type === 'custom_search_engines_set') {
       await setCustomSearchEnginesOp(this.securityOpsDeps(), msg.engines);
@@ -1685,57 +1689,38 @@ export class MemoraSettingsPanel {
    * 由 runtime 的状态监听器回调到这里（监听器在本文件构造器里注册，理由见该处注释）。
    */
   public pushMcpStatus(ack?: McpWriteAckDto): void {
-    const configured = readMcpServers();
-    const { servers, omitted } = getMcpServerStatus(configured);
-    this.post({ type: 'mcp_status', servers, omitted, ...(ack ? { ack } : {}) });
+    pushMcpStatusOf(this.mcpPort(), ack);
   }
 
-  /**
-   * 构造 MCP 写操作依赖（注入给 mcpServerOps —— 写操作实现不持有 panel 实例）
-   *
-   * 三件事都是回调注入：回推 / 回执 / 重启/接入。`restart` 只走**已装配**的 agent
-   * （不懒装配：重启是「恢复现有运行时」，不该顺手把 Agent 拉起来）；`connect` 正相反，
-   * 它就是「待接入」那张卡的唯一出路——走 `ensureAgent()`（与对话面板共用同一
-   * `AgentRegistry` 按会话取用面，不会出现第二个 MCP 运行时）。
-   */
-  private mcpOpsDeps(): McpOpsDeps {
+  /** 面板 → MCP 页接线端口（状态推送 / 写操作依赖 / 进池弹窗共用一份；实现在 mcpPanelWiring） */
+  private mcpPort(): McpPanelPort {
     return {
-      // ack 原样透传：写操作的收尾回执只在「带着 ack 的那一次」回推里有（视图按 reqId 认领）
-      pushStatus: (ack) => this.pushMcpStatus(ack),
-      notice: (level, message) => this.post({ type: 'notice', level, message }),
-      connect: async () => {
-        // 「接入」= 按当前配置让运行态追平（pending 的判据 = 「该名没进 applied」，
-        // 本动作就是让它进 applied）。**不能**拿「Agent 是否装配过」当完成条件：
-        // 装配早于配置变更 / 热更被静默跳过时两者会同时成立，按钮就成了假动作。
-        // 未装配才懒装配（与 restart「只走已装配」相对，语义见 mcpServerOps 的 deps 注释）。
-        // 装配判据的检查只在 ensureAgent 内部一处（这里不复制一份「是否已登记」）。
-        const agent = await this.ensureAgent();
-        // ensureAgent 的失败已在窗口层提示过（无工作区 → warning / 装配异常 → error），
-        // 这里只补一条指向它的回执：让用户知道「点了接入、没成功」而不是按钮失灵。
-        if (!agent) {
-          return { ok: false, error: l10n.t('Assembly did not complete (see the window notice)') };
-        }
-        const result = await reconcileMcpConfig(agent, readMcpServers(), {
-          allowlist: readMcpToolAllowlist(),
-        });
-        // 差分内部已 notifyStatus；这里兜底再推一次，覆盖「状态无变化时监听器不触发」的路径
-        this.pushMcpStatus();
-        return result;
+      post: (msg) => this.post(msg),
+      ensureAgent: () => this.ensureAgent(),
+      peekAgent: () => this._peekAgent?.(),
+      onServerAdded: async (names) => {
+        for (const name of names) await promptMountNewServer(this.permissionsDeps(), name);
       },
-      restart: async (name) => {
-        // 只探视已登记实例：未装配时「按当前配置启动」是下次装配的天然行为，不为重启而装配
-        const agent = this._peekAgent?.();
-        if (!agent) {
-          return {
-            ok: false,
-            error: l10n.t(
-              'Agent not assembled (it starts with the current config on the next assembly; no restart needed)',
-            ),
-          };
-        }
-        // 日志/版本不在此传：runtime 沿用最近一次应用配置时的注入值（单点，不为此加面板字段）
-        return restartMcpServer(agent, name);
-      },
+    };
+  }
+
+  private mcpOpsDeps(): McpOpsDeps {
+    return mcpOpsDepsOf(this.mcpPort());
+  }
+
+  /** 角色权限页（S1b）：加载委派到 permissionsOps（写挂载表；本页不碰 MCP 配置） */
+  private loadPermissions(): Promise<void> {
+    return pushPermissionsStatus(this.permissionsDeps());
+  }
+
+  /** 角色权限页依赖（读面全用既有单点：角色包读取面 / 技能来源 / 当前角色） */
+  private permissionsDeps(): PermissionsDeps {
+    return {
+      post: (msg) => this.post(msg),
+      readRolePacks: () => this.rolePackManagerForRead(),
+      rolePackSource: (filePath) => this.rolePackSource(filePath),
+      readSkills: async () => this.skillSource(await this.ensureAgent().catch(() => undefined)),
+      activeRolePack: () => this._peekAgent?.()?.rolePacks?.activeName ?? this.draftRolePackName(),
     };
   }
 
@@ -1781,6 +1766,8 @@ export class MemoraSettingsPanel {
     // MCP 子视图：服务器/工具运行态（无独立拉取消息，统一由本函数推送——
     // 未装配时是合法空态，装配完成后由 extension 的热更回推覆盖）
     this.pushMcpStatus();
+    // 角色权限页（S1b）：角色 × 池内物件的挂载快照
+    void this.loadPermissions();
     void this.works.load();
     // 远程控制页：状态快照（桥运行时 + 设备表 + 审计尾）；未注入执行面时为空操作
     pushRemoteSettingsStatus(this._remoteOps, (m) => this.post(m));

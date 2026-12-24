@@ -28,8 +28,13 @@ import {
 } from '../../extension/host/sessionModeStore.js';
 // 新建会话元数据拼装（出生来源 / 标题 / 角色包 / 范围声明）：单点外置，面板只留一行调用
 import { newSessionMeta, type CreateSessionOptions } from '../helpers/newSessionMeta.js';
-// 角色包名 → 展示名（纯查表）：为 max-lines 外置，面板只留调用
-import { roleDisplayName } from '../helpers/roleDisplayName.js';
+// 轮次取证 / 角色能力投影外置（守 max-lines 只降不升）
+import {
+  buildRoundMetaOf,
+  postCapabilityBadgeTo,
+  postRolePackProjection,
+} from '../helpers/chatProjection.js';
+import { createSessionGrantOps } from './sessionGrantOps.js';
 import { resolveAttachmentsDir } from '../../extension/host/projectDataDir.js';
 import { salvageInterruptedRounds } from '../../extension/host/interruptedSalvage.js';
 import { ingestImage } from '../../extension/host/imageIngest.js';
@@ -150,11 +155,6 @@ import {
 // 待发队列操作（清空 / 删单条）：读写顺序 + 丢弃信号 + 快照契约归并，面板只注入窄依赖
 // pendingQueueDeps() 返回类型由调用点 dispatchPendingQueueAction 的参数契约结构校验，不重复标注
 import { dispatchPendingQueueAction } from '../helpers/pendingQueueActions.js';
-// 角色包 → 能力徽章 / team 的纯投影（含能力三态判定出口），本面板只负责投递
-import {
-  capabilityBadgePayload,
-  activeTeamForProtocol,
-} from '../helpers/roleCapabilityProjection.js';
 // 启动会话对齐（判据与切换外置，错误投递由面板注入）
 import { alignKernelSessionTo } from '../helpers/sessionStartupAlign.js';
 import { toNoticeText } from '../../extension/host/noticeText.js';
@@ -413,6 +413,14 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     post: (msg) => this.post(msg),
     pushRefs: (refs) => this.pushRefs(refs),
     hasView: () => Boolean(this._view),
+  });
+  /** 输入区会话授权（S2 · 仅工具面 · 会话内存态）：切会话清空、不落盘 */
+  private readonly _sessionGrant = createSessionGrantOps({
+    post: (msg) => this.post(msg),
+    getAgent: () => this.getCurrentAgent(),
+    ensureAgent: () => this.ensureAgent(),
+    activeRolePack: () => this._agent?.rolePackManager?.activeName ?? this._activeRolePack ?? null,
+    getSessionId: () => this._currentSessionId,
   });
   /**
    * 问答结构破坏性操作域（B9-D-3 外置）：截断核 + 删除问答
@@ -1268,25 +1276,12 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     providerConfig: LlmProviderConfig | undefined,
     agent: Agent,
   ): ProcessMetaPayload {
-    const role = roleDisplayName(agent.rolePackManager?.activeName ?? '', agent) || 'AI';
-    const llm = this._activeProviderDisplayName || this._providerStore.getActiveName() || '';
-    const model = providerConfig?.model;
-    // reasoning_effort 转达口径（流首**配置面**快照）：仅策略键 multiStepReasoning='manual' 发 'low'，
-    // 其余不发送（缺省不入包）。⚠️ 非「实际发送面」——llmCaller 的 truncatedRetry 可在运行时置入
-    // 'low'（截断换策略，T2），流首快照天然不可见；实际发送面以截断救回计数（truncationRecoveryCount）
-    // 佐证。providerKind 当前唯一适配器形态（内核工厂只产 OpenAI 兼容）
-    const reasoningMode = agent.rolePackManager?.getActive()?.strategy.act?.multiStepReasoning;
-    return {
-      role,
-      llm,
-      model,
-      contextWindow: resolveContextWindow(providerConfig?.contextWindow),
-      // 输出上限记**生效值**（内核 buildChatOptions 裁决后的实际请求值）：per-LLM 配置与角色包
-      // act.outputLimit 取更小值，故配置值不能代表已发出去的值；agent 未装配时回落配置面。
-      maxTokens: agent.getEffectiveMaxTokens() ?? providerConfig?.maxTokens,
-      reasoningEffort: reasoningMode === 'manual' ? 'low' : undefined,
-      providerKind: 'openai-compatible',
-    };
+    return buildRoundMetaOf(
+      providerConfig,
+      agent,
+      this._activeProviderDisplayName,
+      this._providerStore.getActiveName() || '',
+    );
   }
 
   /** 推送工具权限徽章（角色切换后能力面随之变化；投影真源在 helper） */
@@ -1294,8 +1289,7 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     agent = this._agent,
     sessionId: string = this._currentSessionId,
   ): void {
-    const badge = capabilityBadgePayload(agent);
-    if (badge) this.postToSession(sessionId, badge);
+    postCapabilityBadgeTo((sid, msg) => this.postToSession(sid, msg), agent, sessionId);
   }
 
   /**
@@ -1310,16 +1304,13 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     traitsAgent = this._agent,
     sessionId: string = this._currentSessionId,
   ): void {
-    if (!name) {
-      this.postToSession(sessionId, { type: 'chat_role_pack', rolePack: '', traits: undefined });
-      return;
-    }
-    this.postToSession(sessionId, {
-      type: 'chat_role_pack',
-      rolePack: roleDisplayName(name, this._agent),
-      traits: this.getActiveTraits(traitsAgent),
-      team: activeTeamForProtocol(this._agent),
-    });
+    postRolePackProjection(
+      (sid, msg) => this.postToSession(sid, msg),
+      name,
+      traitsAgent,
+      this._agent,
+      sessionId,
+    );
   }
 
   /**
@@ -1560,6 +1551,9 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
       // 下行存活回音（WEBVIEW-RENDER-STALL-1）：脚本真的读到并处理了探针。判据在广播器里，
       // 这里只转交——不驱动任何 UI 状态（探针不得改变界面）。
       this._views.onPong();
+    } else if (msg.type === 'session_grant') {
+      // 输入区会话授权（S2 · 只覆盖工具面）：真源在 ops 闭包内存，切会话 clear
+      void this._sessionGrant.handleAction(msg);
     } else {
       // 未知消息类型（HOST-CTX-12）：**不静默丢弃**。正常不可能到达——两侧编译自同一份
       // protocol.ts；一旦出现 = webview 脚本与宿主**不是同一版本**（最常见：改 src 后重编译
@@ -1956,7 +1950,10 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
   /** 会话导航唯一写点：内存字段 + 「上次停留」指针必须成对更新
    * （只赋值不落盘 = 复现 SESSION-RESUME-1：切过去看历史、重启跳回别处，且症状静默）。 */
   private setCurrentSessionId(sessionId: string): void {
+    const changed = this._currentSessionId !== sessionId;
     this._currentSessionId = sessionId;
+    // 会话授权只属于当前显示会话：切会话即清空（内存态，不落盘）
+    if (changed) this._sessionGrant.clear();
     // 切会话 = 换了一个输入框：旧框里的字属于上一条会话，不是「用户此刻正在打字」。
     // 不复位就会把上一会话的「在打字」带到新会话，落定主动汇报被一条**已不在屏上**的
     // 草稿永久压住（新会话里用户根本没敲字）。回放会把新会话自己的草稿填回，但那是文本、
@@ -2580,6 +2577,8 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
     this.pushRolePacks();
     // 装配完成即补推工具权限徽章
     this.postCapabilityBadge();
+    // 装配完成后重放本会话授权集合并补推快照（新执行器不得丢失已授权 server）
+    this._sessionGrant.onAgentReady();
     // 装配完成统一补推三源技能清单（SSOT 收紧：setAgent 与 ensureAgent 懒装配共用本入口，
     // 角色信息与技能清单同一"装配后刷新"逻辑，杜绝某条路径漏推 → composer 下拉为空）
     this.pushSkillList();
@@ -2605,16 +2604,6 @@ export class MemoraChatViewProvider implements vscode.WebviewViewProvider {
         readSessionRolePackName(this.sessionStore, sessionId),
       ),
     );
-  }
-
-  /**
-   * 获取当前激活角色包的性格特征（traits）
-   *
-   * 从 RolePackManager.getActive() 读取装配后的 traits，用于 chat_role_pack
-   * 协议消息的徽章/顶栏展示。无激活角色或无 traits 时返回 undefined。
-   */
-  private getActiveTraits(agent = this._agent): Record<string, number> | undefined {
-    return agent?.rolePackManager?.getActive()?.traits;
   }
 
   /**

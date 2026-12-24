@@ -124,6 +124,7 @@ describe('真实 stdio 连接（fixtures/fakeMcpServer.mjs）', () => {
           handlers.delete(name);
         },
         setToolMounts: () => {},
+        setSessionGrant: () => {},
       };
       registerServerTools(registrar, bindings, (originalName, args) =>
         connection.callTool(originalName, args),

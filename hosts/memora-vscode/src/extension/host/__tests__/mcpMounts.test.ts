@@ -50,8 +50,16 @@ vi.mock('vscode', () => ({
   window: { showInformationMessage: h.showInformationMessage },
 }));
 
-import { BUILTIN_FALLBACK_PACK } from '@zooique/memora';
-import { MOUNTS_SETTING_KEY, MCP_MOUNT_MIGRATION_KEY, readMounts, upsertMount } from '../mounts.js';
+import { BUILTIN_FALLBACK_PACK, NO_SKILL_MOUNT_REF } from '@zooique/memora';
+import {
+  MOUNTS_SETTING_KEY,
+  MCP_MOUNT_MIGRATION_KEY,
+  readMounts,
+  removeMounts,
+  upsertMount,
+  upsertMounts,
+  writeRoleSkillMounts,
+} from '../mounts.js';
 import { runMcpMountMigrationOnce } from '../mcpMountMigration.js';
 import { promptMcpMountMigration } from '../mcpMountMigrationPrompt.js';
 
@@ -122,6 +130,80 @@ describe('挂载表存储（host/mounts.ts · 用户级设置 memora.mounts）',
       /write failed/,
     );
     expect(h.configStore.has(MOUNTS_SETTING_KEY)).toBe(false);
+  });
+});
+
+describe('挂载表批量写口（S1b：upsertMounts / removeMounts / writeRoleSkillMounts）', () => {
+  it('upsertMounts 一次写盘、主键去重、保留同记录未知字段与未知条目', async () => {
+    h.configStore.set(MOUNTS_SETTING_KEY, [
+      'legacy-string-entry',
+      { rolePack: '甲', kind: 'server', ref: 'fs', futureField: 7 },
+    ]);
+    await upsertMounts([
+      { rolePack: '甲', kind: 'server', ref: 'fs' },
+      { rolePack: '乙', kind: 'server', ref: 'git' },
+      { rolePack: '乙', kind: 'server', ref: 'git' },
+    ]);
+    const raw = h.configStore.get(MOUNTS_SETTING_KEY) as unknown[];
+    expect(raw).toHaveLength(3);
+    expect(raw[0]).toBe('legacy-string-entry');
+    expect(raw[1]).toMatchObject({ rolePack: '甲', kind: 'server', ref: 'fs', futureField: 7 });
+    expect(raw[2]).toEqual({ rolePack: '乙', kind: 'server', ref: 'git' });
+    expect(readMounts()).toHaveLength(2);
+  });
+
+  it('removeMounts 只删命中主键，返回实际删除数；未命中不写盘', async () => {
+    await upsertMounts([
+      { rolePack: '甲', kind: 'server', ref: 'fs' },
+      { rolePack: '甲', kind: 'skill', ref: 's-a' },
+      { rolePack: '乙', kind: 'server', ref: 'fs' },
+    ]);
+    const removed = await removeMounts([
+      { rolePack: '甲', kind: 'server', ref: 'fs' },
+      { rolePack: '丙', kind: 'server', ref: 'nope' },
+    ]);
+    expect(removed).toBe(1);
+    expect(readMounts()).toEqual([
+      { rolePack: '甲', kind: 'skill', ref: 's-a' },
+      { rolePack: '乙', kind: 'server', ref: 'fs' },
+    ]);
+    const writesBefore = h.config.updateImpl;
+    let wrote = 0;
+    h.config.updateImpl = async (key, value) => {
+      wrote += 1;
+      await writesBefore(key, value);
+    };
+    expect(await removeMounts([{ rolePack: '甲', kind: 'server', ref: 'fs' }])).toBe(0);
+    expect(wrote).toBe(0);
+  });
+
+  it('writeRoleSkillMounts：替换该角色 skill 记录，保留其它记录/未知条目/同记录未知字段', async () => {
+    h.configStore.set(MOUNTS_SETTING_KEY, [
+      { rolePack: '甲', kind: 'skill', ref: 'old', futureField: 'keep' },
+      { rolePack: '甲', kind: 'server', ref: 'fs' },
+      { rolePack: '乙', kind: 'skill', ref: 'other' },
+      'unknown-entry',
+    ]);
+    await writeRoleSkillMounts('甲', ['old', 'new', 'new']);
+    const raw = h.configStore.get(MOUNTS_SETTING_KEY) as unknown[];
+    expect(raw).toContain('unknown-entry');
+    expect(readMounts()).toEqual(
+      expect.arrayContaining([
+        { rolePack: '甲', kind: 'skill', ref: 'old', futureField: 'keep' },
+        { rolePack: '甲', kind: 'skill', ref: 'new' },
+        { rolePack: '甲', kind: 'server', ref: 'fs' },
+        { rolePack: '乙', kind: 'skill', ref: 'other' },
+      ]),
+    );
+    expect(readMounts().filter((r) => r.rolePack === '甲' && r.kind === 'skill')).toHaveLength(2);
+  });
+
+  it('writeRoleSkillMounts 空集写空集哨兵：记录仍在（不回落「无记录 = 默认全挂」）', async () => {
+    await upsertMount({ rolePack: '甲', kind: 'skill', ref: 'a' });
+    await writeRoleSkillMounts('甲', []);
+    expect(readMounts()).toEqual([{ rolePack: '甲', kind: 'skill', ref: NO_SKILL_MOUNT_REF }]);
+    await writeRoleSkillMounts('甲', [NO_SKILL_MOUNT_REF]);
+    expect(readMounts().every((r) => r.ref === NO_SKILL_MOUNT_REF)).toBe(true);
   });
 });
 

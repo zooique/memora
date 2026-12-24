@@ -713,6 +713,11 @@ const WEBVIEW_PANELS = {
       'webview/styles/workbenchStyles.ts',
       'webview/helpers/workbenchModel.ts',
       'webview/helpers/workbenchReadPorts.ts',
+      // S2 会话授权（2026-12-24）：输入区轻入口视图 / 宿主执行面 / 样式 / 投影外置件
+      'webview/scripts/sessionGrantView.ts',
+      'webview/panels/sessionGrantOps.ts',
+      'webview/styles/sessionGrantStyles.ts',
+      'webview/helpers/chatProjection.ts',
     ],
   },
   // 记忆页（B2）：骨架 / 运行时脚本 / 样式全部迁完，判据⑰ 生效。
@@ -864,6 +869,19 @@ const WEBVIEW_PANELS = {
       'webview/helpers/remoteStatusPush.ts',
       'webview/styles/remoteStyles.ts',
       'extension/host/remote/remoteSettingsOps.ts',
+    ],
+  },
+  // 角色权限页（2026-12-24 · S1b）：骨架 / 运行时 / 样式 + 挂载写入与池快照执行面。
+  // `extension/host/mounts.ts` 是挂载表唯一写口（`l10n.t` 源键），登记在此让写口失败文案进 ⑰ 判据网。
+  permissions: {
+    state: 'migrated',
+    files: [
+      'shared/settingsTabs.ts',
+      'webview/panels/settingsPermissionsHtml.ts',
+      'webview/scripts/permissionsView.ts',
+      'webview/styles/permissionsStyles.ts',
+      'webview/panels/permissionsOps.ts',
+      'extension/host/mounts.ts',
     ],
   },
 };

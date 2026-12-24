@@ -35,6 +35,7 @@ const stylesText = readdirSync(stylesDir)
 const LOADER_SNIPPETS = {
   memory: 'this.loadMemory()',
   roles: 'this.loadRoles()',
+  permissions: 'this.loadPermissions()',
   config: 'this.loadConfig()',
   skills: 'this.loadSkills()',
   mcp: 'this.pushMcpStatus()',
@@ -119,6 +120,7 @@ describe('加一页接线守卫（静默半残 → 可红）', () => {
     WORKS_BODY_HTML: 'settingsWorksHtml.ts',
     GENERAL_BODY_HTML: 'settingsGeneralHtml.ts',
     REMOTE_BODY_HTML: 'settingsRemoteHtml.ts',
+    PERMISSIONS_BODY_HTML: 'settingsPermissionsHtml.ts',
   };
   const panelsDir = join(SRC, 'webview/panels');
   const htmlLines = htmlSrc.split('\n');

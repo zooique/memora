@@ -29,6 +29,7 @@ import {
   resyncServerTools,
   restartMcpServer,
   setAgentMountedServers,
+  setAgentSessionGrantedServers,
   setMcpStatusListener,
   shouldWarnToolBudget,
   startMcpServers,
@@ -86,12 +87,15 @@ function fakeRegistrar(): {
   policyOf: (name: string) => ToolDefinition['confirmPolicy'];
   /** 最近一次下穿的挂载展开集（S1a 断言用） */
   lastMounts: () => string[];
+  /** 最近一次下穿的会话授权展开集（S2 断言用） */
+  lastSessionGrants: () => string[];
   /** 工具名 → 注册时声明的 source（缺省 = 未显式传） */
   sourceOf: (name: string) => string | undefined;
 } {
   const defs = new Map<string, ToolDefinition>();
   const sources = new Map<string, string | undefined>();
   let mounts: string[] = [];
+  let sessionGrants: string[] = [];
   const registrar: ToolRegistrar = {
     registerTool(
       definition: ToolDefinition,
@@ -111,12 +115,16 @@ function fakeRegistrar(): {
     setToolMounts(names: string[]) {
       mounts = [...names];
     },
+    setSessionGrant(names: string[]) {
+      sessionGrants = [...names];
+    },
   };
   return {
     registrar,
     names: () => [...defs.keys()].sort(),
     policyOf: (name: string) => defs.get(name)?.confirmPolicy,
     lastMounts: () => mounts,
+    lastSessionGrants: () => sessionGrants,
     sourceOf: (name: string) => sources.get(name),
   };
 }
@@ -338,6 +346,7 @@ describe('resyncServerTools（list_changed 整换）', () => {
       },
       removeTool: (name) => registrar.removeTool(name),
       setToolMounts: (names) => registrar.setToolMounts(names),
+      setSessionGrant: (names) => registrar.setSessionGrant(names),
     };
 
     const after = await resyncServerTools(
@@ -1210,6 +1219,46 @@ describe('挂载展开（S1a · 工具面挂载轴）', () => {
     setAgentMountedServers(agentA, ['s1', 's2']);
     expect(a.lastMounts()).toEqual(['mcp__s1__a', 'mcp__s2__b']);
     expect(b.lastMounts()).toEqual(['mcp__s2__b']);
+  });
+
+  it('会话授权（S2）：只展开到 setSessionGrant，不混入 setToolMounts；撤销即时收窄；两 Agent 互不串', async () => {
+    const { registrar, lastMounts, lastSessionGrants } = fakeRegistrar();
+    const { factory } = fakeFactory([], { s1: [stubTool('a')], s2: [stubTool('b')] });
+    const agent = fakeAgent(registrar);
+    await startMcpServers(agent, [cfg('s1'), cfg('s2')], { allowlist: [], connect: factory });
+    expect(lastMounts()).toEqual([]);
+    expect(lastSessionGrants()).toEqual([]);
+
+    // 授权 s2：只下穿 setSessionGrant；挂载集保持原样（两条来源独立）
+    setAgentSessionGrantedServers(agent, ['s2']);
+    expect(lastSessionGrants()).toEqual(['mcp__s2__b']);
+    expect(lastMounts()).toEqual([]);
+
+    // 撤销：立即归零（不重启 server）
+    setAgentSessionGrantedServers(agent, []);
+    expect(lastSessionGrants()).toEqual([]);
+
+    // 另一 Agent 注册面不串
+    const other = fakeRegistrar();
+    const otherAgent = fakeAgent(other.registrar);
+    setAgentSessionGrantedServers(otherAgent, ['s1']);
+    expect(other.lastSessionGrants()).toEqual(['mcp__s1__a']);
+    expect(lastSessionGrants()).toEqual([]);
+  });
+
+  it('会话授权先于连接：startMcpServers 后按已授权集合展开（list_changed 同样重算）', async () => {
+    const { registrar, lastSessionGrants } = fakeRegistrar();
+    const { factory, connections } = fakeFactory([], { s1: [stubTool('a')] });
+    const agent = fakeAgent(registrar);
+    setAgentSessionGrantedServers(agent, ['s1']);
+    expect(lastSessionGrants()).toEqual([]);
+    await startMcpServers(agent, [cfg('s1')], { allowlist: [], connect: factory });
+    expect(lastSessionGrants()).toEqual(['mcp__s1__a']);
+
+    connections[0].setTools([stubTool('a'), stubTool('b')]);
+    connections[0].onToolsChanged?.();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(lastSessionGrants()).toEqual(['mcp__s1__a', 'mcp__s1__b']);
   });
 
   it('applyAgentMounts 按激活角色对账：角色切换 / 挂载表变更即时重算工具面（不重启 server）', async () => {

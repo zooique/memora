@@ -11,9 +11,11 @@
  *   - 下拉菜单样式见 dropdown.ts（scoped 到 .treedd），过程事件块见本文件 round-block 段。
  */
 import { tokens } from './tokens.js';
+import { sessionGrantStyles } from './sessionGrantStyles.js';
 
 export const chatStyles = `
   ${tokens}
+  ${sessionGrantStyles}
 
   /* ============ Base：元素级基础 ============ */
   /* 全局 [hidden] 兜底（[hidden]{display:none!important}）在 tokens.ts：chat/settings

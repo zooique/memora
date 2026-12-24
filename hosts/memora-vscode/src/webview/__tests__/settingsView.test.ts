@@ -21,6 +21,7 @@ import { buildMcpBodyHtml } from '../panels/settingsMcpHtml.js';
 import { buildWorksBodyHtml } from '../panels/settingsWorksHtml.js';
 import { buildGeneralBodyHtml } from '../panels/settingsGeneralHtml.js';
 import { buildRemoteBodyHtml } from '../panels/settingsRemoteHtml.js';
+import { buildPermissionsBodyHtml } from '../panels/settingsPermissionsHtml.js';
 import { buildSecurityBodyHtml } from '../panels/settingsSecurityHtml.js';
 import { DEFAULT_SETTINGS_TAB, SETTINGS_TABS, settingsRootId } from '../../shared/settingsTabs.js';
 
@@ -38,11 +39,15 @@ const GENERAL_FIXTURE = `<div id="${settingsRootId('general')}"${rootHidden('gen
 /** 远程控制面板容器：同取产线骨架，避免加 tab 时夹具漏一块导致 switchTab 撞 null */
 const REMOTE_FIXTURE = `<div id="${settingsRootId('remote')}"${rootHidden('remote')}>${buildRemoteBodyHtml({ t: (s) => s })}</div>`;
 
+/** 角色权限面板容器：同取产线骨架 */
+const PERMISSIONS_FIXTURE = `<div id="${settingsRootId('permissions')}"${rootHidden('permissions')}>${buildPermissionsBodyHtml({ t: (s) => s })}</div>`;
+
 /** 覆盖 createSettingsView 全部查询引用 + 子视图骨架的最小 HTML（默认选项卡由 DEFAULT_SETTINGS_TAB 派生） */
 const HTML = `
   <div class="tabs">
     <button class="${tabClass('memory')}" data-tab="memory">记忆</button>
     <button class="${tabClass('roles')}" data-tab="roles">角色</button>
+    <button class="${tabClass('permissions')}" data-tab="permissions">角色权限</button>
     <button class="${tabClass('config')}" data-tab="config">大模型</button>
     <button class="${tabClass('skills')}" data-tab="skills">技能</button>
     <button class="${tabClass('security')}" data-tab="security">安全</button>
@@ -108,6 +113,7 @@ const HTML = `
   ${WORKS_FIXTURE}
   ${GENERAL_FIXTURE}
   ${REMOTE_FIXTURE}
+  ${PERMISSIONS_FIXTURE}
 `;
 
 /** 挂载 createSettingsView 并返回 postMessage mock */

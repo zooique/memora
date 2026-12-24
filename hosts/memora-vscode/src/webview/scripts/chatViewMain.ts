@@ -7,6 +7,7 @@
  */
 
 import { createChatView, type ChatViewDeps } from './chatView.js';
+import { createSessionGrantView } from './sessionGrantView.js';
 import { installWebviewErrorBoundary } from '../helpers/errorBoundary.js';
 import { initWebviewL10n } from '../helpers/webviewL10n.js';
 import { applyTextScaleMessage } from '../helpers/textScaleView.js';
@@ -103,3 +104,9 @@ function runSelfCheck(seq: number, blockMs: number): void {
 }
 
 createChatView({ acquireVsCodeApi: () => api, window });
+// 输入区会话授权（S2）：独立监听器 + 轻 DOM，不侵入 chatView 状态机
+createSessionGrantView({
+  vscode: { postMessage: (msg) => api.postMessage(msg) },
+  window,
+  root: document,
+});

@@ -68,6 +68,16 @@ let running: Map<string, RunningServer> | null = null;
 const mountedByRegistrar = new WeakMap<ToolRegistrar, ReadonlySet<string>>();
 
 /**
+ * 各注册面（`agent.tools`）当前的**会话授权** server 集（S2 · 来源 a · 会话层内存态）
+ *
+ * 与挂载集同款按注册面记账，但生命周期不同：挂载来自持久设置 `memora.mounts`，会话授权
+ * 只存宿主内存、切会话清空、不落盘。展开点与挂载共用 {@link syncToolMounts}（同一份
+ * `bindings`，两集各自展开后分别下穿 `setToolMounts` / `setSessionGrant`）；内核判定链里
+ * 来源 a 与来源 b 为 OR，均只穿透暴露面，不穿透组面 / allowOnly / deny / 只读闸（D6）。
+ */
+const sessionGrantedByRegistrar = new WeakMap<ToolRegistrar, ReadonlySet<string>>();
+
+/**
  * 最近一次**应用**的配置原值（面板状态合并的「该有哪些」那一半）
  *
  * 由 startMcpServers / applyMcpConfigChange 唯一写入（它们是配置进运行时的唯一入口，
@@ -169,14 +179,22 @@ export function shouldWarnToolBudget(total: number, alreadyWarned: boolean): boo
  */
 function syncToolMounts(registrar: ToolRegistrar, state: Map<string, RunningServer> | null): void {
   const mounted = mountedByRegistrar.get(registrar);
-  const names: string[] = [];
-  if (state && mounted) {
+  const granted = sessionGrantedByRegistrar.get(registrar);
+  const mountNames: string[] = [];
+  const grantNames: string[] = [];
+  if (state) {
     for (const entry of state.values()) {
-      if (!mounted.has(entry.name)) continue;
-      for (const binding of entry.bindings) names.push(binding.derivedName);
+      const inMounts = mounted?.has(entry.name) === true;
+      const inGrant = granted?.has(entry.name) === true;
+      if (!inMounts && !inGrant) continue;
+      for (const binding of entry.bindings) {
+        if (inMounts) mountNames.push(binding.derivedName);
+        if (inGrant) grantNames.push(binding.derivedName);
+      }
     }
   }
-  registrar.setToolMounts(names);
+  registrar.setToolMounts(mountNames);
+  registrar.setSessionGrant(grantNames);
 }
 
 /**
@@ -193,6 +211,24 @@ export function setAgentMountedServers(agent: Agent, servers: readonly string[])
   const registrar = agent.tools;
   if (!registrar) return;
   mountedByRegistrar.set(registrar, new Set(servers));
+  syncToolMounts(registrar, running);
+}
+
+/**
+ * 设置某 Agent 的会话授权 server 集（S2 · 来源 a · 宿主唯一写入口）
+ *
+ * 与 {@link setAgentMountedServers} 同型：写入后立即按当前运行态展开工具名并经
+ * `setSessionGrant` 下穿内核（不改 `toolMounts`，不改持久挂载表）。传空数组 = 撤销全部授权；
+ * 切会话时由宿主 ops 调用本方法清空当前会话注册面的授权。尚无运行 server 时展开集为空，
+ * 连上后由注册 / `list_changed` / 热更 / 重启按同一集重算。
+ *
+ * @param agent 内核 Agent（注册面 = `agent.tools`；工具执行器不可用时静默忽略）
+ * @param servers 本会话临时授权的 server 名（归一后的名）
+ */
+export function setAgentSessionGrantedServers(agent: Agent, servers: readonly string[]): void {
+  const registrar = agent.tools;
+  if (!registrar) return;
+  sessionGrantedByRegistrar.set(registrar, new Set(servers));
   syncToolMounts(registrar, running);
 }
 
@@ -458,8 +494,8 @@ export async function startMcpServers(
   // 先停后起：见上方 JSDoc。无配置 = 停掉上一轮后完全不碰内核工具集（零行为变化）。
   await stopMcpServers();
   if (configs.length === 0) {
-    // 无 server ⇒ 挂载展开集归零（防上一轮残留清单）
-    agent.tools?.setToolMounts([]);
+    // 无 server ⇒ 挂载 / 会话授权展开集归零（防上一轮残留清单）
+    if (agent.tools) syncToolMounts(agent.tools, null);
     return;
   }
 

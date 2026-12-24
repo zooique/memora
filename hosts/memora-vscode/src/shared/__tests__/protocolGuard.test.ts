@@ -140,8 +140,14 @@ import ts from 'typescript';
  *  几条探针与重载说明」，字段语义与探针互不相容，硬塞进探针会污染那条判据（探针一改，判据
  *  就得跟着改）。两向仍共用同一 type 字面量、靠 `phase` 分流 ⇒ 只占 1 条 ⇒ 实测 153，阈值同
  *  口径重算 154（当前计数 + 1 余量）。
+ *  2026-12-24 MCP 归属治理落地 S1b + S2（方案 v2.8）+2：新增**同名双向** `role_permissions`
+ *  （W→E toggle / cleanup，E→W 快照）与**同名双向** `session_grant`（W→E refresh / toggle，
+ *  E→W 快照）。治理评估：两处都沿用 `remote_settings` / `general_setting`「动作意图与状态快照
+ *  共用一条 type 字面量」先例（方向由发送方隐含、`action` 分流）⇒ 各只占 1 条；权限页写的是
+ *  挂载表、会话授权写的是会话内存授权，与 MCP 配置写入、通用设置均不同域，无法搭现有通道。
+ *  实测 155，阈值同口径重算 156（当前计数 + 1 余量）。
  */
-const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 154;
+const IPC_CHANNEL_GOVERNANCE_THRESHOLD = 156;
 
 /** 从 protocol.ts 源码提取去重消息类型集合（过滤注释，仅统计 `type: '...'` 字面量） */
 function extractMessageTypes(source: string): Set<string> {

@@ -58,6 +58,12 @@ export interface McpOpsDeps {
    * MCP 运行时 —— 两台同时注册同名工具。
    */
   connect(): Promise<{ ok: boolean; error?: string }>;
+  /**
+   * 新 server 进池回执（S1b「进池即弹一次」；缺省 = 不弹）
+   *
+   * 只在**新增**写盘成功后调用（编辑既有条目不算进池）；失败不入队。
+   */
+  onServerAdded?: (names: readonly string[]) => void | Promise<void>;
 }
 
 /**
@@ -453,6 +459,7 @@ async function importServers(deps: McpOpsDeps, raw: string, reqId?: string): Pro
   const written = await writeServers(deps, plan.configs);
   if (written.ok) deps.notice('info', summary);
   deps.pushStatus(ackOf(reqId, written.ok, written.error, written.ok ? summary : undefined));
+  if (written.ok) await deps.onServerAdded?.(plan.added);
 }
 
 /**
@@ -616,6 +623,8 @@ async function upsertServer(
   // ack 无论成败都必须回：成功 ⇒ 视图丢掉暂存草稿；失败 ⇒ 视图复开表单还输入（见
   // mcpView 的 pendingSave）。漏推成功 ack 会让草稿一直挂在状态里（无害但不干净）。
   deps.pushStatus(ackOf(reqId, written.ok, written.error));
+  // 进池即弹一次（S1b）：只对「新增」弹，编辑既有 server 不重复打扰
+  if (written.ok && index < 0) await deps.onServerAdded?.([merged.name]);
 }
 
 /**

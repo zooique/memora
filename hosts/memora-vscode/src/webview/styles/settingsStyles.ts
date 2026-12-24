@@ -20,6 +20,7 @@ import { mcpStyles } from './mcpStyles.js';
 import { worksStyles } from './worksStyles.js';
 import { generalStyles } from './generalStyles.js';
 import { remoteStyles } from './remoteStyles.js';
+import { permissionsStyles } from './permissionsStyles.js';
 
 export const settingsStyles = `
   ${tokens}
@@ -259,6 +260,7 @@ export const settingsStyles = `
   ${worksStyles}
   ${generalStyles}
   ${remoteStyles}
+  ${permissionsStyles}
 
   /* ============ Security：安全子视图（写入审批） ============ */
   #security-root { padding: var(--sp-3, 8px); }

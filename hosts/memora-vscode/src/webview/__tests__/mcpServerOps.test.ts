@@ -648,3 +648,47 @@ describe('mcp_write / connect（待接入 → 按当前配置追平）', () => {
     expect(d.pushes).toBe(1);
   });
 });
+
+describe('进池钩子（S1b · onServerAdded：进池即弹一次，D4）', () => {
+  it('新增 server 写盘成功后回调一次（只传新增名）', async () => {
+    const added: string[][] = [];
+    const d = {
+      ...deps(),
+      onServerAdded: (names: readonly string[]) => {
+        added.push([...names]);
+      },
+    };
+    await applyMcpWrite(d, { op: 'upsert', server: { name: 'new-srv', command: 'node' } });
+    expect(added).toEqual([['new-srv']]);
+  });
+
+  it('编辑既有 server 不触发进池钩子（不是新进池）', async () => {
+    h.data['mcpServers'] = [{ name: 'fs', command: 'node' }];
+    const added: string[][] = [];
+    const d = {
+      ...deps(),
+      onServerAdded: (names: readonly string[]) => {
+        added.push([...names]);
+      },
+    };
+    await applyMcpWrite(d, {
+      op: 'upsert',
+      server: { name: 'fs', command: 'node', args: ['x.js'] },
+      originalName: 'fs',
+    });
+    expect(added).toEqual([]);
+  });
+
+  it('写盘失败不触发进池钩子（没有进池事实）', async () => {
+    failWrites();
+    const added: string[][] = [];
+    const d = {
+      ...deps(),
+      onServerAdded: (names: readonly string[]) => {
+        added.push([...names]);
+      },
+    };
+    await applyMcpWrite(d, { op: 'upsert', server: { name: 'new-srv', command: 'node' } });
+    expect(added).toEqual([]);
+  });
+});

@@ -38,6 +38,7 @@ export function buildMcpBodyHtml(l10n: {
         <span id="mcpCount" class="stat-bar" hidden></span>
       </div>
       <div class="header-actions">
+        <button id="mcpGoPermissions" class="btn btn-secondary" type="button">${l10n.t('Manage role mounts')}</button>
         <button id="mcpImportBtn" class="btn btn-secondary mcp-import-btn" type="button">${l10n.t('Import from JSON')}</button>
         <button id="mcpAddBtn" class="btn btn-secondary mcp-add-btn" type="button">${l10n.t('Add server')}</button>
       </div>
@@ -47,7 +48,7 @@ export function buildMcpBodyHtml(l10n: {
       <p class="loading-hint">${l10n.t('Loading…')}</p>
     </div>
     <div id="mcpEmpty" hidden>
-      <p class="security-desc" id="mcpEmptyDefault">${l10n.t("No MCP servers configured yet. Once you add one and connect, its tools are registered — but a role sees them only after the server is mounted to that role (memora.mounts, or the one-time migration prompt). Unmounted tools do not enter the model's tool list. By default you must approve every call.")}</p>
+      <p class="security-desc" id="mcpEmptyDefault">${l10n.t("No MCP servers configured yet. Once you add one and connect, its tools are registered — but a role sees them only after the server is mounted to that role (Settings → Role permissions). Unmounted tools do not enter the model's tool list. By default you must approve every call.")}</p>
       <p class="security-desc" id="mcpEmptyHidden" hidden>${l10n.t('The configuration has entries, but none can be shown as a card (missing name, or a duplicate of the previous one). They will appear here automatically once fixed; you can also delete and re-add them. The hint line below lists which ones.')}</p>
       <button class="btn btn-secondary mcp-add-btn" type="button">${l10n.t('Add the first server')}</button>
     </div>

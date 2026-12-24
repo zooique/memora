@@ -43,6 +43,10 @@ export const SETTINGS_TABS = [
   'general',
   'memory',
   'roles',
+  // 角色权限（S1b · 方案-MCP与全局技能归属治理）：紧跟「角色」，只管挂载表归属（MCP server /
+  // 用户级技能挂给哪个角色）；MCP 页只管连接与审批档位，两页互不代写。新增页插入此处 = 后续
+  // 页签下标顺移，默认首页仍是下标 0（general）。
+  'permissions',
   'config',
   'skills',
   'mcp',
@@ -78,6 +82,7 @@ export const DEFAULT_SETTINGS_TAB: SettingsTab = SETTINGS_TABS[0];
 export const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
   memory: 'Memory',
   roles: 'Roles',
+  permissions: 'Role permissions',
   config: 'Models',
   skills: 'Skills',
   // 不写作「Tools」：用户找不到 MCP 配置 UI 的第一手反馈就是「搜不到 MCP 这个词」，
@@ -104,6 +109,7 @@ export const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
 export const SETTINGS_TAB_ARIA_LABELS: Record<SettingsTab, string> = {
   memory: 'Memory',
   roles: 'Roles',
+  permissions: 'Role permissions: mount MCP servers and user-level skills to each role',
   config: 'Model providers',
   skills: 'Skills',
   mcp: 'MCP tool servers',

@@ -418,11 +418,19 @@ describe('chatPanel · agent 强制依赖面守卫（P1-2）', () => {
    * 两者混用且无守卫区分，正是本次要堵的结构性问题。
    */
   const source = readFileSync(CHAT_PANEL_PATH, 'utf8');
+  // S2 外置：buildRoundMeta 取证面已迁至 helpers/chatProjection.ts（守 chatPanel max-lines），
+  // getEffectiveMaxTokens 的严格调用随实现落在外置件，守卫同扫该文件（不放松严格语义）。
+  const projectionSource = readFileSync(
+    CHAT_PANEL_PATH.replace(/panels[\\/]chatPanel\.ts$/, 'helpers/chatProjection.ts'),
+    'utf8',
+  );
 
   // 本流 agent 严格调用（2026-11-21 ROLE-META-FLOW-1）：buildRoundMeta 的取证面从显示会话
   // 迁到本流实例后，getEffectiveMaxTokens 的严格形态不能脱离守卫——只点名该方法，
   // 其余 agent.foo() 在各自消费点已有守卫，全扫会引入无关登记项。
-  const flowStrict = source.match(/agent\.getEffectiveMaxTokens\(/g)?.length ?? 0;
+  const flowStrict =
+    (source.match(/agent\.getEffectiveMaxTokens\(/g)?.length ?? 0) +
+    (projectionSource.match(/agent\.getEffectiveMaxTokens\(/g)?.length ?? 0);
   const strictCalls = [
     ...[...source.matchAll(/this\._agent\?\.([A-Za-z_][\w]*)\(/g)].map((m) => m[1] as string),
     ...(flowStrict > 0 ? (['getEffectiveMaxTokens'] as const) : []),

@@ -730,6 +730,11 @@ export function createMcpView({ vscode, window, root }: McpViewDeps): void {
    */
   root.addEventListener('click', (event) => {
     const target = event.target as Element | null;
+    // S1b：连接与审批档位归本页，归属（挂给哪个角色）在「角色权限」页——只做导航，本页不代写
+    if (target?.closest('#mcpGoPermissions')) {
+      vscode.postMessage({ type: 'open_settings_tab', tab: 'permissions' });
+      return;
+    }
     if (target?.closest('.mcp-import-btn')) {
       importText = '';
       importResult = '';

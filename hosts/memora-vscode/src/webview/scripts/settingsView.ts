@@ -29,6 +29,7 @@ import type {
 import { createConfigView } from './configView.js';
 import { createMemoryView } from './memoryView.js';
 import { createRolesView } from './rolesView.js';
+import { createPermissionsView } from './permissionsView.js';
 // MCP 子视图（观察面 + 增删改停启）已按域拆出：本文件是选项卡容器，不该长成第二个大文件
 import { createMcpView } from './mcpView.js';
 import { createWorksView } from './worksView.js';
@@ -87,6 +88,7 @@ export const SETTINGS_VIEW_MOUNTS: ReadonlyArray<{ name: SettingsTab; make: Moun
   { name: 'config', make: createConfigView },
   { name: 'memory', make: createMemoryView },
   { name: 'roles', make: createRolesView },
+  { name: 'permissions', make: createPermissionsView },
   { name: 'skills', make: createSkillsView },
   { name: 'mcp', make: createMcpView },
   { name: 'security', make: createSecurityView },

@@ -36,6 +36,7 @@ function setup(activePack: string | null): {
     setToolMounts: (names) => {
       mountCalls.push([...names]);
     },
+    setSessionGrant: () => {},
   };
   let pack = activePack;
   const agent = {

@@ -18,7 +18,7 @@
  *   - 用户级技能：默认全挂（该角色无显式 skill 记录 ⇒ 不传 skillMounts，挂载维度不启用 = 现状等价）。
  */
 import * as vscode from 'vscode';
-import type { MountRecord } from '@zooique/memora';
+import { NO_SKILL_MOUNT_REF, type MountRecord } from '@zooique/memora';
 import { writeErrorText, writeSetting } from '../settingsWrite.js';
 
 /** 挂载表配置全键（`onDidChangeConfiguration` 的 `affectsConfiguration` 用全键） */
@@ -67,6 +67,53 @@ function readRawEntries(): unknown[] {
   return Array.isArray(raw) ? [...raw] : [];
 }
 
+/** 挂载记录主键（record-level 定位用） */
+export interface MountKey {
+  readonly rolePack: string;
+  readonly kind: 'server' | 'skill';
+  readonly ref: string;
+}
+
+/** 主键相等判据（唯一一份；upsert / remove / 写权限页共用，避免三处各写一遍三元比较） */
+export function sameMountKey(
+  entry: { rolePack: string; kind: string; ref: string },
+  key: MountKey,
+): boolean {
+  return entry.rolePack === key.rolePack && entry.kind === key.kind && entry.ref === key.ref;
+}
+
+/** 写盘并统一失败收口（失败 throw，不谎报成功） */
+async function writeRawEntries(raw: unknown[]): Promise<void> {
+  const result = await writeSetting(MOUNTS_SETTING, raw);
+  if (!result.ok) {
+    throw new Error(writeErrorText(vscode.l10n.t('Role mount table'), result));
+  }
+}
+
+/**
+ * 记录级批量 upsert（写盘一次；同主键覆盖并保留未知字段，无则追加，未知条目原样保留）
+ *
+ * 单一写路径：{@link upsertMount} 只是本函数的一元调用。批量只用于「同一动作的多条事实」
+ * （如权限页首次取消默认全挂的技能：把剩余技能逐条物化），不是整表覆盖。
+ *
+ * @param records 要写入的挂载记录（主键去重，后者覆盖前者）
+ * @throws Error 写盘失败 / 超时
+ */
+export async function upsertMounts(records: readonly MountRecord[]): Promise<void> {
+  if (records.length === 0) return;
+  const raw = readRawEntries();
+  for (const record of records) {
+    const index = raw.findIndex((entry) => isMountRecord(entry) && sameMountKey(entry, record));
+    if (index >= 0) {
+      // 保留同主键记录上的未知字段（未来版本加的键不被本次写覆盖掉）
+      raw[index] = { ...(raw[index] as Record<string, unknown>), ...record };
+    } else {
+      raw.push({ ...record });
+    }
+  }
+  await writeRawEntries(raw);
+}
+
 /**
  * 记录级 upsert：同主键覆盖（保留该记录上的未知字段），无则追加；未知条目原样保留
  *
@@ -74,22 +121,58 @@ function readRawEntries(): unknown[] {
  * @throws Error 写盘失败 / 超时（`writeSetting` 返回 ok=false 时 throw 其统一失败文案）
  */
 export async function upsertMount(record: MountRecord): Promise<void> {
+  await upsertMounts([record]);
+}
+
+/**
+ * 记录级删除（按主键；未知条目与其它记录原样保留；一条都没命中则不写盘）
+ *
+ * @param keys 要删除的主键
+ * @returns 实际删除的记录数
+ * @throws Error 写盘失败 / 超时
+ */
+export async function removeMounts(keys: readonly MountKey[]): Promise<number> {
+  if (keys.length === 0) return 0;
   const raw = readRawEntries();
-  const index = raw.findIndex(
-    (entry) =>
-      isMountRecord(entry) &&
-      entry.rolePack === record.rolePack &&
-      entry.kind === record.kind &&
-      entry.ref === record.ref,
+  const kept = raw.filter(
+    (entry) => !(isMountRecord(entry) && keys.some((key) => sameMountKey(entry, key))),
   );
-  if (index >= 0) {
-    // 保留同主键记录上的未知字段（未来版本加的键不被本次写覆盖掉）
-    raw[index] = { ...(raw[index] as Record<string, unknown>), ...record };
-  } else {
-    raw.push({ ...record });
+  const removed = raw.length - kept.length;
+  if (removed > 0) await writeRawEntries(kept);
+  return removed;
+}
+
+/**
+ * 写某角色的显式技能挂载集（权限页开关技能的单一写口）
+ *
+ * 语义：把该角色的 skill 记录物化成「恰好这些 ref」。空集时写入空集哨兵
+ * （`NO_SKILL_MOUNT_REF`）——否则记录删光会被 `applyAgentMounts` 判成「无记录 = 默认全挂」
+ * （fail-open），刚取消的最后一个技能又全回来了。只替换该角色的 skill 记录；其它角色、
+ * server 记录、未知条目一律原样保留。
+ *
+ * @param rolePack 角色包身份
+ * @param refs 目标技能名集合（空 = 显式一个都不挂）
+ * @throws Error 写盘失败 / 超时
+ */
+export async function writeRoleSkillMounts(
+  rolePack: string,
+  refs: readonly string[],
+): Promise<void> {
+  const next = [...new Set(refs.filter((ref) => ref !== NO_SKILL_MOUNT_REF))];
+  const targets = next.length > 0 ? next : [NO_SKILL_MOUNT_REF];
+  const raw = readRawEntries();
+  const kept: unknown[] = [];
+  const existing = new Map<string, Record<string, unknown>>();
+  for (const entry of raw) {
+    if (isMountRecord(entry) && entry.rolePack === rolePack && entry.kind === 'skill') {
+      existing.set(entry.ref, entry as unknown as Record<string, unknown>);
+      continue;
+    }
+    kept.push(entry);
   }
-  const result = await writeSetting(MOUNTS_SETTING, raw);
-  if (!result.ok) {
-    throw new Error(writeErrorText(vscode.l10n.t('Role mount table'), result));
+  for (const ref of targets) {
+    const old = existing.get(ref);
+    kept.push(old ? { ...old, rolePack, kind: 'skill', ref } : { rolePack, kind: 'skill', ref });
   }
+  await writeRawEntries(kept);
 }

@@ -85,6 +85,7 @@ function createRegistrar(): {
         handlers.delete(name);
       },
       setToolMounts() {},
+      setSessionGrant() {},
     },
     definitions,
     handlers,

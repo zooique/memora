@@ -501,6 +501,85 @@ export type RemoteActionPayload =
   | { action: 'set_tier'; fingerprint: string; tier: RemoteDeviceTier }
   | { action: 'revoke'; fingerprint: string };
 
+/**
+ * 角色权限页动作（W→E · 设置 → 角色权限 · S1b）
+ *
+ * 与下行 `role_permissions` 快照共用同一个 type 字面量（`remote_settings` 先例）：方向由发送方
+ * 隐含。本页只写挂载表（`memora.mounts`），不写 MCP 配置（连接与审批档位归 MCP 设置页）。
+ */
+export type RolePermissionsActionPayload =
+  /** 切换某角色对某池内物件的挂载（server / 用户级技能）；skill 的空集由宿主写空集哨兵 */
+  | { action: 'toggle'; rolePack: string; kind: 'server' | 'skill'; ref: string; mounted: boolean }
+  /** 清理悬空挂载记录（角色包已删 / server 或技能已不在池内） */
+  | { action: 'cleanup' };
+
+/** 角色权限页：单个角色行（宿主已按内核 resolveMounts 折算成展示态，webview 不重算挂载规则） */
+export interface RolePermissionsRoleDto {
+  name: string;
+  displayName: string;
+  source: 'builtin' | 'user' | 'project';
+  /** 只读角色包（strategy.act.toolReadonly === 'readonly'）；挂载照常可写，但只读角色仍只能用只读工具 */
+  readOnly: boolean;
+  /** 显式挂载的 server 名（无记录 = 空） */
+  mountedServers: readonly string[];
+  /** 技能挂载态：defaultAll = 无显式 skill 记录（默认全挂）；explicit = 有显式记录（含空集哨兵） */
+  skillMount: 'defaultAll' | 'explicit';
+  /** 显式挂载的技能名（skillMount = 'defaultAll' 时为空，展示态由 webview 取全池勾选） */
+  mountedSkills: readonly string[];
+}
+
+/** 角色权限页：池内 MCP server（连接态只作标签，连接细节归 MCP 设置页） */
+export interface RolePermissionsServerDto {
+  name: string;
+  connected: boolean;
+}
+
+/** 角色权限页：池内用户级技能（仅 layer='user'；内置 / 项目 / 角色包内嵌技能不进池） */
+export interface RolePermissionsSkillDto {
+  name: string;
+  displayName: string;
+  disabled: boolean;
+}
+
+/** 角色权限页：悬空挂载记录（标灰展示 + 一键清理；读时派生，不自动删） */
+export interface RolePermissionsDanglingDto {
+  rolePack: string;
+  kind: 'server' | 'skill';
+  ref: string;
+  reason: 'missingRole' | 'missingServer' | 'missingSkill';
+}
+
+/** 角色权限页快照（下行 `role_permissions`；ready / 写后 / 配置变更后推送） */
+export interface RolePermissionsSnapshotDto {
+  roles: readonly RolePermissionsRoleDto[];
+  servers: readonly RolePermissionsServerDto[];
+  skills: readonly RolePermissionsSkillDto[];
+  dangling: readonly RolePermissionsDanglingDto[];
+  /** 当前激活角色包名（无激活 = null；只用于提示「当前角色」，不决定可写范围） */
+  activeRolePack: string | null;
+}
+
+/**
+ * 会话授权动作（W→E · 输入区轻入口 · S2）
+ *
+ * 与下行 `session_grant` 快照共用同一个 type 字面量。会话授权只存在宿主内存、随会话销毁，
+ * 不落盘（不改挂载表、不改角色包 manifest）；粒度 = server。只穿透工具暴露面（来源 a），
+ * 不穿透执行面（只读闸 / 确认档 / deny / 组面）。
+ */
+export type SessionGrantActionPayload =
+  /** 拉取当前快照（输入区面板打开时发；ready / 变更后宿主也会主动推） */
+  | { action: 'refresh' }
+  /** 勾选 / 取消：granted=true 为本会话临时放行该 server；false 即撤销 */
+  | { action: 'toggle'; server: string; granted: boolean };
+
+/** 会话授权下行快照（`session_grant` · E→W） */
+export interface SessionGrantStateDto {
+  /** 本会话已授权的 server 名（常驻 pill 的数据源；空 = 无 pill） */
+  granted: readonly string[];
+  /** 池内已连接、但当前角色未挂载的 server（只列已连接的物件，S2 §8.2） */
+  candidates: readonly string[];
+}
+
 export type WebviewToExtensionMessage =
   /** Webview 脚本已就绪（监听器已注册），extension 可安全回放会话/推送数据 */
   | { type: 'ready' }
@@ -1156,6 +1235,20 @@ export type WebviewToExtensionMessage =
    * 命令层同一函数），webview 只上报意图、不碰设备表。
    */
   | ({ type: 'remote_settings' } & RemoteActionPayload)
+  /**
+   * 角色权限页动作（设置 → 角色权限 · S1b）
+   *
+   * 与下行 `role_permissions`（快照回推）共用 type 字面量；写口 = 宿主挂载表单点
+   * （`host/mounts.ts`），写后由宿主重推快照（webview 不做乐观翻转）。
+   */
+  | ({ type: 'role_permissions' } & RolePermissionsActionPayload)
+  /**
+   * 会话授权动作（输入区轻入口 · S2）
+   *
+   * 与下行 `session_grant`（快照）共用 type 字面量；真源 = 宿主会话内存，
+   * 写后宿主立刻重推快照并下穿内核 `ToolExecutor.setSessionGrant`（来源 a）。
+   */
+  | ({ type: 'session_grant' } & SessionGrantActionPayload)
   /**
    * MCP 域写操作（**唯一**写通道，按 `op` 分流；2026-10-24 协议治理）
    *
@@ -2401,6 +2494,19 @@ export type ExtensionToWebviewMessage =
    * 字段缺省即如实表达「当前没有」（如未启动时无端口 / 无口令）。
    */
   | { type: 'remote_settings'; status: RemoteSettingsStatus }
+  /**
+   * 角色权限页快照回推（S1b · ready / 隐藏转可见 / 每次写挂载表后 / 挂载或 MCP 配置变更后）
+   *
+   * 与上行 `role_permissions` 动作共用 type 字面量；载荷由宿主从角色包目录 + 挂载表 +
+   * MCP 运行态 + 用户级技能池派生，webview 只渲染、不裁决。
+   */
+  | { type: 'role_permissions'; snapshot: RolePermissionsSnapshotDto }
+  /**
+   * 会话授权快照回推（S2 · 输入区轻入口打开 / 授权变更 / 切会话清空 / MCP 连接态变更）
+   *
+   * 与上行 `session_grant` 动作共用 type 字面量；`granted` 非空则输入区常驻 pill。
+   */
+  | { type: 'session_grant'; state: SessionGrantStateDto }
   /**
    * 白名单额外允许路径状态推送（设置面板加载时推送当前列表）
    *

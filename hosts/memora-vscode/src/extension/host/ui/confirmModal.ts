@@ -65,6 +65,51 @@ export interface ChoiceModalOptions {
 }
 
 /**
+ * 三动作模态框入参（三个非同质动作项；取消仍是系统自带的 Cancel，没有取消参数位）
+ *
+ * 用途（S1b「进池即弹一次」）：新 server 进池后让用户选「挂到当前角色 / 挂到全部工作角色 /
+ * 先放着」——三项都是**用户主动按**的结果（D4：进池≠自动挂载），取消/关 X 同「先放着」。
+ */
+export interface ThreeWayModalOptions {
+  /** 主行文案：一句话说明这次选择是什么 */
+  message: string;
+  /** 主动作按钮文案（返回 'primary'） */
+  primaryLabel: string;
+  /** 次动作按钮文案（返回 'secondary'） */
+  secondaryLabel: string;
+  /** 第三动作按钮文案（返回 'tertiary'） */
+  tertiaryLabel: string;
+  /** 附加行，透传 VS Code 原生 `MessageOptions.detail`；缺省则不带该键 */
+  detail?: string;
+}
+
+/**
+ * 弹出一个「三个动作项」的模态框（返回点击的动作；取消 / 关闭返回 null）
+ *
+ * 与 {@link choiceModal} 同一红线：只传动作项、不传取消项（系统自带 Cancel）。
+ * 调用方须把 null 当「未决定」（与 tertiary「先放着」同样处理：什么都不写）。
+ *
+ * @param options 文案与三个动作按钮名
+ * @returns 'primary' | 'secondary' | 'tertiary' | null
+ */
+export async function threeWayModal(
+  options: ThreeWayModalOptions,
+): Promise<'primary' | 'secondary' | 'tertiary' | null> {
+  const modalOptions = options.detail ? { modal: true, detail: options.detail } : { modal: true };
+  const resolved = await vscode.window.showInformationMessage(
+    options.message,
+    modalOptions,
+    options.primaryLabel,
+    options.secondaryLabel,
+    options.tertiaryLabel,
+  );
+  if (resolved === options.primaryLabel) return 'primary';
+  if (resolved === options.secondaryLabel) return 'secondary';
+  if (resolved === options.tertiaryLabel) return 'tertiary';
+  return null;
+}
+
+/**
  * 弹出一个「两个动作项」的模态框（用于必须让用户在两个非取消动作里显式选一个的场景）
  *
  * 取消仍由 VS Code 自带 Cancel（Esc / 关闭 X）承担——与 {@link confirmModal} 同一红线：

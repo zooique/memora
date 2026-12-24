@@ -39,6 +39,8 @@ export interface ToolRegistrar {
   removeTool(name: string): void;
   /** 设置挂载展开集（S1a）：只对 `source: 'mcp'` 的工具生效，传展开后的工具名清单 */
   setToolMounts(names: readonly string[]): void;
+  /** 设置会话授权展开集（S2 · 来源 a）：只对 `source: 'mcp'` 的工具生效，传展开后的工具名清单 */
+  setSessionGrant(names: readonly string[]): void;
 }
 
 /** 工具名前缀（事实标准 `mcp__<server>__<tool>`，权限规则按此寻址） */
