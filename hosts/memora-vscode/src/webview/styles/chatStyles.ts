@@ -51,9 +51,11 @@ export const chatStyles = `
      否则会被放大到 720 反而变空。
      输入卡与「同盒替身」确认卡共享同一列宽与居中（真机反馈 2026-12-24：助手页底部
      输入卡全宽铺开、与上方 720px 消息列格格不入）——三者只在一处定义宽度，不造第二真源；
-     输入卡内的「一键到底」按钮随列右缘对齐，不再漂到视口最右。 */
+     输入卡内的「一键到底」按钮随列右缘对齐，不再漂到视口最右。
+     会话入口卡自带 fit-content 按文字自然显示，从上面的 width:100% 组排除，
+     只在卡片本体共享列宽封顶（见 .dispatch-session-card）。 */
   @media (min-width: 900px) {
-    #messages > :not(.empty-state),
+    #messages > :not(.empty-state):not(.dispatch-session-card),
     #inputBar,
     #writeConfirmCard {
       width: 100%;
@@ -3701,7 +3703,9 @@ export const chatStyles = `
      sp-2/sp-4 档撑大点击区，不新造刻度、不触碰消息气泡样式。 */
   .dispatch-session-card {
     display: flex; align-items: center; gap: var(--sp-2, 6px);
-    width: fit-content; max-width: 100%;
+    /* 按文字自然显示，不进 CHAT-COL-1 的 width:100% 组（其 ID 特异性会压过本规则）；
+       max-width 共享同一列宽令牌并留 100% 视口兜底，窄屏不溢出、宽屏不越列。 */
+    width: fit-content; max-width: min(100%, var(--chat-col-w));
     margin: var(--sp-2, 6px) var(--sp-3, 8px);
     padding: var(--sp-2, 6px) var(--sp-4, 10px);
     border: var(--line-solid);

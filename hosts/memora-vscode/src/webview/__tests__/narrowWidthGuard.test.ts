@@ -163,7 +163,7 @@ describe('窄宽度兜底守卫（IMG-12）', () => {
     expect(empty).toEqual([]);
   });
 
-  it('内容列单一宽度源：消息列、输入卡与同盒替身确认卡共享同一列宽（CHAT-COL-1）', () => {
+  it('内容列单一宽度源：撑满成员共享列宽，会话入口卡按文字自然显示（CHAT-COL-1）', () => {
     const src = readFileSync(join(STYLES_DIR, 'chatStyles.ts'), 'utf8').replace(
       /\/\*[\s\S]*?\*\//g,
       '',
@@ -171,11 +171,20 @@ describe('窄宽度兜底守卫（IMG-12）', () => {
     const media = src.match(/@media\s*\(min-width:\s*900px\)\s*\{([\s\S]*?)\n  \}/);
     expect(media).not.toBeNull();
     const block = media?.[1] ?? '';
-    for (const sel of ['#messages > :not(.empty-state)', '#inputBar', '#writeConfirmCard']) {
+    for (const sel of [
+      '#messages > :not(.empty-state):not(.dispatch-session-card)',
+      '#inputBar',
+      '#writeConfirmCard',
+    ]) {
       expect(block).toContain(sel);
     }
-    // 三者共用一条 max-width 声明，不允许任何一处另起第二个列宽真源
+    expect(block).toContain('width: 100%');
     expect(block.match(/max-width:\s*var\(--chat-col-w\)/g)?.length).toBe(1);
     expect(src.match(/max-width:\s*var\(--chat-col-w\)/g)?.length).toBe(1);
+    // 会话入口卡本体自带 fit-content + 同一列宽封顶与视口兜底，不被 width:100% 拉成整条
+    const cardStart = src.indexOf('.dispatch-session-card {');
+    const cardRule = src.slice(cardStart, src.indexOf('}', cardStart));
+    expect(cardRule).toContain('width: fit-content');
+    expect(cardRule).toContain('max-width: min(100%, var(--chat-col-w))');
   });
 });
