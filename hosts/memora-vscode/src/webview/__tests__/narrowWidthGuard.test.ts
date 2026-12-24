@@ -162,4 +162,20 @@ describe('窄宽度兜底守卫（IMG-12）', () => {
       .map(([k]) => k);
     expect(empty).toEqual([]);
   });
+
+  it('内容列单一宽度源：消息列、输入卡与同盒替身确认卡共享同一列宽（CHAT-COL-1）', () => {
+    const src = readFileSync(join(STYLES_DIR, 'chatStyles.ts'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const media = src.match(/@media\s*\(min-width:\s*900px\)\s*\{([\s\S]*?)\n  \}/);
+    expect(media).not.toBeNull();
+    const block = media?.[1] ?? '';
+    for (const sel of ['#messages > :not(.empty-state)', '#inputBar', '#writeConfirmCard']) {
+      expect(block).toContain(sel);
+    }
+    // 三者共用一条 max-width 声明，不允许任何一处另起第二个列宽真源
+    expect(block.match(/max-width:\s*var\(--chat-col-w\)/g)?.length).toBe(1);
+    expect(src.match(/max-width:\s*var\(--chat-col-w\)/g)?.length).toBe(1);
+  });
 });

@@ -46,11 +46,16 @@ export const chatStyles = `
     display: flex; flex-direction: column; gap: var(--sp-4, 10px);
     position: relative; z-index: var(--z-base);
   }
-  /* 宽视口下正文列限宽（CHAT-COL-1）：编辑器页与被拉宽的侧栏都受益，
+  /* 宽视口下内容列限宽（CHAT-COL-1）：编辑器页与被拉宽的侧栏都受益，
      侧栏常态 <900px 不命中 ⇒ 该形态逐字不变。空态卡片自带 320 上限，不参与限宽，
-     否则会被放大到 720 反而变空。 */
+     否则会被放大到 720 反而变空。
+     输入卡与「同盒替身」确认卡共享同一列宽与居中（真机反馈 2026-12-24：助手页底部
+     输入卡全宽铺开、与上方 720px 消息列格格不入）——三者只在一处定义宽度，不造第二真源；
+     输入卡内的「一键到底」按钮随列右缘对齐，不再漂到视口最右。 */
   @media (min-width: 900px) {
-    #messages > :not(.empty-state) {
+    #messages > :not(.empty-state),
+    #inputBar,
+    #writeConfirmCard {
       width: 100%;
       max-width: var(--chat-col-w);
       margin-left: auto;
