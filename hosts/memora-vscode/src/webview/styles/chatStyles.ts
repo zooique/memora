@@ -26,6 +26,7 @@ export const chatStyles = `
   body {
     font-family: var(--font-ui, system-ui, -apple-system, sans-serif);
     margin: 0;
+    padding-inline: var(--chat-col-inset);
     display: flex; flex-direction: column;
     height: 100vh; box-sizing: border-box;
     font-size: var(--font-base, 13px);
@@ -40,25 +41,19 @@ export const chatStyles = `
    * 消除模型下拉菜单展开时「挤压对话区」的错觉：菜单是覆盖而非挤入布局。 */
   #messages {
     flex: 1; overflow-y: auto;
-    padding: var(--sp-5, 12px) var(--chat-col-inset); box-sizing: border-box;
+    padding: var(--sp-5, 12px) 0; box-sizing: border-box;
     /* 滚动链隔离（主流 agent chat 容器惯例）：消息区滚到边界时，
        不把滚轮事件继续泄漏给外层/相邻滚动容器（如输入框），避免"滚不上去"的串扰感 */
     overscroll-behavior: contain;
     display: flex; flex-direction: column; gap: var(--sp-4, 10px);
     position: relative; z-index: var(--z-base);
   }
-  /* 内容列对齐（CHAT-COL-1）：列宽由容器层一处定义，子元素只自然继承，
-     不再逐元素声明 max-width / margin:auto / :not() 排除。
-     #messages 用 padding-inline 收出内容列（滚动条仍贴视口右缘），
-     #inputBar 与「同盒替身」#writeConfirmCard 用同一 --chat-col-inset 做 margin-inline，
-     三者同为 body 直接子元素 ⇒ 左缘与宽度逐像素一致。
+  /* 内容列对齐（CHAT-COL-1）：列宽只在 body 一处定义（padding-inline: var(--chat-col-inset)），
+     所有流式子元素——身份条、工作台抽屉、会话标题条、计划条、消息区、活动条、
+     输入卡与同盒替身确认卡——自然同列，零逐元素 max-width / margin 补丁。
      会话入口卡自带 fit-content、左右零 margin ⇒ 与助手气泡同左缘、按标题自然伸缩。
-     剪枝教训（2026-12-24）：此前把列宽挂在子元素上，为兼顾按文字显示的卡片连打
-     三次补丁（宽度 → 居中 → 正交两条规则），根因是归属层放错，不是漏了一条规则。 */
-  #inputBar,
-  #writeConfirmCard {
-    margin-inline: var(--chat-col-inset);
-  }
+     剪枝教训（2026-12-24）：从「子元素限宽」→「#messages 容器收列」→「body 收列」，
+     前两代都留下列外全宽块，形成两种宽度风格；归属放到共同父容器才一次闭合。 */
   /* 一键到底按钮（对齐 TRAE App「上滚后回到底部」）：
    * 用户上滚离开底部时浮现于消息区右下角，点击回到底部后隐藏。
    * 圆形次级按钮：半透明表面 + 边框，不抢消息主体；z-index 高于消息、低于输入区。
@@ -109,7 +104,9 @@ export const chatStyles = `
    *   守卫：helpers/__tests__/roundNav.test.ts「浮层两层结构」（panel 出现横向 margin /
    *   overflow 即红；list 的限高与滚动必须成对）。 */
   .round-nav {
-    position: absolute; right: var(--sp-1, 4px); top: 50%; transform: translateY(-50%);
+    /* 与 CHAT-COL-1 内容列右缘（滚动条同侧）对齐，不贴视口右缘 */
+    position: absolute; right: calc(var(--chat-col-inset) + var(--sp-1, 4px));
+    top: 50%; transform: translateY(-50%);
     z-index: var(--z-float);
     display: flex; align-items: center;
     padding: var(--sp-2, 6px) 0; /* 横向内距去零收紧右缘（纵向保留触达） */

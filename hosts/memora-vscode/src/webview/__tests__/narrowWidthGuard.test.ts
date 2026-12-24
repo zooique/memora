@@ -163,7 +163,7 @@ describe('窄宽度兜底守卫（IMG-12）', () => {
     expect(empty).toEqual([]);
   });
 
-  it('内容列单一真源在容器层：#messages 定列、输入卡同边距、子元素零列宽补丁（CHAT-COL-1）', () => {
+  it('内容列单一真源在 body：全体流式子元素同列、零逐块宽度补丁（CHAT-COL-1）', () => {
     const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '');
     const src = strip(readFileSync(join(STYLES_DIR, 'chatStyles.ts'), 'utf8'));
     const tokens = strip(readFileSync(TOKENS_PATH, 'utf8'));
@@ -172,24 +172,28 @@ describe('窄宽度兜底守卫（IMG-12）', () => {
     expect(tokens).toContain(
       '--chat-col-inset: max(var(--sp-5, 12px), calc((100% - var(--chat-col-w)) / 2))',
     );
-    // 容器层消费：#messages 用 padding-inline 收出内容列
+    // body 一次收列：身份条/工作台抽屉/标题条/计划条/消息区/输入卡/确认卡全体同列
+    const bodyStart = src.indexOf('body {');
+    expect(src.slice(bodyStart, src.indexOf('}', bodyStart))).toContain(
+      'padding-inline: var(--chat-col-inset);',
+    );
+    // #messages 只留上下内距，不再自带列边距；输入卡组不逐块加 margin-inline
     const msgStart = src.indexOf('#messages {');
     expect(src.slice(msgStart, src.indexOf('}', msgStart))).toContain(
-      'padding: var(--sp-5, 12px) var(--chat-col-inset)',
+      'padding: var(--sp-5, 12px) 0;',
     );
-    // 输入卡与同盒替身共享同一 --chat-col-inset，不另设列宽或居中
-    const barStart = src.indexOf('#inputBar,\n  #writeConfirmCard {');
-    expect(barStart).toBeGreaterThan(-1);
-    expect(src.slice(barStart, src.indexOf('}', barStart))).toContain(
-      'margin-inline: var(--chat-col-inset);',
+    expect(src).not.toContain('margin-inline: var(--chat-col-inset)');
+    expect(src).not.toContain('#inputBar,\n  #writeConfirmCard {');
+    // 右侧圆点导航条按同一变量锚列右缘，不与滚动条分家
+    const navStart = src.indexOf('.round-nav {');
+    expect(src.slice(navStart, src.indexOf('}', navStart))).toContain(
+      'right: calc(var(--chat-col-inset) + var(--sp-1, 4px))',
     );
     expect(src.match(/var\(--chat-col-inset\)/g)?.length).toBe(2);
-    // 剪枝判据：不再有媒体查询断点、:not() 排除、子元素列宽令牌或居中声明
+    // 剪枝判据：不再有媒体查询断点、:not() 排除、子元素直接消费列宽令牌
     expect(src).not.toContain('@media (min-width: 900px)');
     expect(src).not.toContain(':not(.empty-state)');
     expect(src).not.toContain('var(--chat-col-w)');
-    expect(src.slice(msgStart, src.indexOf('}', msgStart))).not.toContain('margin-left: auto');
-    expect(src.slice(barStart, src.indexOf('}', barStart))).not.toContain('margin-left: auto');
     // 会话入口卡按文字自然显示、左右零 margin，左缘与助手气泡一致
     const cardStart = src.indexOf('.dispatch-session-card {');
     const cardRule = src.slice(cardStart, src.indexOf('}', cardStart));

@@ -406,8 +406,8 @@ export const tokens = `
        由 --chat-col-inset 在容器层统一消费，不散落到子元素。 */
     --chat-col-w: var(--settings-col-w);
     /* 对话内容列左右留白（CHAT-COL-1 单一真源）：宽视口按列宽居中，窄视口退回
-       --sp-5 常规内距；#messages 用 padding-inline、#inputBar/#writeConfirmCard 用
-       margin-inline，三者同为 body 直接子元素 ⇒ 解析出同一像素值、自然对齐。 */
+       --sp-5 常规内距；在 body 层消费一次，所有流式子元素自然继承同一列，
+       右侧圆点导航条按同一变量锚列右缘。 */
     --chat-col-inset: max(var(--sp-5, 12px), calc((100% - var(--chat-col-w)) / 2));
 
     /* === L1 基础令牌：动画/过渡时长刻度（全库唯一动画时长源，chatStyles 引用） === */
