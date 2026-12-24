@@ -165,14 +165,20 @@ export function createPermissionsView({
         for (const skill of snap.skills) {
           const checked =
             role.skillMount === 'defaultAll' || role.mountedSkills.includes(skill.name);
+          // 两类事实两个文案（§9-10）：全局禁用 ≠ 本角色未挂载（后者复选框未勾、全局仍可用）
+          const stateText = skill.disabled
+            ? l10n.t('Disabled globally')
+            : checked
+              ? l10n.t('Enabled')
+              : l10n.t('Not mounted for this role');
           items.appendChild(
             checkboxItem(
               skill.displayName === skill.name
                 ? skill.name
                 : `${skill.displayName} (${skill.name})`,
               checked,
-              skill.disabled ? l10n.t('Disabled globally') : l10n.t('Enabled'),
-              !skill.disabled,
+              stateText,
+              !skill.disabled && checked,
               (mounted) =>
                 vscode.postMessage({
                   type: 'role_permissions',

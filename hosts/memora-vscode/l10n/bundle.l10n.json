@@ -1692,6 +1692,7 @@
   "No user-level skills in the pool yet.": "",
   "Default: all user-level skills are mounted. Unchecking one saves an explicit list for this role.": "",
   "Disabled globally": "",
+  "Not mounted for this role": "",
   "server": "",
   "Role permissions": "",
   "Open MCP settings": "",
