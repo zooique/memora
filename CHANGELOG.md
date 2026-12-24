@@ -8,7 +8,11 @@
 >
 > 本文件 2026-10-19 起按 `CHLOG-TRIM-1` 精简：只记「改了什么 + 为什么 + 对消费者的影响」；逐批拍板过程、变异验证收据、台账叙事的 SSOT 在仓库台账 `tasks/待完成任务.md` 对应 ID 条目（npm 包不含），此处只留 ID 锚保交叉引用。
 
-## [Unreleased] · 内核
+## [10.0.0] · 2026-12-24
+
+> **版本号判定：major**——依据（SEMVER-GATE 形态 2「合法输入语义反转」· B 类受众静默变化）：`9.0.0` 包内 MCP 桥接工具「注册即暴露」，同一份合法角色包 manifest 在 `10.0.0` 下变成「须把 server 挂载到该角色才对模型可见」。A 类受众（直接 import 的 TS 消费者）为纯增量（形态 4：新增 `resolveMounts` / `findDanglingMounts` / `NO_SKILL_MOUNT_REF` 导出，`registerTool` 第三参 `options.source` 可选），**B 成立即 major，即使 A 不成立**。区间（`v9.0.0..HEAD`）导出面零删。
+> **B 受众迁移（同一份合法 manifest 该怎么改）：manifest 侧零改动**——挂载表**不进**角色包 manifest，改在宿主用户级设置 `memora.mounts`（`{ rolePack, kind: 'server' | 'skill', ref }[]`，一条记录一个物件，主键 `(rolePack, kind, ref)`）里为该角色补 `kind: 'server'` 记录。宿主首次启动会弹一次二选一：「保持现状」= 把有效存量 server 挂到当前角色（与升级前等价）/「我自己重新分配」= 默认不挂。技能侧无迁移：用户级技能无记录时默认全挂，有记录才收窄（取消到最后一个时写空集哨兵 `NO_SKILL_MOUNT_REF = ''`，不回退成默认全挂）。
+> **对 C 受众（内建宿主）**：`hosts/memora-vscode` 已同代适配（`MCP-MOUNT-HOST-1` 起装配期 / 角色切换期经 `resolveMounts` 单点对账）。
 
 ### Added（内核）
 
