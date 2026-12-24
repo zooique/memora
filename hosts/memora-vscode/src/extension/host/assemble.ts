@@ -21,8 +21,6 @@ import {
   getSessionDisplayName,
   setLogger,
   resolveContextWindow,
-  // 挂载解析（S1a · 内核唯一解析点）：记录 → 该角色可见的池内物件引用
-  resolveMounts,
 } from '@zooique/memora';
 import type {
   ISessionStore,
@@ -54,6 +52,7 @@ import { ensureProjectDataDir } from './projectDataMigration.js';
 import { WorkspaceSessionStore } from './sessionStore.js';
 import { vscodeTracer } from './tracer.js';
 import { startMcpServers } from './mcp/runtime.js';
+import { applyAgentMounts } from './mountSync.js';
 import { syncPackToolApprovals } from './packToolApproval.js';
 import type { McpServerConfig } from './mcp/connectionManager.js';
 import {
@@ -372,15 +371,14 @@ export interface AssembleOptions {
    */
   mcpServers?: readonly McpServerConfig[];
   /**
-   * 挂载表全量记录（S1a · 用户级 globalState `memora.mounts`，宿主装配期读入）
+   * 挂载表读口（S1a · 用户级设置 `memora.mounts`，每次重算时现读，不在装配期缓存）
    *
-   * 装配期按**当前激活角色包**（meta.name）调内核 `resolveMounts` 解析一次：
-   *   - 技能面：有显式 skill 记录 ⇒ 注入 `skillMounts` 收窄（只约束用户级池内技能）；
-   *     无记录 ⇒ 不注入（默认全挂 = 现状等价）；
-   *   - 工具面：server 名交给 MCP runtime 在注册期展开成工具名（内核不认识 MCP）。
-   * 缺省/空数组 = 全部 MCP server 未挂载、技能默认全挂。
+   * 装配期、角色包激活态变更、挂载表配置变更三处都经它读最新值，再交 `applyAgentMounts`
+   * 按当前激活角色包（meta.name）解析：技能面有显式 skill 记录才收窄（无记录 = 默认全挂），
+   * 工具面把 server 名写入该注册面挂载集（内核不认识 MCP，展开在运行时 `syncToolMounts`）。
+   * 缺省 `() => []`：不读 vscode 设置的独立装配（测试 / 演示区）按空挂载表处理。
    */
-  mounts?: readonly MountRecord[];
+  readMounts?: () => readonly MountRecord[];
   /**
    * MCP 工具免确认 allowlist 原值（用户级设置 memora.mcpToolAllowlist）
    *
@@ -538,7 +536,7 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
     archiveMode,
     autoStartGc,
     mcpServers,
-    mounts,
+    readMounts = () => [],
     mcpToolAllowlist,
     extensionVersion,
     imageResolver,
@@ -895,23 +893,14 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
   // 「声明 ≠ 授权」（§8.9 R1：批准记录的唯一生产者入口在此 + 配置变更监听）。
   syncPackToolApprovals(agent);
 
-  // 6.3 挂载解析（S1a · 一次解析 → 工具面 / 技能面 / MCP 展开消费同一份注入清单）
+  // 6.3 挂载对账（S1a · 宿主唯一对账点，见 mountSync.ts）
   //
-  // 按**当前激活角色包**（meta.name；未激活时由内核单链落兜底包）解析挂载表：
+  // 按**当前激活角色包**（meta.name；未激活时由内核单链落兜底包）与挂载表现读值对账一次：
   //   - 技能面：该角色有显式 skill 记录 ⇒ 注入 skillMounts（只约束用户级池内技能）；
-  //     无记录 ⇒ 不注入（挂载维度未启用 = 默认全挂，技能侧无迁移，§5.6）；
-  //   - 工具面：只取 server 名交给 runtime 展开（server → 工具名只在宿主完成，内核不认识 MCP）。
-  const mountRecords = mounts ?? [];
-  const activePackName = agent.rolePacks?.activeName ?? null;
-  const resolvedMounts = activePackName
-    ? resolveMounts(activePackName, mountRecords)
-    : { servers: [], skills: [] };
-  if (
-    activePackName &&
-    mountRecords.some((record) => record.rolePack === activePackName && record.kind === 'skill')
-  ) {
-    agent.skills?.setMountedSkills(resolvedMounts.skills);
-  }
+  //     无记录 ⇒ null 复位（挂载维度未启用 = 默认全挂，技能侧无迁移，§5.6）；
+  //   - 工具面：server 名写入该注册面挂载集（server → 工具名只在宿主展开，内核不认识 MCP），
+  //     `startMcpServers` 注册期按这份集合展开并下穿 `setToolMounts`。
+  applyAgentMounts(agent, readMounts());
 
   // 7. 接入 MCP server（用户级设置 memora.mcpServers）
   //
@@ -926,9 +915,13 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
     // 相对路径基准 = 工作区根（用户填 `./server.js` 时的直觉就是"我打开的这个项目"）。
     // 未打开工作区时退回 projectPath（memora 数据目录），至少是稳定的绝对路径而非宿主进程 cwd。
     baseDir: projectSearchRoot ?? projectPath,
-    // 当前角色挂载的 server 名（S1a）：runtime 注册期展开成工具名后经 setToolMounts 下穿内核
-    mountedServers: resolvedMounts.servers,
   });
+
+  // 7.1 角色包激活态变更 → 重新对账挂载面（S1a）
+  //
+  // 覆盖运行期手动切换角色（设置面板 activateRole）与兜底回退 / 重扫；订阅可多监听——
+  // chatPanel 的 rolePackActivationBridge 已占同一回调，内核为多监听数组才不互相顶掉。
+  agent.rolePacks?.onRolePackActivated(() => applyAgentMounts(agent, readMounts()));
 
   return agent;
 }

@@ -231,8 +231,8 @@ new Agent({
 | `workspaceTrusted` | `boolean` | ❌ | 工作区是否已受信任（宿主作为**新入参**传入的内核事实快照）：内核侧无 `isTrusted` 态，装配期无法现读。**只认严格 `=== true`** 才启用项目规则层；未传 / `false` / 任何非 `true` 值一律按**未信任**处理（fail-closed：不给项目规则正文，不静默扩权）。判据唯一实现 = `src/agent/managers/residentRules.ts` 的 `isResidentLayerEnabled`，消费点禁止各自写 `if (trusted)` |
 | `scriptNodePath` | `string` | ❌ | node 可执行文件路径：宿主注入真实 node 路径给 L3 脚本执行器（`run_skill_script` / `run_project_script` 的 node 分支）；缺省走 `'node'`（PATH 查找），宿主机无独立 node 时注入可避免 ENOENT |
 | `disabledSkills` | `string[]` | ❌ | 禁用的技能名清单：命中的技能从 L1 清单消失、L2/L3 访问不可用（对 LLM 语义 = 技能不存在，宿主 UI 据同名设置标「已禁用」徽章）。与 `skillMounts` 互不覆盖、取交集（全局禁用优先） |
-| `toolMounts` | `string[]` | ❌ | 工具挂载展开集（S1a）：该角色挂载的池内工具名（宿主装配期由挂载表解析并展开后注入）。只对 `source: 'mcp'` 的 MCP 桥接工具生效——未命中即对 LLM 不可见、执行闸同拒；`toolWhitelist === null` 不构成对 MCP 的放行。缺省 / 空数组 = 全部 MCP 工具未挂载 |
-| `skillMounts` | `string[]` | ❌ | 技能挂载清单（S1a）：该角色挂载的池内（用户级）技能名。缺省 `undefined` = 挂载维度未启用（默认全挂 = 现状等价，技能侧无迁移）；传入（含空数组）= 仅这些用户级技能可见（内置 / 项目级 / 运行时注入不受影响）。与 `disabledSkills` 取交集 |
+| `toolMounts` | `string[]` | ❌ | 工具挂载展开集（S1a）：该角色挂载的池内工具名。装配期可经本选项给初始值；宿主实际在装配期 / 角色包激活态变更 / 挂载表变更时，用当前激活角色包解析挂载表后经 `ToolExecutor.setToolMounts` 注入与更新（MCP 连接后工具名才可知，`server → 工具名` 展开在宿主逐 server 调用点单点完成）。只对 `source: 'mcp'` 的 MCP 桥接工具生效——未命中即对 LLM 不可见、执行闸同拒；`toolWhitelist === null` 不构成对 MCP 的放行。缺省 / 空数组 = 全部 MCP 工具未挂载 |
+| `skillMounts` | `string[]` | ❌ | 技能挂载清单（S1a）：该角色挂载的池内（用户级）技能名。缺省 `undefined` = 挂载维度未启用（默认全挂 = 现状等价，技能侧无迁移）；传入（含空数组）= 仅这些用户级技能可见（内置 / 项目级 / 运行时注入不受影响）。宿主在装配期 / 角色包激活态变更 / 挂载表变更时经 `SkillManager.setMountedSkills` 注入与更新（该角色无显式 `skill` 记录时传 `null` 复位）。与 `disabledSkills` 取交集 |
 | `preExecutionCheck` | `(name, args) => PreExecutionResult` | ❌ | 工具执行前检查回调（宿主审批/审计/参数改写通道；装配时与内部幂等检查组合为单点入口） |
 
 > **Logger 注入方式**：v1.0 起 `AgentOptions` 不再含 `logger` 字段。日志通过全局 `setLogger(customLogger)` 注入（详见 §十七 类型导出）；未注入时使用内核内置 console fallback（写 stderr，级别由 `MEMORA_LOG_LEVEL` 控制），内核不做任何运行时模块解析。注入即内核唯一日志出口，对**所有内核模块（含 utils 层）**生效。

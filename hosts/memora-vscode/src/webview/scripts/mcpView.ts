@@ -518,7 +518,7 @@ export function createMcpView({ vscode, window, root }: McpViewDeps): void {
       </div>
       ${state === 'failed' ? `<p class="mcp-server-error">${escapeHtml(server.error ?? '')}</p>` : ''}
       ${state === 'invalid' ? `<p class="mcp-server-error">${escapeHtml(server.problem ?? '')}</p>` : ''}
-      ${state === 'pending' ? `<p class="mcp-server-note">${l10n.t('Not connected yet: click "Connect" to use the current configuration once (an unassembled agent is assembled first; opening the chat panel also triggers it)')}</p>` : ''}
+      ${state === 'pending' ? `<p class="mcp-server-note">${l10n.t('Not connected yet: click "Connect" to use the current configuration once (an unassembled agent is assembled first; opening the chat panel also triggers it). Connected does not mean visible: only roles that mount this server see its tools.')}</p>` : ''}
       ${serverAllowRow(server)}
       ${toolRows(server)}
       <div class="mcp-actions">${actions.join('')}</div>

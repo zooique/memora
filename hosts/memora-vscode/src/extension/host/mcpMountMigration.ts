@@ -22,9 +22,9 @@ export type McpMountMigrationOutcome = 'keep' | 'reassign' | 'dismissed' | 'skip
 
 /** 一次性迁移的注入依赖 */
 export interface McpMountMigrationDeps {
-  /** globalState（Memento） */
+  /** globalState（Memento；只存一次性迁移完成标记，挂载表本身在用户设置 `memora.mounts`） */
   state: Memento;
-  /** 当前已配置的 MCP server 名（归一后的配置名） */
+  /** 当前已配置且有效的 MCP server 名（归一后；过滤非法 / 停用 / 重名） */
   configuredServers: readonly string[];
   /** 当前角色包身份（manifest name；无可用角色 = null，此时「保持现状」不写记录） */
   currentRolePack: string | null;
@@ -48,7 +48,7 @@ export async function runMcpMountMigrationOnce(
     await state.update(MCP_MOUNT_MIGRATION_KEY, 'done');
     return 'skipped';
   }
-  if (readMounts(state).some((record) => record.kind === 'server')) {
+  if (readMounts().some((record) => record.kind === 'server')) {
     // 已有挂载表事实（用户已显式分配过）：不覆盖、不再问
     await state.update(MCP_MOUNT_MIGRATION_KEY, 'done');
     return 'skipped';
@@ -60,7 +60,7 @@ export async function runMcpMountMigrationOnce(
   }
   if (choice === 'keep' && currentRolePack) {
     for (const server of configuredServers) {
-      await upsertMount(state, { rolePack: currentRolePack, kind: 'server', ref: server });
+      await upsertMount({ rolePack: currentRolePack, kind: 'server', ref: server });
     }
   }
   await state.update(MCP_MOUNT_MIGRATION_KEY, 'done');

@@ -18,7 +18,7 @@ vi.mock('vscode', () => ({
 }));
 
 import type { Tool as McpTool } from '@modelcontextprotocol/sdk/types.js';
-import type { Agent, ILogger, ToolDefinition, ToolHandler } from '@zooique/memora';
+import type { Agent, ILogger, MountRecord, ToolDefinition, ToolHandler } from '@zooique/memora';
 import type { McpConnection } from '../mcp/connectionManager.js';
 import {
   MAX_TOTAL_MCP_TOOLS,
@@ -28,6 +28,7 @@ import {
   reconcileMcpConfig,
   resyncServerTools,
   restartMcpServer,
+  setAgentMountedServers,
   setMcpStatusListener,
   shouldWarnToolBudget,
   startMcpServers,
@@ -37,6 +38,7 @@ import {
 } from '../mcp/runtime.js';
 import type { McpServerConfig } from '../mcp/connectionManager.js';
 import type { ToolRegistrar } from '../mcp/toolRegistry.js';
+import { applyAgentMounts } from '../mountSync.js';
 
 /**
  * 列表投影（`getMcpServerStatus` 现返回 `{ servers, omitted }`）
@@ -1128,10 +1130,11 @@ describe('挂载展开（S1a · 工具面挂载轴）', () => {
   it('startMcpServers 只把已挂载 server 的工具名下穿 setToolMounts（未挂载不展开）', async () => {
     const { registrar, names, lastMounts } = fakeRegistrar();
     const { factory } = fakeFactory([], { s1: [stubTool('a')], s2: [stubTool('b')] });
-    await startMcpServers(fakeAgent(registrar), [cfg('s1'), cfg('s2')], {
+    const agent = fakeAgent(registrar);
+    setAgentMountedServers(agent, ['s1']);
+    await startMcpServers(agent, [cfg('s1'), cfg('s2')], {
       allowlist: [],
       connect: factory,
-      mountedServers: ['s1'],
     });
     // 注册面照旧全注册（内核按 source='mcp' + 挂载集收窄可见性，不在注册期丢工具）
     expect(names()).toEqual(['mcp__s1__a', 'mcp__s2__b']);
@@ -1141,10 +1144,11 @@ describe('挂载展开（S1a · 工具面挂载轴）', () => {
   it('list_changed 整换后重算挂载展开（派生名随工具集变化）', async () => {
     const { registrar, lastMounts } = fakeRegistrar();
     const { factory, connections } = fakeFactory([], { s1: [stubTool('a')] });
-    await startMcpServers(fakeAgent(registrar), [cfg('s1')], {
+    const agent = fakeAgent(registrar);
+    setAgentMountedServers(agent, ['s1']);
+    await startMcpServers(agent, [cfg('s1')], {
       allowlist: [],
       connect: factory,
-      mountedServers: ['s1'],
     });
     expect(lastMounts()).toEqual(['mcp__s1__a']);
 
@@ -1157,10 +1161,11 @@ describe('挂载展开（S1a · 工具面挂载轴）', () => {
   it('未挂载 server 的 list_changed 不进入挂载展开集', async () => {
     const { registrar, lastMounts } = fakeRegistrar();
     const { factory, connections } = fakeFactory([], { s1: [stubTool('a')] });
-    await startMcpServers(fakeAgent(registrar), [cfg('s1')], {
+    const agent = fakeAgent(registrar);
+    setAgentMountedServers(agent, []);
+    await startMcpServers(agent, [cfg('s1')], {
       allowlist: [],
       connect: factory,
-      mountedServers: [],
     });
     expect(lastMounts()).toEqual([]);
 
@@ -1174,13 +1179,76 @@ describe('挂载展开（S1a · 工具面挂载轴）', () => {
     const { registrar, lastMounts } = fakeRegistrar();
     const { factory } = fakeFactory([], { s1: [stubTool('a')] });
     const agent = fakeAgent(registrar);
+    setAgentMountedServers(agent, ['s1']);
     await startMcpServers(agent, [cfg('s1')], {
       allowlist: [],
       connect: factory,
-      mountedServers: ['s1'],
     });
     expect(lastMounts()).toEqual(['mcp__s1__a']);
     await startMcpServers(agent, [], { allowlist: [], connect: factory });
+    expect(lastMounts()).toEqual([]);
+  });
+
+  it('两个 Agent 挂载集互不串（按注册面记账）；运行期改挂载集即时重算，不用重启 server', async () => {
+    const a = fakeRegistrar();
+    const b = fakeRegistrar();
+    const { factory } = fakeFactory([], { s1: [stubTool('a')], s2: [stubTool('b')] });
+    const agentA = fakeAgent(a.registrar);
+    const agentB = fakeAgent(b.registrar);
+    setAgentMountedServers(agentA, ['s1']);
+    await startMcpServers(agentA, [cfg('s1'), cfg('s2')], { allowlist: [], connect: factory });
+    expect(a.lastMounts()).toEqual(['mcp__s1__a']);
+
+    // 另一会话的注册面：挂载 s2 只影响它自己；连接不重启（工具已注册，只重算可见面）
+    setAgentMountedServers(agentB, ['s2']);
+    expect(b.lastMounts()).toEqual(['mcp__s2__b']);
+    expect(a.lastMounts()).toEqual(['mcp__s1__a']);
+
+    // 运行期收窄 / 放开（角色切换 / 挂载表变更）：同一注册面即时重算
+    setAgentMountedServers(agentA, []);
+    expect(a.lastMounts()).toEqual([]);
+    setAgentMountedServers(agentA, ['s1', 's2']);
+    expect(a.lastMounts()).toEqual(['mcp__s1__a', 'mcp__s2__b']);
+    expect(b.lastMounts()).toEqual(['mcp__s2__b']);
+  });
+
+  it('applyAgentMounts 按激活角色对账：角色切换 / 挂载表变更即时重算工具面（不重启 server）', async () => {
+    const { registrar, lastMounts } = fakeRegistrar();
+    const { factory } = fakeFactory([], { s1: [stubTool('a')], s2: [stubTool('b')] });
+    const skillCalls: Array<string[] | null> = [];
+    let pack = '甲';
+    const agent = {
+      tools: registrar,
+      skills: {
+        setMountedSkills: (names: Iterable<string> | null) =>
+          skillCalls.push(names === null ? null : [...names]),
+      },
+      rolePacks: {
+        get activeName() {
+          return pack;
+        },
+      },
+    } as unknown as Agent;
+    const mounts: MountRecord[] = [
+      { rolePack: '甲', kind: 'server', ref: 's1' },
+      { rolePack: '甲', kind: 'skill', ref: 'k1' },
+      { rolePack: '乙', kind: 'server', ref: 's2' },
+    ];
+    applyAgentMounts(agent, mounts);
+    await startMcpServers(agent, [cfg('s1'), cfg('s2')], { allowlist: [], connect: factory });
+    expect(lastMounts()).toEqual(['mcp__s1__a']);
+
+    // 角色切换（甲 → 乙）：工具面换到 s2；乙无 skill 记录 ⇒ 技能面复位
+    pack = '乙';
+    applyAgentMounts(agent, mounts);
+    expect(lastMounts()).toEqual(['mcp__s2__b']);
+    expect(skillCalls).toEqual([['k1'], null]);
+
+    // 挂载表变更（乙的记录被删）：工具面归空
+    applyAgentMounts(
+      agent,
+      mounts.filter((record) => record.rolePack === '甲'),
+    );
     expect(lastMounts()).toEqual([]);
   });
 });

@@ -6,6 +6,10 @@
  * `'always' | 'audit'` 两值，见 builtinTools.ts）；第三档 = `enabled: false`
  * 不注册，工具对模型不存在（runtime.ts 的事，与本模块无关）。
  *
+ * 边界（S1a 起）：**注册 ≠ 可见**——已注册的 MCP 工具还须被某角色挂载才进工具面
+ * （挂载轴见 host/mountSync.ts + host/mounts.ts）；`enabled` 只回答「连不连」，
+ * 本模块只回答「要不要问」，可见性不归这两者管。
+ *
  * 两条硬约束：
  *   1. **寻址用原名**：键 = `mcp__<server 原名>__<tool 原名>`。派生名
  *      （`toolRegistry.deriveToolName`）会做字符清洗 + 撞名加 `_2` 后缀，

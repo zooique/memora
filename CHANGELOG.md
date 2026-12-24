@@ -12,7 +12,7 @@
 
 ### Changed（内核）
 
-- **BREAKING**：MCP 桥接工具不再「注册即暴露」——须由用户把对应 server 挂载到当前角色才可见（`docs/方案-MCP与全局技能归属治理-20261222.md` §5.1 / S1a）。`ToolExecutor.registerTool` 新增可选 `source: 'host' | 'mcp'`（缺省 `'host'`，既有宿主原生工具行为不变）；MCP 注册入口显式传 `'mcp'`，判定链按来源二分：`'mcp'` 未命中角色挂载展开集即对 LLM 不可见、执行闸同拒，`toolWhitelist === null` 不再构成对 MCP 的放行。新增 `AgentOptions.toolMounts` / `AgentOptions.skillMounts` 与 `resolveMounts(rolePack, mounts)`（宿主装配期唯一解析点）、`ToolExecutor.explainToolSurface()` 诊断出口；`SkillManager` 新增挂载维度（只约束用户级技能，未启用时默认全挂 = 现状等价，技能侧无迁移）。**对消费者**：升级后既有 MCP server 的工具默认不可见，首次启动弹一次二选一（保持现状：挂到当前角色 / 我自己重新分配）。
+- **BREAKING**：MCP 桥接工具不再「注册即暴露」——须由用户把对应 server 挂载到当前角色才可见（`docs/方案-MCP与全局技能归属治理-20261222.md` §5.1 / S1a）。`ToolExecutor.registerTool` 新增可选 `source: 'host' | 'mcp'`（缺省 `'host'`，既有宿主原生工具行为不变）；MCP 注册入口显式传 `'mcp'`，判定链按来源二分：`'mcp'` 未命中角色挂载展开集即对 LLM 不可见、执行闸同拒，`toolWhitelist === null` 不再构成对 MCP 的放行。新增 `AgentOptions.toolMounts` / `AgentOptions.skillMounts` 与 `resolveMounts(rolePack, mounts)`（宿主对账唯一解析点）、`ToolExecutor.explainToolSurface()` 诊断出口；`SkillManager` 新增挂载维度（只约束用户级技能，未启用时默认全挂 = 现状等价，技能侧无迁移）；`ToolExecutor.setToolMounts` / `SkillManager.setMountedSkills` 支持运行期更新；`RolePackManager.onRolePackActivated` 由单槽改为多监听订阅（同一激活态可挂多个监听者，单个抛错不影响其余）——宿主据此在切角色包后即时重算挂载面。**对消费者**：升级后既有 MCP server 的工具默认不可见，首次启动弹一次二选一（保持现状：挂到当前角色 / 我自己重新分配）。
 
 ## [Unreleased] · 宿主
 
@@ -21,6 +21,10 @@
 - **面板装配与握手可观测**（`STALE-DOC-AFTER-HOST-RESTART-1` 的取证面）：审计日志新增 `webview_assembly{stamp}`（每次装配一行，戳与烙进 html 的是同一个值）与 `webview_ready{at}`（每次 `ready` 一行）。判据因此可机检：装配之后必须跟一条 ready；「装配了却没有 ready」就是旧文档没换、页面再也不会握手。两行都由 `panelSelfCheckOps` 写（唯一审计出口，不新增通道、不判 UI 状态）。另把 `panel_selfcheck_timeout` 的 `waitedMs` 从「回填阈值常量」改为**实际等待**（`Date.now() - sentAt`），这样「准点触发」与「定时器晚了几分钟」在日志里不再同形。**对消费者**：遇到「发了消息面板不动」，日志里能直接分辨是没装配、装配了没握手，还是握了手没回放，不必再靠人肉盯面板。
 
 - **「恢复初始状态」升级为三个清理范围（ADR-052）**（`USER-DATA-RESET-3BTN-1`）：设置页「安全」tab 与命令面板从 1 个入口变 3 个，各自是独立**端点**而非同一动作的粒度调节——① **配置与凭据**（原按钮，清理逻辑与四通道顺序逐字保留，只改文案说清真实范围）；② **项目会话与记忆**（清所有项目 `projects/<项目键>/` 下的会话 / 轮次 / 记忆库 / 附件 / 输出 / 投影 / 台账，并连带清旧布局目录的同一批条目，否则下次启动会被迁回来；配置与凭据、`meta.json` / `.lock` / `.memora/` 全部保留）；③ **全部清空**（删整个用户数据根 `~/.memora`，连同 `no-workspace/`、旧版 `<根>/.memora` 这类不在任何类别清单里的残留，并同时跑 ①，因为 globalState / SecretStorage / 用户设置 / globalStorage 不在根里）。新命令 `memora.resetProjectData` / `memora.resetAllUserData`。删除前先释放已装配实例的库句柄（`memories.db` 是打开中的 WAL 库，Windows 上删打开中的文件必 `EPERM`），句柄释放失败则一个字节都不删；`$MEMORA_HOME` 被设成盘符根 / 家目录 / 工作目录时拒绝执行。**对消费者**：想只清记忆和会话、保留模型配置与 API Key 时，不必再被迫「全清后重新配置」；原先那个按钮的文案不再声称「项目数据完全保留」——它只清配置与凭据，会话与记忆确实保留，但这句话在三档并存后必须说清是哪个范围。
+
+### Changed（宿主）
+
+- **BREAKING：MCP 工具须挂载到角色才对模型可见**（`MCP-MOUNT-HOST-1` / `MCP-MOUNT-KERNEL-1` · S1a，`docs/方案-MCP与全局技能归属治理-20261222.md`）：此前 MCP server 一连接，它的工具就进每个会话的模型工具列表；现拆成「可用池 / 挂载 / 会话授权」三层的第一段落地——池 = `memora.mcpServers` 全部 + 用户级技能；挂载表 = 用户级设置 `memora.mounts`（machine 作用域，可手编，不进角色包 manifest），每条记录 `{ rolePack, kind: 'server' | 'skill', ref }` 只挂一个物件。MCP server 默认不挂：每个角色只看见挂载到它的 server 的工具；切换角色包、改 `memora.mounts`（设置页或手编 settings.json 均可）即时重算可见面，不重启 MCP 子进程。用户级技能默认全挂（该角色有显式 `skill` 记录才收窄）。首次启动若已有存量 server 且挂载表无任何 server 记录，弹一次二选一：保持现状（把有效存量 server 挂到当前角色，行为与升级前等价）/ 我自己重新分配（默认不挂）；存量清单按运行时同一口径归一（trim、跳过停用 / 非法 / 重名）。同时「未声明能力 = 放行全部」的外延收窄为只指内置特权工具——池内 MCP 工具仍须挂载。**对消费者**：升级后既有 MCP 工具默认不可见，按首次弹窗选择或在 `memora.mounts` 里授权即可恢复；技能侧无迁移。
 
 ### Fixed（宿主）
 

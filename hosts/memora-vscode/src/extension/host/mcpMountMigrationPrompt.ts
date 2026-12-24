@@ -8,6 +8,7 @@ import * as vscode from 'vscode';
 import type { Memento } from 'vscode';
 import { BUILTIN_FALLBACK_PACK } from '@zooique/memora';
 import { readMcpServers } from '../mcpConfig.js';
+import { indexValidConfigs } from './mcp/mcpConfigGuard.js';
 import { readSessionRolePackName, type SessionMetaReader } from './sessionRolePack.js';
 import { runMcpMountMigrationOnce } from './mcpMountMigration.js';
 import { choiceModal } from './ui/confirmModal.js';
@@ -19,8 +20,10 @@ type MigrationSessionStore = SessionMetaReader & { getInitialSessionId(): string
  * 首次启动弹一次二选一（fire-and-forget 可调用；异常自吞进日志不阻断启动）
  *
  * 「当前角色」= 启动会话的角色包；该会话未主动选过角色时取内核兜底包（与装配期单链一致）。
+ * 迁移写入的 server 名经 `indexValidConfigs` 归一（trim / 跳过非法 / 跳过停用 / 重名先到先得）：
+ * 与运行时寻址同一判据，不把带空格或已停用的条目抄进挂载表。
  *
- * @param globalState 宿主 globalState（挂载表与迁移标记的存储）
+ * @param globalState 宿主 globalState（只读 / 写一次性迁移完成标记；挂载表在 `memora.mounts`）
  * @param sessionStore 会话存储（取启动会话的角色包作为「当前角色」）
  * @param output 输出通道（失败留痕）
  */
@@ -34,10 +37,10 @@ export async function promptMcpMountMigration(
     const currentRolePack =
       (initialSessionId ? readSessionRolePackName(sessionStore, initialSessionId) : undefined) ??
       BUILTIN_FALLBACK_PACK;
-    const servers = readMcpServers();
+    const servers = [...indexValidConfigs(readMcpServers()).keys()];
     await runMcpMountMigrationOnce({
       state: globalState,
-      configuredServers: servers.map((server) => server.name),
+      configuredServers: servers,
       currentRolePack,
       prompt: async () => {
         const picked = await choiceModal({

@@ -7,6 +7,9 @@
  *
  * **判据仍然只有一份**：runtime 的 `getMcpServerStatus` 只是把模块级单例喂进来的薄包装，
  * 真正的筛选/归并逻辑全在本文件的 {@link deriveMcpServerStatus}。
+ *
+ * ⚠️ 本观察面只回答「连没连上、要不要确认」，不回答「对哪个角色可见」：已连接 ≠ 对模型可见
+ * （可见性由角色挂载集决定，见 host/mountSync.ts）。面板不得拿 `running` 当「模型能用」。
  */
 import type { McpServerConfig } from './connectionManager.js';
 import { configProblem, normalizeServerName, resolveTransportMode } from './mcpConfigGuard.js';

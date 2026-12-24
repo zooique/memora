@@ -421,6 +421,38 @@
             "type": "string"
           },
           "description": "%config.mcpToolAllowlist.description%"
+        },
+        "memora.mounts": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "rolePack": {
+                "type": "string",
+                "description": "%config.mounts.rolePack.description%"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "server",
+                  "skill"
+                ],
+                "description": "%config.mounts.kind.description%"
+              },
+              "ref": {
+                "type": "string",
+                "description": "%config.mounts.ref.description%"
+              }
+            },
+            "required": [
+              "rolePack",
+              "kind",
+              "ref"
+            ]
+          },
+          "description": "%config.mounts.description%"
         }
       }
     },

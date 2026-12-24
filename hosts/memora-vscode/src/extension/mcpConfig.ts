@@ -14,6 +14,9 @@
  * 生效语义（切片 4 起）：改完**即时生效**——onDidChangeConfiguration 按 name 差分
  * 增量启停（未变的不动、变更的先停后起、删除的停），allowlist 变更只重算档位，
  * 均无需重载窗口；Agent 未装配时不变更（下次装配按新配置注入，不懒装配）。
+ *
+ * 边界（S1a 起）：已配置 / 已连接 ≠ 对模型可见——MCP 工具还须被角色挂载（用户级设置
+ * `memora.mounts`；读口 host/mounts.ts，对账单点 host/mountSync.ts / mcp/runtime.ts）。
  */
 import * as vscode from 'vscode';
 import type { McpServerConfig } from './host/mcp/connectionManager.js';

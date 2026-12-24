@@ -56,13 +56,16 @@ interface RunningServer {
 let running: Map<string, RunningServer> | null = null;
 
 /**
- * 当前角色挂载的 MCP server 名集合（S1a · 工具面挂载轴）
+ * 各注册面（`agent.tools`）当前的 MCP server 挂载集（S1a · 工具面挂载轴）
  *
- * 由 `startMcpServers` 装配期注入（宿主按当前角色包从挂载表解析出 server 名）；
- * 热更 / 重启 / `list_changed` 沿用同一集合。内核不认识 MCP——这里负责把挂载的 server
- * 展开成工具名并经 `ToolRegistrar.setToolMounts` 下穿（展开单点 = `syncToolMounts`）。
+ * 按注册面实例分别记账（WeakMap），不是进程级单值：挂载集属于**会话级角色包**，
+ * 两个会话装配了不同角色时互不串（`running` 子进程集合仍共享，挂载只决定对哪个会话
+ * 的模型可见）。由宿主挂载对账经 `setAgentMountedServers` 写入（装配期 / 角色激活态
+ * 变更 / 挂载表变更），热更 / 重启 / `list_changed` 沿用同一份。
+ * 内核不认识 MCP——`syncToolMounts` 负责把挂载的 server 展开成工具名并经
+ * `ToolRegistrar.setToolMounts` 下穿（展开单点）。
  */
-let mountedServers: ReadonlySet<string> = new Set();
+const mountedByRegistrar = new WeakMap<ToolRegistrar, ReadonlySet<string>>();
 
 /**
  * 最近一次**应用**的配置原值（面板状态合并的「该有哪些」那一半）
@@ -165,14 +168,32 @@ export function shouldWarnToolBudget(total: number, alreadyWarned: boolean): boo
  * @param state 运行态表；null = 无运行 server（清单为空）
  */
 function syncToolMounts(registrar: ToolRegistrar, state: Map<string, RunningServer> | null): void {
+  const mounted = mountedByRegistrar.get(registrar);
   const names: string[] = [];
-  if (state) {
+  if (state && mounted) {
     for (const entry of state.values()) {
-      if (!mountedServers.has(entry.name)) continue;
+      if (!mounted.has(entry.name)) continue;
       for (const binding of entry.bindings) names.push(binding.derivedName);
     }
   }
   registrar.setToolMounts(names);
+}
+
+/**
+ * 设置某 Agent 的工具面挂载集（S1a · 宿主挂载对账的唯一写入口）
+ *
+ * 写入该注册面的集合后立即按当前运行态重算工具名展开集（`setToolMounts`）：
+ * 挂载表变更 / 角色切换不需要重启 MCP 子进程，对模型的可见性即时收窄或放开。
+ * 尚无运行 server 时展开集为空；连上后由注册 / `list_changed` / 热更 / 重启按同一集重算。
+ *
+ * @param agent 内核 Agent（注册面 = `agent.tools`；工具执行器不可用时静默忽略）
+ * @param servers 该会话当前角色挂载的 MCP server 名（归一后的名）
+ */
+export function setAgentMountedServers(agent: Agent, servers: readonly string[]): void {
+  const registrar = agent.tools;
+  if (!registrar) return;
+  mountedByRegistrar.set(registrar, new Set(servers));
+  syncToolMounts(registrar, running);
 }
 
 /** 重算总量并按需提示（装配后 / 整换后 / 断线注销后 / 热更后调用） */
@@ -234,14 +255,6 @@ export interface StartMcpOptions {
    * 缺省 = `process.cwd()`（扩展宿主进程目录，用户不可预期）⇒ 调用方应显式传工作区根。
    */
   baseDir?: string;
-  /**
-   * 当前角色挂载的 MCP server 名（S1a · 工具面挂载轴）
-   *
-   * 由宿主装配期按当前角色包从挂载表解析后传入；缺省 / 空 = 全部 server 未挂载
-   * （D4：装一台 server 不会自动出现在任何角色工具面）。挂载展开（server → 工具名）
-   * 由本模块在注册 / list_changed / 热更 / 重启后重算并下穿内核。
-   */
-  mountedServers?: readonly string[];
 }
 
 /**
@@ -437,11 +450,10 @@ export async function startMcpServers(
   configs: readonly McpServerConfig[],
   options: StartMcpOptions,
 ): Promise<void> {
-  const { allowlist, logger, clientVersion, connect, baseDir, mountedServers: mounted } = options;
+  const { allowlist, logger, clientVersion, connect, baseDir } = options;
   lastLogger = logger;
   lastClientVersion = clientVersion;
   lastBaseDir = baseDir;
-  mountedServers = new Set(mounted ?? []);
 
   // 先停后起：见上方 JSDoc。无配置 = 停掉上一轮后完全不碰内核工具集（零行为变化）。
   await stopMcpServers();
@@ -743,6 +755,7 @@ async function restartInner(
       return { ok: false, error: vscode.l10n.t('Invalid config: {0}', problem) };
     }
     if (config.enabled === false) {
+      // enabled 只回答「连不连」；已连接 ≠ 对模型可见（可见性由角色挂载集决定，见 setAgentMountedServers）
       return {
         ok: false,
         error: vscode.l10n.t('This server is disabled; enable it before restarting'),
