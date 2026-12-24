@@ -469,7 +469,7 @@ export interface IMcpTransport {
 | global  | `global.askLimit`             | 正整数（默认 10）                                             | 每任务提问上限                                                                                    | 冻结-条件消费 | memora 消费（同上，userFollowup=ask 时生效，缺省 10）                                                                                                               |
 | global  | `global.webSearchLimit`       | 正整数（1~20，默认 6）                                        | 每任务联网搜索次数上限（web_search 硬护栏：turn 粒度超限确定性拒绝 + 停搜）                                        | 冻结      | memora 消费（strategyResolver `resolveWebSearchLimit` → `resolveL2Strategy` → loop `executeToolCalls` 构 `GuardThresholds.maxWebSearch`，`guardRail.ts` 消费阈值与文案）；**由实现提炼进标准**（对账发现被真实消费后补录，GUARD-SEARCH-1 2026-10-14） |
 | global  | `global.errorHandling`        | `retry` / `degrade` / `stop`                          | 异常策略                                                                                       | 冻结      | memora 消费（strategyResolver `resolveErrorHandling` → loop 异常处理分支，非法值归位 retry）；**由实现提炼进标准**（对账发现被真实消费后补录）                                               |
-| global  | `global.taskLoopLimit`        | 非负整数（默认 10，0=关闭）                                      | 外部任务驱动循环步数上限（**删除**：多 turn 任务编排 2026-09-04 删除后语义收窄为「会议步骤数截断」，2026-09-06 会议确定性预置退役（ADR-028 收敛补记）后键已无常量消费方，实现直接移除，不留过渡兼容） | 废弃      | 三度收敛：多 turn 上限 → 会议截断 → 删除；现迭代上限由 `stepBudget`/`maxIterations` 承载 |
+| global  | `global.taskLoopLimit`        | 非负整数（默认 10，0=关闭）                                      | 外部任务驱动循环步数上限（**删除**：多 turn 任务编排 2026-09-04 删除后语义收窄为「会议步骤数截断」，2026-09-06 会议确定性预置退役（ADR-028 收敛补记）后键已无常量消费方，实现直接移除，不留过渡兼容） | 废弃      | 三度收敛：多 turn 上限 → 会议截断 → 删除；现迭代上限由 `stepBudget`（缺省回落 `DEFAULT_MAX_ITERATIONS`）承载 |
 
 ### 角色包配置边界：机制参数开放判定标准（决策依据）
 
@@ -512,7 +512,7 @@ export interface IMcpTransport {
 | ① | `prepare.memoryRecallPercent`（0.0\~1.0） | 分配上限（cap，非定额） | **记忆摘要层占可用预算的上限百分比**。记忆摘要层 = 完整对话层填满后剩余空间的拾遗填充，≤ 预算 × 该值；只装完整对话层未覆盖的旧摘要；与正文章节互斥不双写。**该机制与替代它的内核常数 `DEFAULT_MEMORY_CAP_RATIO=0.4` 均已退役（2026-09-10）** |
 | ② | `prepare.minFallback`（非负整数）             | 运行前装配保底       | **召回保底下限**：recall 语义结果不足此数时，补最近记忆补足。曾由 `utils/recallDefaults.ts` 的 `DEFAULT_MIN_FALLBACK=2` 函数层默认取代；该常量已随 2026-09-10 剪枝删除（`recall()` 召回编排整体退役），召回保底机制**不存于现行实现**           |
 
-> 原键面③ `global.taskLoopLimit`（硬上限兜底）已删除（2026-09-06，见上表删除标注）：loop 迭代上限现由 `stepBudget`（软上限）与内核 `maxIterations`（`DEFAULT_MAX_ITERATIONS` 兜底）双重承载，不再设角色包「硬上限」键。
+> 原键面③ `global.taskLoopLimit`（硬上限兜底）已删除（2026-09-06，见上表删除标注）：loop 迭代上限现由 `stepBudget` 单一承载（角色包声明多少给多少，未声明 / 0 回落内核 `DEFAULT_MAX_ITERATIONS`），不再设角色包「硬上限」键（原 `AgentLoopOptions.maxIterations` 第二旋钮已于 2026-12-24 删除）。
 > `contextAssembly`（fixed/query/hybrid）、`memoryRecall`（full/limited/none）、`summaryRecall`（on/off）、`recallConfidence` 等开关已随阶段2（2026-09-09）召回键族整体退役——记忆纯工具化召回后无自动注入消费端，不再有固定/查询装配分支。
 
 #### C. 预算模型（容量来源 × 分配偏好 → 派生轮数）
@@ -603,7 +603,7 @@ export interface IMcpTransport {
 
 loop 何时收敛停止，由以下三条确定性信号 OR 触发，任一命中即终止：
 
-1. **硬上限**：内核 `maxIterations`（`DEFAULT_MAX_ITERATIONS` 兜底）+ 角色包 `stepBudget` 软声明——防死循环烧 token 的确定性兜底。**触顶不是硬止损**：收尾时报告完成进度 + 列出未完成内容，等用户输入继续；下一次装配按记忆递归自然续接（此段问答闭环也照常沉淀一条"做到哪、剩哪"的记忆摘要）。（2026-09-06 起原「键③ taskLoopLimit 硬上限」已删，迭代上限回归上述双承载。）
+1. **硬上限**：角色包 `stepBudget` 软声明，未声明 / 0 时回落内核 `DEFAULT_MAX_ITERATIONS` 兜底——防死循环烧 token 的确定性兜底。**触顶不是硬止损**：收尾时报告完成进度 + 列出未完成内容，等用户输入继续；下一次装配按记忆递归自然续接（此段问答闭环也照常沉淀一条"做到哪、剩哪"的记忆摘要）。（2026-09-06 起原「键③ taskLoopLimit 硬上限」已删；2026-12-24 起 `AgentLoopOptions.maxIterations` 第二旋钮亦删除，迭代上限收口为单真源。）
 2. **软上限**（内核预算检测，无角色包键）：替换/压缩已把**完整对话层除顶级锚点外全部替换为摘要形态**，且**摘要层 token 达容量上限**——注入收尾信号，LLM 收敛产出最终交付。触发点是**摘要层容量阈值**（确定性物理量），不是「全变摘要了吗」的状态快照。
 3. **自然结束**：LLM 完成任务交付——turn 自己收敛为 done（2026-09-05 废弃前用 handoff=end/wait 表示，turn 内不再有 Handoff 决策键）。
 4. **装配前判负**（洞 3 独立路径）：顶级锚点（本轮用户输入）划走后剩余预算 < 最小可运行阈值 → 该输入无法支撑 loop，装配前确定性拒绝/降级，而非计入上述软上限统计。
