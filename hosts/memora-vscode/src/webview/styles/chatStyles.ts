@@ -112,7 +112,6 @@ export const chatStyles = `
     padding: var(--sp-2, 6px) 0; /* 横向内距去零收紧右缘（纵向保留触达） */
     border-radius: var(--radius-sm, 2px);
   }
-  .round-nav[hidden] { display: none; } /* 与 flex 声明同 specificity 下兜底（全局 !important 亦覆盖） */
   /* 条列：竖排细横条；触达区（12px 高）大于视觉条（2px），hover 容器时条加长提示可点。
    * 高度上限由 JS（roundNav.applyMetrics）按视口高内联下发 —— CSS 不设 max-height：
    * 上限是单一真理源（防第二套值静默漂移）。overflow 为**极端轮数兜底**：压密到极限仍
@@ -597,7 +596,6 @@ export const chatStyles = `
     border-bottom: var(--line-solid);
     min-width: 0;
   }
-  .ask-dock[hidden] { display: none; }
   .ask-dock__head { display: flex; align-items: flex-start; gap: var(--sp-2, 6px); }
   /* 题干即标题：与正文同字号，靠位置（就在输入框上方）表达「这是要你回答的问题」 */
   .ask-dock__q {
@@ -652,8 +650,6 @@ export const chatStyles = `
   }
   .ask-dock__commit:hover { color: var(--accent, #0e639c); }
   .ask-dock__commit:focus-visible { outline: 2px solid var(--border-focus, #0e639c); outline-offset: 1px; }
-  .ask-dock__commit[hidden] { display: none; }
-  .ask-dock__item[hidden] { display: none; }
   /* 选项 = 编号行（1 现在就该），不是一个字一个胶囊：行首编号给键盘/口头指代一个名字，
    * 行是有面积的点击目标，文字能长、能换行——这才是「接着问题往下说」的形态 */
   .ask-dock__opts { display: flex; flex-direction: column; gap: var(--sp-hair, 1px); margin: 0 calc(var(--sp-2, 6px) * -1); }
@@ -1108,8 +1104,6 @@ export const chatStyles = `
     list-style: none; margin: 0; padding: 0;
     display: flex; flex-direction: column; gap: var(--sp-hair);
   }
-  /* 作者样式会覆盖 UA 的 [hidden]，必须显式兜住「默认折叠」 */
-  .round-changed-files__list[hidden] { display: none; }
   .round-changed-files__item {
     display: block; width: 100%; text-align: left;
     padding: var(--sp-hair) 0; border: 0; background: none; cursor: pointer;
@@ -3854,7 +3848,6 @@ export const chatStyles = `
     font-size: var(--font-sm, 11px); color: var(--text-secondary, #9aa0a6);
     border-top: var(--line-solid);
   }
-  .activity-metrics-empty[hidden] { display: none; }
   .activity-metrics-empty__open {
     padding: 0; border: none; background: none; cursor: pointer;
     color: var(--text-link); font-size: inherit;

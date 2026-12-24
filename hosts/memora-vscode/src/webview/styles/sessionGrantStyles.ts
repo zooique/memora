@@ -44,10 +44,10 @@ export const sessionGrantStyles = `
   /* 面板：贴输入卡上方，只列 server（不列技能、不列单工具）；坐标由 JS 按输入卡矩形现算（fixed，不动既有布局） */
   #sessionGrantPanel {
     position: fixed;
-    z-index: 1000;
+    z-index: var(--z-overlay);
     padding: var(--sp-2, 6px);
     background: var(--surface-card, #252526);
-    border: 1px solid var(--border-panel, rgba(128, 128, 128, 0.4));
+    border: var(--line-solid);
     border-radius: var(--radius-md, 6px);
     box-shadow: var(--shadow-modal);
   }

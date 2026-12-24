@@ -630,7 +630,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 19：同条目层级真因修复——bar 自身也显式 z-index: var(--z-menu)（从根上下文压过
     // #messages 的 z-base:1，否则 bar 的 transform 自成层叠上下文困住浮层 z-index）+1
     // （2026-11-21 三轮真机翻案；实数为守卫消费计数，feed 事实非改阈值）。
-    'z-': 19, // HOST-NAV-1：大纲条 var(--z-float)（chatStyles）+1（2026-10-20）；
+    // 20：会话授权浮层面板（S2）裸 z-index:1000 等值收口为 var(--z-overlay) +1
+    // （2026-12-24 插件端基础质量审查；与 tokens.ts --z-overlay 同值，零视觉变化，
+    // 实数经 scripts/count-token-refs.mjs 实锤同步，并新增「禁裸 z-index」守卫防复发）。
+    'z-': 20, // HOST-NAV-1：大纲条 var(--z-float)（chatStyles）+1（2026-10-20）；
     //          UI-TOAST-1：浮层 +1 / config 旧形态 -1 相抵（2026-10-24，净不变）；
     //          IMG-2：悬停预览浮层 .image-chip-tip 叠层 +1（2026-10-28，
     //          实数经 scripts/count-token-refs.mjs 实锤同步）
@@ -736,7 +739,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 105：角色权限页 permissionsStyles 页头 border-bottom 与角色卡 border 各引
     // var(--line-solid) +2（S1b 落地，2026-12-24 补账；与设置页卡片同款既有令牌，未造新颜色）；
     // 实数经 scripts/count-token-refs.mjs 实锤同步。
-    'line-': 105, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
+    // 106：会话授权浮层面板（S2）裸 border 等值收口为 var(--line-solid) +1
+    // （2026-12-24 插件端基础质量审查；与 tokens.ts --line-solid 逐字同值，零视觉变化，
+    // 实数经 scripts/count-token-refs.mjs 实锤同步）。
+    'line-': 106, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
     //             var(--line-solid) +1 ⇒ 79→80（UI-STATUS-DIVIDE-1，与
     //             `.context-ring__injection` 同一既有令牌，未新造颜色）；
     //             实数经 scripts/count-token-refs.mjs 实锤同步。
@@ -955,5 +961,30 @@ describe('面板样式必须内嵌令牌表（内嵌漏一次 = 整页失去样�
     expect(workbenchStyles).toContain('--sp-4: 10px');
     expect(workbenchStyles).toContain('--surface-card:');
     expect(workbenchStyles).toContain('--text-primary:');
+  });
+});
+
+/**
+ * 层级令牌唯一出口守卫（2026-12-24 插件端基础质量审查）
+ *
+ * 病灶：`sessionGrantStyles.ts`（S2 新落地）曾裸写 `z-index: 1000`，与 tokens.ts 的
+ * `--z-overlay: 1000` 形成第二真源——裸 px 值守卫不扫 z-index（无 px 单位），
+ * 令牌族计数守卫只数 `var(--z-` 消费（裸写连计数都不增），两道门同时失明。
+ * 层级关系必须是「谁能盖住谁」的一处契约，故消费侧一律引 `var(--z-*)`。
+ *
+ * 反向守卫：先断言扫到的声明总数，防正则失效导致空集恒过。
+ */
+describe('层级令牌唯一出口守卫（消费侧禁裸 z-index）', () => {
+  it('样式层全部 z-index 声明必须引用 --z-* 令牌', () => {
+    const decls: string[] = [];
+    for (const name of readdirSync(STYLES_DIR)) {
+      if (!name.endsWith('.ts') || name === 'tokens.ts') continue;
+      const text = readFileSync(join(STYLES_DIR, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of text.matchAll(/z-index\s*:\s*([^;{}]+)/g)) {
+        decls.push(`${name}: z-index: ${(m[1] ?? '').trim()}`);
+      }
+    }
+    expect(decls.length, '未扫到任何 z-index 声明——提取正则已失效').toBeGreaterThan(5);
+    expect(decls.filter((d) => !/var\(\s*--z-/.test(d))).toEqual([]);
   });
 });
