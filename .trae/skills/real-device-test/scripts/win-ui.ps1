@@ -54,6 +54,8 @@ public class WinUi {
   [DllImport("user32.dll")] public static extern void keybd_event(byte b, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
   public static List<string> VisibleTitles() {
     var list = new List<string>();
@@ -89,8 +91,17 @@ public class WinUi {
   public static bool Fg(long h) {
     IntPtr p = new IntPtr(h);
     ShowWindow(p, 9);
+    // Windows foreground lock rejects SetForegroundWindow from a background
+    // process. A synthetic Alt press unlocks it; AttachThreadInput covers the
+    // case where another app keeps the foreground thread.
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    uint fgPid; uint fgTid = GetWindowThreadProcessId(GetForegroundWindow(), out fgPid);
+    uint curTid = GetCurrentThreadId();
+    bool attached = fgTid != 0 && fgTid != curTid && AttachThreadInput(curTid, fgTid, true);
     BringWindowToTop(p);
     SetForegroundWindow(p);
+    if (attached) { AttachThreadInput(curTid, fgTid, false); }
     System.Threading.Thread.Sleep(350);
     return GetForegroundWindow().ToInt64() == h;
   }
@@ -130,6 +141,15 @@ function Resolve-Target {
   }
   $h = [WinUi]::FindByTitle($Needle)
   if ($h -eq 0) { throw "no visible window whose title contains: $Needle" }
+  return $h
+}
+
+function Ensure-Fg {
+  param([int]$HwndArg, [string]$TitleLike)
+  $h = Resolve-Target -HwndArg $HwndArg -Needle $TitleLike
+  if (-not [WinUi]::Fg($h)) {
+    throw "failed to focus hwnd=$h title-match='$TitleLike'; refusing to send keys to the wrong window"
+  }
   return $h
 }
 
@@ -175,13 +195,13 @@ switch ($Action) {
     "hwnd=$h"
   }
   'focus' {
-    $h = Resolve-Target -HwndArg $Hwnd -Needle $TitleLike
-    $ok = [WinUi]::Fg($h)
+    $h = Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike
+    $ok = $true
     "hwnd=$h foreground=$ok"
   }
   'keys' {
     if (-not $comboMap.ContainsKey($Text.ToLower())) { throw "unknown combo: $Text (known: $($comboMap.Keys -join ', '))" }
-    if ($Hwnd -gt 0 -or $TitleLike) { $h = Resolve-Target -HwndArg $Hwnd -Needle $TitleLike; [void][WinUi]::Fg($h) }
+    if ($Hwnd -gt 0 -or $TitleLike) { [void](Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike) }
     $vks = $comboMap[$Text.ToLower()]
     if ($vks.Count -eq 1) { [WinUi]::Press($vks[0]) } else { [WinUi]::Chord($vks) }
     if ($WaitMs -gt 0) { Start-Sleep -Milliseconds $WaitMs }
@@ -189,7 +209,7 @@ switch ($Action) {
   }
   'paste' {
     if (-not $Text) { throw 'need -Text' }
-    if ($Hwnd -gt 0 -or $TitleLike) { $h = Resolve-Target -HwndArg $Hwnd -Needle $TitleLike; [void][WinUi]::Fg($h) }
+    if ($Hwnd -gt 0 -or $TitleLike) { [void](Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike) }
     Set-Clipboard -Value $Text
     Start-Sleep -Milliseconds 250
     [WinUi]::Paste()
@@ -197,14 +217,14 @@ switch ($Action) {
     "pasted chars=$($Text.Length) - verify with -Action shot before pressing enter"
   }
   'click' {
-    if ($Hwnd -gt 0 -or $TitleLike) { $h = Resolve-Target -HwndArg $Hwnd -Needle $TitleLike; [void][WinUi]::Fg($h) }
+    if ($Hwnd -gt 0 -or $TitleLike) { [void](Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike) }
     [WinUi]::Click($X, $Y)
     if ($WaitMs -gt 0) { Start-Sleep -Milliseconds $WaitMs }
     "clicked=$X,$Y"
   }
   'palette' {
-    $h = Resolve-Target -HwndArg $Hwnd -Needle $TitleLike
-    $ok = [WinUi]::Fg($h)
+    $h = Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike
+    $ok = $true
     [WinUi]::Chord($comboMap['ctrl+shift+p'])
     Start-Sleep -Milliseconds 800
     "hwnd=$h foreground=$ok palette=opened"
@@ -218,8 +238,8 @@ switch ($Action) {
     if ($Shot) { Show-Screen -Path $Shot }
   }
   'run' {
-    $h = Resolve-Target -HwndArg $Hwnd -Needle $TitleLike
-    $ok = [WinUi]::Fg($h)
+    $h = Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike
+    $ok = $true
     [WinUi]::Chord($comboMap['ctrl+shift+p'])
     Start-Sleep -Milliseconds 800
     if ($Text) {

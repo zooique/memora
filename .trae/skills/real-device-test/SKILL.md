@@ -1,6 +1,6 @@
 ---
 name: real-device-test
-description: 把 memora 的 VS Code 宿主真正跑起来并按固定流程取证：默认路径用 deploy-real.ps1 一键编译打包、替换本机真实安装的 VS Code 扩展并重启/拉起 VS Code；仅需要断点调试或隔离已装扩展时走 F5 开发宿主。含无头 agent 的合成输入通道可靠性表。当用户说「真机测试」「真机验收」「跑一下宿主看看」「F5 验一下」「装包验一下」时使用。只管环境与取证，用例由调用方给出，不内置用例
+description: 把 memora 的 VS Code 宿主真正跑起来并按固定流程取证：默认路径用 deploy-real.ps1 编译打包、替换本机真实安装的 VS Code 扩展，**不自动拉起 VS Code**，由用户自行打开；仅需要断点调试或隔离已装扩展时走 F5 开发宿主。含无头 agent 的合成输入通道可靠性表。当用户说「真机测试」「真机验收」「跑一下宿主看看」「F5 验一下」「装包验一下」时使用。只管环境与取证，用例由调用方给出，不内置用例
 ---
 
 # memora 真机测试（VS Code 宿主）
@@ -13,27 +13,28 @@ description: 把 memora 的 VS Code 宿主真正跑起来并按固定流程取�
 | 入参 | 来源 | 缺失时 |
 | --- | --- | --- |
 | 本轮测试清单（用例 / 观察点 / 预期 / 判定方式） | **调用方（人）给出** | 停下问，不许自己编用例 |
-| 被测项目工作区绝对路径（**必填**） | 调用方给出 | 停下问，不许拿仓库根凑数；启动后加载到的不是它 ⇒ 停 |
+| 被测项目工作区绝对路径（**必填**） | 调用方给出 | 停下问，不许拿仓库根凑数；用户手工打开后加载到的不是它 ⇒ 停 |
 | 取证口径（是否每步截图、是否留日志副本） | 调用方 | 默认：每步截图 + 拷 `exthost.log` 尾部 |
 
 **本技能不内置用例**：用例随功能变化，写进技能必然过期。技能只负责「环境正确起来 + 证据能指到时间点」。
 
 ## 默认入口：安装态一键部署（2026-12-24 起为本技能主路径）
 
-用户说「真机测试」默认走这里：**编译测试版本 → 替换本机真实安装的插件 → 重启/拉起真实 VS Code**。不再拉起 F5 开发宿主。
+用户说「真机测试」默认走这里：**编译测试版本 → 替换本机真实安装的插件 → 提醒用户自己打开 VS Code**。脚本**不自动拉起 VS Code**，也不再拉起 F5 开发宿主。
 
 ```powershell
-& ".trae\skills\real-device-test\scripts\deploy-real.ps1" -Workspace '<被测项目绝对路径>'
+& ".trae\skills\real-device-test\scripts\deploy-real.ps1"
 ```
 
 | 参数 | 作用 |
 | --- | --- |
-| `-Workspace <绝对路径>` | 启动 VS Code 时打开的目标工作区；**建议显式给**。不传则恢复上次工作区，启动后必须按 P3 核对 |
 | `-SkipBuild` | 跳过编译打包，直接部署已有 `hosts\memora-vscode\memora-vscode.vsix` |
-| `-SkipRestart` | 只部署，不重启/拉起 VS Code |
-| `-CloseTimeoutSec` / `-StartTimeoutSec` | 关闭与拉起等待上限，默认 40 / 90 秒 |
+| `-CloseTimeoutSec` | 已开 VS Code 的温和关闭等待上限，默认 40 秒 |
+| `-RepoRoot` / `-VsixPath` | 覆盖仓库根与 vsix 路径，默认按脚本位置解析 |
 
-脚本固定执行链：P1 版本钉住 → 枚举可见窗口并温和 `WM_CLOSE` 已开 VS Code（超时报错停下，**不强杀**，避免 `.memora\.lock` 与 SQLite WAL 损坏）→ 内核 `npm run build:clean` → 宿主 `npm run package` → 根 `npm run verify:dist-contract` → `code --install-extension <vsix> --force` → 世界态校验 → 若未运行则拉起并枚举窗口。
+脚本固定执行链：P1 版本钉住 → 枚举可见窗口并温和 `WM_CLOSE` 已开 VS Code（超时报错停下，**不强杀**，避免 `.memora\.lock` 与 SQLite WAL 损坏）→ 内核 `npm run build:clean` → 宿主 `npm run package` → 根 `npm run verify:dist-contract` → `code --install-extension <vsix> --force` → 世界态校验 → 输出 `DEPLOY OK` 与「请自行打开 VS Code」提醒后退出。
+
+🔴 **为什么不自动拉起**：2026-12-24 实测，脚本拉起的 VS Code 在启动 2 秒内 `agentHost` / `shared-process` / `extensionHost` / `ptyHost` 全线 `crashed with code 5`（`%APPDATA%\Code\logs\20261224T141159\main.log`），是 VS Code 自身 UtilityProcess 崩溃风暴，非 memora 扩展异常。去掉自动拉起后，部署链与这条崩溃链解耦；用户自己打开目标工作区后再按本文件取证。
 
 **为什么整包安装而不是手拷 `dist`**：真机窗口读的是安装目录的 `package.json`（命令、配置、菜单、l10n 声明面），只替换 `dist` 会让声明面与代码面分叉。`code --install-extension` 是同时维护扩展目录与 `extensions.json` 的唯一官方入口。2026-12-24 实测：同版本 `0.17.0` 用 `--force` 覆盖成功，`extension.js` 4587201→4637047 字节、`package.json` 14345→15049 字节、`installedTimestamp` 推进、`pinned: true` 保留。
 
@@ -44,7 +45,7 @@ description: 把 memora 的 VS Code 宿主真正跑起来并按固定流程取�
 3. 构建前必须清 `NODE_OPTIONS`（等价 `env -u NODE_OPTIONS`）：WorkBuddy 的 shim 把 `fs.rmSync('dist')` 走回收站，实测连续两次 `genie-trash win32-x64.exe ETIMEDOUT`；脚本只在构建子树内清空并 finally 恢复。
 4. Windows PowerShell 5.1 在 `$ErrorActionPreference = 'Stop'` 下把 `code` 的 stderr 警告当异常 ⇒ 原生命令统一走 `Invoke-Native`，只让非零退出码致命。
 
-**判据与副作用**：脚本只输出证据头（commit / 内核与宿主版本 / 工作树脏清单 / vsix 大小与 sha256 / 安装前后时间戳 / 窗口枚举原文），**不判用例通过**；用例、观察点与截图收据仍按本文件下文与 `rules/generic/real-device-acceptance-rules.md` 走。真机窗口用的是真实用户数据与真实已装扩展，测试会写真实记忆库与配置；`pinned: true` 防止市场自动覆盖测试版本，测完要回到已发版需重装市场版。**测试期间禁止再跑本脚本或任何构建**——它会替换真机安装并重启窗口，使取证面漂移。
+**判据与副作用**：脚本只输出证据头（commit / 内核与宿主版本 / 工作树脏清单 / vsix 大小与 sha256 / 安装前后时间戳 / 窗口枚举原文），**不判用例通过**；用例、观察点与截图收据仍按本文件下文与 `rules/generic/real-device-acceptance-rules.md` 走。真机窗口用的是真实用户数据与真实已装扩展，测试会写真实记忆库与配置；`pinned: true` 防止市场自动覆盖测试版本，测完要回到已发版需重装市场版。**测试期间禁止再跑本脚本或任何构建**——它会替换真机安装并关闭已开窗口，使取证面漂移。
 
 ## 前置（缺一步就不许开测）
 
@@ -179,7 +180,7 @@ Get-Item f:\zooique\memora\hosts\memora-vscode\dist\extension\extension.js |
 
 > 打包与安装步骤已统一到上文「默认入口」，此处只记与 F5 路径不同的取证事实，不重复流程。
 
-1. 默认入口的生效机制是**先温和关闭已开 VS Code → 安装 → 重新拉起**，不是 `Developer: Reload Window` ⇒ 报告写「关闭时刻 / 安装时刻 / 拉起时刻」与 vsix 的 sha256，不需要也不应再手动重载。
+1. 默认入口的生效机制是**先温和关闭已开 VS Code → 安装 → 用户自行打开**，不是 `Developer: Reload Window` ⇒ 报告写「关闭时刻 / 安装时刻 / 用户打开时刻」与 vsix 的 sha256，不需要也不应再手动重载。
 2. 日志落点的差别（别照抄 F5 路径）：安装态实测 `%APPDATA%\Code\logs\<启动时间戳>\` 下**可能只有 `cli.log`**，`exthost.log` 不落盘 ⇒ **必须自带落盘证据源**（被测项目内 `.memora\` 文件、审计日志、webview 自报数据），不能靠 exthost 日志。
 3. 判据与 F5 路径相同；「判据落在世界态」见 [real-device-acceptance-rules.md](../../rules/generic/real-device-acceptance-rules.md) §八。
 
@@ -278,7 +279,7 @@ $s = ".trae\skills\real-device-test\scripts\win-ui.ps1"
 ## 硬禁止
 
 - 测试期间**不许改任何代码**让用例通过；发现问题只报告（附复现步骤与证据）。
-- 测试期间**不许自己跑门禁 / 构建 / `deploy-real.ps1`**（会重写宿主 `dist` 或替换真机安装并重启 VS Code，使取证面漂移）；也不许让别的会话跑（见 P2 第 1 条）。部署只在测试清单就位后、取证开始前执行一次。
+- 测试期间**不许自己跑门禁 / 构建 / `deploy-real.ps1`**（会重写宿主 `dist`，或替换真机安装并关闭已开 VS Code，使取证面漂移）；也不许让别的会话跑（见 P2 第 1 条）。部署只在测试清单就位后、取证开始前执行一次。
 - 不许 `--no-verify`，不许关闸，不许降阈值，不许抬基线。
 - 测完**不自动提交、不推送、不发版**。
 - **不许把「动作已调用 / 日志已出现 / 命令返回成功」记成通过**——判据只认世界态变化（页面时间戳与文本、落盘文件 mtime 与哈希、端口与进程状态），见 `rules/generic/real-device-acceptance-rules.md` §八。
@@ -305,12 +306,12 @@ $s = ".trae\skills\real-device-test\scripts\win-ui.ps1"
 | 同代校验 | 根 `npm run verify:dist-contract` |
 | 构建戳 | `hosts\memora-vscode\dist\.build-stamp.json`（`kernelDistHash` + `builtAt`） |
 | 安装态日志（2026-12-22 实测） | `%APPDATA%\Code\logs\<启动时间戳>\` 下**只有 `cli.log`**，无 `exthost.log` ⇒ 安装态取证必须自带落盘源 |
-| 安装态生效判据（2026-12-24 更新） | 默认入口走「关闭 VS Code → 装 vsix → 拉起」，装完不需要手动 `Developer: Reload Window`；若手工在已开窗口装 vsix 则仍必须 Reload Window，否则跑的是旧代码 |
+| 安装态生效判据（2026-12-24 更新） | 默认入口走「关闭 VS Code → 装 vsix → 用户自行打开」，装完不需要手动 `Developer: Reload Window`；若手工在已开窗口装 vsix 则仍必须 Reload Window，否则跑的是旧代码 |
 | DevTools 可用性（2026-12-22 实测） | 重装 vsix 后连点两次 `Developer: Open Webview Developer Tools`，`EnumWindows` 无任何 `Developer Tools` 窗口、命令面板回车无反应 ⇒ 判据不得只依赖它 |
 | 主窗口标题（2026-12-22 实测） | 主窗口 `MainWindowTitle` 会被 DevTools 子窗口顶替成 `Developer Tools - …` ⇒ 必须 `EnumWindows` 取 HWND |
 | 剪贴板粘贴（2026-12-22 实测） | `Set-Clipboard` + `Ctrl+V` 打进命令面板：两次无反应、第三次成功 ⇒ 先截图确认再回车 |
 | 记忆锁 | `<项目>\.memora\.lock`（`{pid, acquiredAt, hostname}`；pid 已死则下次启动自动清理） |
 | 会话写锁 | Windows 命名管道 `\\.\pipe\memora-lock-<32 位 hex>`（进程退出即释放，无文件可删） |
 | 同版本覆盖（2026-12-24 实测） | `code --install-extension memora-vscode.vsix --force` 对已装 `0.17.0` 覆盖成功；`extension.js` 4587201→4637047、`package.json` 14345→15049、`installedTimestamp` 推进、`pinned: true` 保留 ⇒ 不必卸载或改版本号 |
-| 一键部署（2026-12-24 实测） | `scripts\deploy-real.ps1` 全链实测通过（含已开窗口 `WM_CLOSE` → 关闭、未开窗口 → 拉起）；`npm run package` 含 `vscode:prepublish` 二次宿主编译，492 文件 / 3.46 MB |
+| 一键部署（2026-12-24 实测） | `scripts\deploy-real.ps1` 全链实测通过（含已开窗口 `WM_CLOSE` → 关闭、未开窗口 → 拉起）；同日因拉起触发 VS Code UtilityProcess `crashed with code 5` 崩溃风暴，已改为**不自动拉起**，仅替换安装并提醒用户自行打开；`npm run package` 含 `vscode:prepublish` 二次宿主编译，492 文件 / 3.46 MB |
 | 构建环境（2026-12-24 实测） | 不清 `NODE_OPTIONS` 时 `compile` 的 `rmSync('dist')` 连续两次 `genie-trash win32-x64.exe ETIMEDOUT`；PowerShell 5.1 `Stop` 下 `code` 的 stderr 警告会中断脚本 ⇒ 脚本已由清 `NODE_OPTIONS` + `Invoke-Native` 兜住 |

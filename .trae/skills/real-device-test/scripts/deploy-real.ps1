@@ -1,6 +1,6 @@
 <#
-  deploy-real.ps1 - Build/package memora-vscode, replace the REAL installed
-  extension, and restart (or launch) VS Code for real-device verification.
+  deploy-real.ps1 - Build/package memora-vscode and replace the REAL installed
+  extension. It NEVER launches VS Code: the user opens it manually afterwards.
 
   This is the single entry point for the "installed-state" path of
   real-device-test. It never edits files under ~/.vscode/extensions by hand:
@@ -8,26 +8,21 @@
   extension directory and extensions.json.
 
   Usage:
-    .\deploy-real.ps1 -Workspace 'F:\zooique\memora'
-    .\deploy-real.ps1                       # launch VS Code, restore last workspace
+    .\deploy-real.ps1                       # kernel -> host package -> install -> remind user
     .\deploy-real.ps1 -SkipBuild            # deploy the existing vsix
-    .\deploy-real.ps1 -SkipRestart          # deploy only, leave VS Code closed
 
   Notes:
-    - VS Code is closed gently (WM_CLOSE). If it does not exit within
-      -CloseTimeoutSec, the script fails instead of force-killing, so that
-      SQLite WAL and .memora locks are not corrupted.
+    - If VS Code is already running, it is closed gently (WM_CLOSE). If it does
+      not exit within -CloseTimeoutSec, the script fails instead of force-killing,
+      so that SQLite WAL and .memora locks are not corrupted.
     - This script prepares the environment only. It does not decide pass/fail
       of any test case; cases and evidence rules live in ../SKILL.md.
 #>
 param(
-  [string]$Workspace = '',
   [string]$RepoRoot = '',
   [string]$VsixPath = '',
   [switch]$SkipBuild,
-  [switch]$SkipRestart,
-  [int]$CloseTimeoutSec = 40,
-  [int]$StartTimeoutSec = 90
+  [int]$CloseTimeoutSec = 40
 )
 
 $ErrorActionPreference = 'Stop'
@@ -118,9 +113,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $hostDir 'package.json'))) {
   throw "RepoRoot resolved incorrectly: $RepoRoot (expected hosts/memora-vscode/package.json)"
 }
 if (-not $VsixPath) { $VsixPath = Join-Path $hostDir 'memora-vscode.vsix' }
-if ($Workspace -and -not (Test-Path -LiteralPath $Workspace)) {
-  throw "Workspace does not exist: $Workspace"
-}
 $codeCmd = Get-Command code -ErrorAction Stop
 $extJsonPath = Join-Path $HOME '.vscode\extensions\extensions.json'
 if (-not (Test-Path -LiteralPath $extJsonPath)) {
@@ -137,9 +129,8 @@ Write-Output '=== DEPLOY HEAD ==='
 Write-Output "commit=$commit kernel=$kernelVer host=$hostVer dirty=$($dirty.Count)"
 if ($dirty.Count -gt 0) { $dirty | ForEach-Object { Write-Output "  dirty: $_" } }
 Write-Output "code_cli=$($codeCmd.Source)"
-Write-Output "workspace=$Workspace"
 
-Write-Output '=== STEP 1: CLOSE RUNNING VS CODE ==='
+Write-Output '=== STEP 1: CLOSE RUNNING VS CODE (no auto-launch) ==='
 $beforeWindows = @([RealDeployWin]::AllVisible())
 $beforeCode = @(Get-CodeWindows)
 Write-Output "visible_windows=$($beforeWindows.Count) code_windows=$($beforeCode.Count)"
@@ -239,25 +230,5 @@ Write-Output "package.json bytes=$((Get-Item -LiteralPath $pkgJson).Length)"
 Write-Output "listed=$($listed -join ',')"
 if ($listed.Count -ne 1) { throw 'code --list-extensions did not report exactly one zooique.memora-vscode entry' }
 
-if ($SkipRestart) {
-  Write-Output '=== STEP 5: RESTART (skipped) ==='
-  exit 0
-}
-
-Write-Output '=== STEP 5: LAUNCH VS CODE ==='
-if ($Workspace) { Invoke-Native $codeCmd.Source @($Workspace) } else { Invoke-Native $codeCmd.Source @() }
-$startDeadline = (Get-Date).AddSeconds($StartTimeoutSec)
-$afterWindows = @()
-while ((Get-Date) -lt $startDeadline) {
-  $afterWindows = @([RealDeployWin]::AllVisible())
-  $codeWins = @($afterWindows | Where-Object { ($_ -split "`t")[2] -like '*Visual Studio Code*' })
-  if ($codeWins.Count -gt 0) { break }
-  Start-Sleep -Milliseconds 500
-}
-Write-Output "visible_windows_after=$($afterWindows.Count)"
-$afterWindows | ForEach-Object { Write-Output "  after: $_" }
-$codeWins = @($afterWindows | Where-Object { ($_ -split "`t")[2] -like '*Visual Studio Code*' })
-if ($codeWins.Count -eq 0) {
-  throw "No VS Code window appeared within ${StartTimeoutSec}s. See visible_windows_after for the positive control."
-}
-Write-Output '=== DEPLOY OK (environment ready; test cases not evaluated) ==='
+Write-Output '=== DEPLOY OK (installed; VS Code NOT launched) ==='
+Write-Output 'NEXT: Open VS Code yourself on the target workspace, then start the test.'
