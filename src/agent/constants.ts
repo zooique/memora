@@ -76,10 +76,10 @@ export const AGENT_CONSTANTS = {
  *
  * 用于 loop.ts 中的 token 估算、召回上下文长度、LLM 重试、循环限制等。
  *
- * 注意：AgentLoop 构造选项中的默认值（maxIterations 兜底 DEFAULT_MAX_ITERATIONS 等）定义在
+ * 注意：stepBudget 的默认值（DEFAULT_MAX_ITERATIONS）定义在
  * role-pack/strategyKeys.ts——这是角色包策略边界层的常量，agent→role-pack 单向依赖引用。
- * loop.ts runIterationLoop 入口动态计算 effectiveMax：角色包 stepBudget > 0 则覆盖，
- * 否则用 maxIterations 兜底。角色包配多少给多少，内核不 clamp。
+ * loop.ts runIterationLoop 入口动态计算 effectiveMax：角色包 stepBudget > 0 则采用，
+ * 否则回落 DEFAULT_MAX_ITERATIONS（**没有第二个兜底选项**）。角色包配多少给多少，内核不 clamp。
  */
 export const LOOP_CONSTANTS = {
   /**

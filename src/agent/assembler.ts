@@ -320,8 +320,8 @@ export interface SubagentRuntimeParams {
   maxContextTokens?: number;
   /** 输出预算（继承父配置口径） */
   maxTokens?: number;
-  /** 步数预算（可选：父可收紧子会话步数；缺省走 loop 默认值） */
-  maxIterations?: number;
+  // 步数预算**不从父向下传**：子会话与父同口径取自角色包（stepBudget 单一真源），
+  // 曾被一个恒不生效的 maxIterations 选项冒充「父可收紧子会话步数」，已按 STEP-BUDGET-OVERRIDE-1 删除。
   /** 角色包管理器（子会话按 rolePack 取 persona 与规则） */
   rolePackManager: RolePackManager;
   /** 全局技能管理器（子会话唯一可见的技能来源） */
@@ -567,8 +567,6 @@ export function createSubagentLoop(
     allTools: () => toolExec.allToolDefinitions,
     maxContextTokens: params.maxContextTokens,
     defaultMaxTokens: params.maxTokens,
-    // 未给定时传 undefined ⇒ loop 用 DEFAULT_MAX_ITERATIONS（与父会话同口径）
-    maxIterations: params.maxIterations,
     imageReadPort: params.imageReadPort,
   });
 

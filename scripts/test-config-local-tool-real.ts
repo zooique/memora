@@ -179,8 +179,10 @@ async function probeRealLoopRead(): Promise<void> {
       bootstrapMemories: [],
       toolDefinitions: BUILTIN_TOOLS,
       toolExecutor,
-      maxIterations: 6,
     });
+    // 步数上限的唯一入口 = strategy.stepBudget（STEP-BUDGET-OVERRIDE-1）：
+    // 曾写在这里的构造期 maxIterations 恒被忽略，真实 LLM 会一路跑到默认 50 步，白烧 token。
+    loop.setStrategy({ stepBudget: 6 });
 
     // read_file 期望相对路径（BuiltinToolHandlers 以 dir 为 projectPath/信任根）
     // 提示语只给文件名（相对路径），不暴露绝对路径，避免 LLM 传绝对路径撞白名单

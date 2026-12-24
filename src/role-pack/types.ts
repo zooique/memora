@@ -130,7 +130,7 @@ export interface ReflectStrategy {
 export interface GlobalStrategy {
   /** 角色包上下文上限（0=不设额外上限，跟随 provider 窗口；与 provider 窗口取小值后成为有效窗口） */
   readonly contextLimit?: number;
-  /** 每轮工具步数上限（配置缺省 0；运行期 0 兜底 loop.maxIterations，其缺省 DEFAULT_MAX_ITERATIONS=50；内核已消费） */
+  /** 每轮工具步数上限（配置缺省 0；运行期 0 回落内核 DEFAULT_MAX_ITERATIONS=50，无第二个兜底选项；内核已消费） */
   readonly stepBudget?: number;
   /** 异常时的处理策略（默认 retry） */
   readonly errorHandling?: ErrorHandling;
@@ -185,7 +185,7 @@ export interface L2RuntimeStrategy {
   readonly providerRouting: ProviderRouting;
   /** 角色包上下文上限（global.contextLimit：0=不设额外上限，有效窗口 = provider 窗口） */
   readonly contextLimit: number;
-  /** 步数预算上限（global.stepBudget：0=未声明，走内核 maxIterations 兜底——非「不限」） */
+  /** 步数预算上限（global.stepBudget：0=未声明，回落内核 DEFAULT_MAX_ITERATIONS——非「不限」） */
   readonly stepBudget: number;
   /** 多步推理模式（act.multiStepReasoning） */
   readonly multiStepReasoning: MultiStepReasoning;

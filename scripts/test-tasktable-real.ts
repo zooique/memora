@@ -173,15 +173,16 @@ async function main(): Promise<void> {
   console.log(`  ✅ Provider 创建成功: ${provider.name}`);
 
   // 2. 构造 AgentLoop：真实 provider + BUILTIN_TOOLS 全量（含 task_table_write/update）
-  //    maxIterations 设小（~8），防止真实 LLM 多步任务无限轮询烧 token。
   console.log('\n📋 步骤 2：构造 AgentLoop（BUILTIN_TOOLS + 简易 toolExecutor）');
   const loop = new AgentLoop({
     provider,
     bootstrapMemories: [],
     toolDefinitions: BUILTIN_TOOLS,
     toolExecutor,
-    maxIterations: 8,
   });
+  // 步数上限的唯一入口 = strategy.stepBudget（STEP-BUDGET-OVERRIDE-1）：设小（~8）防止真实 LLM
+  // 多步任务无限轮询烧 token。曾写在构造选项里的 maxIterations 恒被忽略，实际一路跑到默认 50 步。
+  loop.setStrategy({ stepBudget: 8 });
   // 装配 plan_item_boundary 实证所需的两个可写回调（对齐 assembler.ts 装配模式）：
   // getActivePlanItemMeta 返回当前 active 任务项元信息，loop 据此对比演进并产 plan_item_boundary 事件。
   loop.getActivePlanItemMeta = () => {

@@ -25,7 +25,7 @@ export type KeyRule =
 // 上界选值原则：宽松防呆而非限制能力——覆盖真实使用上限即可，杜绝无条件填写导致的资源失控
 //
 // stepBudget 三层设计：
-//   DEFAULT_MAX_ITERATIONS=50 → 内核兜底（loop.maxIterations 默认值 + resolveStepBudget 缺省回退）
+//   DEFAULT_MAX_ITERATIONS=50 → 内核兜底（resolveStepBudget 缺省回退 + loop 的 stepBudget=0 回落）
 //   MIN_STEP_BUDGET=10 / MAX_STEP_BUDGET=500 → 角色包声明合法区间（validator 拦截越界）
 //   角色包配 stepBudget → loop.runIterationLoop 动态计算 effectiveMax，配多少给多少
 // ════════════════════════════════════════════════════════════
@@ -33,8 +33,9 @@ export type KeyRule =
 /**
  * 内核兜底迭代上限（SSOT 单一来源）。
  *
- * 定义位置：role-pack 策略边界层——agent/loop.ts 的 maxIterations 默认值引用这里，
- * resolveStepBudget 缺省回退也引用这里。agent→role-pack 单向依赖，方向正确。
+ * 定义位置：role-pack 策略边界层——resolveStepBudget 缺省回退与 loop 的 0 回落都引用这里，
+ * 是迭代上限的唯一常量来源（**没有第二个由构造选项传入的兜底轮**）。
+ * agent→role-pack 单向依赖，方向正确。
  *
  * 业界参考：LangGraph=25, Claude Code=25-50, CrewAI=25。
  * 迭代 = 一次 LLM call + N 并行工具。50 足以覆盖复杂多步任务。
@@ -99,7 +100,7 @@ export const MIN_STEP_BUDGET = 10;
  * 步数预算声明上限：角色包声明区间为 {0} ∪ [MIN_STEP_BUDGET, MAX_STEP_BUDGET]（0=未声明 → 兜底，无「不限步数」路径）。
  * 角色作者想让这个角色跑得久就配大值，想保守就配小值。
  * 角色包不声明 stepBudget 时，resolveStepBudget 回退 DEFAULT_MAX_ITERATIONS。
- * loop 运行时由 opts.maxIterations 传入覆盖——角色包声明多少给多少，内核只兜底默认。
+ * loop 运行时只读 strategy.stepBudget 一个来源——声明多少给多少，内核只兜底默认。
  */
 export const MAX_STEP_BUDGET = 500;
 /** 提炼视角（summaryFocus）字符串长度上限（字符）：防止巨型字符串注入 prompt */
@@ -397,7 +398,7 @@ export const STRATEGY_KEY_RULES: Readonly<Record<string, Readonly<Record<string,
         (value === 0 || (value >= MIN_CONTEXT_LIMIT && value <= MAX_CONTEXT_LIMIT)),
       range: { min: MIN_CONTEXT_LIMIT, max: MAX_CONTEXT_LIMIT },
     },
-    // 每轮步数预算：0 或未声明 = 不声明（loop 侧落 maxIterations 兜底），或 ∈ [MIN_STEP_BUDGET, MAX_STEP_BUDGET]（角色包声明区间）
+    // 每轮步数预算：0 或未声明 = 不声明（loop 侧回落 DEFAULT_MAX_ITERATIONS），或 ∈ [MIN_STEP_BUDGET, MAX_STEP_BUDGET]（角色包声明区间）
     // 注意：0 ≠「不限步数」——stepBudget 无不受限路径（防死循环设计），0 仅表示走内核兜底
     stepBudget: {
       kind: 'check',

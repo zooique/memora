@@ -461,7 +461,7 @@ describe('子会话结果头部由内核生成', () => {
   });
 });
 
-/** 每轮都发同一条工具调用的 provider：配合小 maxIterations 逼出「撞步数上限」收尾 */
+/** 每轮都发同一条工具调用的 provider：配合角色包 stepBudget 逼出「撞步数上限」收尾 */
 function createToolLoopProvider(): LlmProvider {
   return {
     name: 'tool-loop',
@@ -605,7 +605,10 @@ describe('子会话四态终态（P0-1）', () => {
         // 正文照常带回：撞顶提示确实进了 body（内容可用但不完整）
         expect(result.text.length).toBeGreaterThan('[SUBAGENT:incomplete]'.length);
       },
-      { provider: createToolLoopProvider(), maxIterations: 3 },
+      // 不再传步数覆盖：子会话与父同口径取自角色包（STEP-BUDGET-OVERRIDE-1 后
+      // SubagentRuntimeParams 无 maxIterations）。此处只验「撞顶 → incomplete」这条终态路径；
+      // 「预算 N 步就恰好 N 次」由 loop.test.ts 的计数断言钉死，不在本用例重复。
+      { provider: createToolLoopProvider() },
     );
   });
 

@@ -122,7 +122,6 @@ export interface AgentLoopOptions {
     toolCallId?: string,
     signal?: AbortSignal,
   ) => Promise<string>;
-  maxIterations?: number;
   /** 系统 prompt 前缀（角色包 prompt），注入到 bootstrap 记忆之前 */
   systemPromptPrefix?: string;
   /**
@@ -344,7 +343,6 @@ const READ_IMAGE_UNAVAILABLE_CAUSES = {
 
 export class AgentLoop {
   private messages: Message[] = [];
-  private readonly maxIterations: number;
   /** provider 上下文窗口（原始声明值；缺省 = `AGENT_CONSTANTS.DEFAULT_MAX_CONTEXT_TOKENS`，数字不落账）。模型热切换经 setContextWindow 写入。 */
   private providerContextWindow: number;
   /** **有效上下文窗口** = min(providerContextWindow, strategy.contextLimit>0 ? contextLimit : ∞)。
@@ -403,7 +401,7 @@ export class AgentLoop {
   private planNudgeInjected = false;
   /** 工具结果防重缓存（闭环内有效，每轮 resetTurnState 清空）。
    *  拦截 read_file/list_dir/web_search 的同 key 重复调用，返回 [ALREADY_READ] 拒绝文案，
-   *  终结 LLM 在同一批文件上反复轮询导致的死循环（token 爆炸 + maxIterations 撞线） */
+   *  终结 LLM 在同一批文件上反复轮询导致的死循环（token 爆炸 + stepBudget 撞线） */
   private readonly toolResultCache = new ToolResultCache();
   /** 文件覆盖度台账（账本・解耦侧）：读到的行区间 + 轻量替身摘要。
    *  闭环内有效（resetTurnState 清），与 toolResultCache 同生命周期。
@@ -613,12 +611,13 @@ export class AgentLoop {
   private llmCaller!: LlmCaller;
 
   constructor(private readonly opts: AgentLoopOptions) {
-    // 内核兜底迭代上限：默认值引用 role-pack/strategyKeys.DEFAULT_MAX_ITERATIONS。
+    // 迭代上限**只有一个真源**：由 runIterationLoop 入口从 `strategy.stepBudget` 现取
+    //   stepBudget > 0 → 角色包声明的步数预算（配多少给多少，内核不 clamp）
+    //   stepBudget = 0 → 未声明，回落 DEFAULT_MAX_ITERATIONS（role-pack/strategyKeys）
     // 迭代 = 一次 LLM call + N 并行工具。50 足以覆盖复杂多步任务。
-    // 真正的迭代上限由 runIterationLoop 入口动态计算 effectiveMax：
-    //   strategy.stepBudget > 0 → 角色包声明的步数预算（配多少给多少）
-    //   strategy.stepBudget = 0 → 这里的 maxIterations 兜底
-    this.maxIterations = opts.maxIterations ?? DEFAULT_MAX_ITERATIONS;
+    // 历史上这里还有一个 `opts.maxIterations` 兜底轮：因 resolveStepBudget(undefined) 返回
+    // DEFAULT_MAX_ITERATIONS（不是 0），那个兜底分支恒不成立 ⇒ 该选项传了也静默不生效，
+    // 已按 STEP-BUDGET-OVERRIDE-1 删除（详见台账：一根旋钮，不设第二读法）。
     this.providerContextWindow =
       opts.maxContextTokens ?? AGENT_CONSTANTS.DEFAULT_MAX_CONTEXT_TOKENS;
     // 有效窗口初值 = provider 窗口（构造期 strategy 为默认策略，contextLimit=0 → 不设额外上限）；
@@ -1190,8 +1189,8 @@ export class AgentLoop {
   }
 
   /** 输出"达到最大迭代/步数预算"提示并结束（turn act 收尾兜底；调用点唯一 = runIterationLoop 撞顶）
-   *  @param limit - 实际撞的那条线（runIterationLoop 已按「角色包 stepBudget 覆盖」算出 effectiveMax，
-   *  证据必须记这个值而不是 `this.maxIterations`——否则角色包把预算调到 200 时证据仍报默认值）
+   *  @param limit - 实际撞的那条线（runIterationLoop 算出的 effectiveMax；证据必须记这个值，
+   *  不得改写为默认常量——否则角色包把预算调到 200 时证据仍报默认值）
    */
   private async *emitMaxIterationsReached(
     limit: number,
@@ -1274,18 +1273,18 @@ export class AgentLoop {
 
   /**
    * 单轮 step 循环引擎（turn act 内 step 编排）：一次循环 = 一次 handleIteration（processUserInput/continueAfterPause 共享）。
-   * stepBudget 软上限与 maxIterations 兜底在此统一收敛。
+   * stepBudget 软上限在此统一收敛（唯一上限来源，无第二兜底轮）。
    * 注：所有复杂度（含 LLM 动态建任务表、会议机制角色切换）在单 turn 内承载（无多 turn 编排）。
    */
   private async *runIterationLoop(
     signal: AbortSignal | undefined,
   ): AsyncGenerator<AgentChunk, void, unknown> {
-    // 角色包 stepBudget 覆盖 loop.maxIterations（角色包声明多少给多少）。
-    // stepBudget > 0 → 角色包声明了明确的步数预算，用它；
-    // stepBudget = 0 → 不声明，用 loop.maxIterations（内核兜底 DEFAULT_MAX_ITERATIONS）。
+    // 迭代上限的唯一取数点（角色包声明多少给多少）。
+    // stepBudget > 0 → 角色包声明的步数预算，用它；
+    // stepBudget = 0 → 未声明，回落内核 DEFAULT_MAX_ITERATIONS（不是「不限」，不存在不限路径）。
     // 这样角色包配 stepBudget=200 → 跑 200 轮，完全不被内核硬墙 clamp。
     const effectiveMax =
-      this.strategy.stepBudget > 0 ? this.strategy.stepBudget : this.maxIterations;
+      this.strategy.stepBudget > 0 ? this.strategy.stepBudget : DEFAULT_MAX_ITERATIONS;
 
     let iteration = 0;
     while (iteration < effectiveMax) {

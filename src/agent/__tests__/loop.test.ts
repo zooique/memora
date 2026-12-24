@@ -287,17 +287,6 @@ describe('AgentLoop · 构造函数', () => {
     });
     expect(loop.getMessages()).toHaveLength(1);
   });
-
-  it('应该接受自定义 maxIterations', () => {
-    const loop = new AgentLoop({
-      provider: mockProvider([]),
-      bootstrapMemories: [],
-      toolExecutor: vi.fn(),
-      maxIterations: 5,
-    });
-    // 达到最大迭代时会有警告，但构造本身不报错
-    expect(loop.getMessages()).toHaveLength(1);
-  });
 });
 
 describe('AgentLoop · refreshToolDefinitions', () => {
@@ -2158,7 +2147,7 @@ describe('AgentLoop · processUserInput 工具调用 signal 中断', () => {
 });
 
 describe('AgentLoop · processUserInput 最大迭代限制', () => {
-  it('达到 maxIterations 后应该停止', async () => {
+  it('按 stepBudget 撞顶后停止（钉死步数：provider 恰好被调 N 次）', async () => {
     // 每轮都返回 toolCalls，迫使循环直到上限。
     // 注：用单条 tool call（而非 Array(5).fill 的同响应 5 重复）——后者是「同批次重复 id」的
     // 畸形批次，会被发送边界守卫正确拦截而不会走迭代上限；跨迭代复用同 id 属
@@ -2169,12 +2158,25 @@ describe('AgentLoop · processUserInput 最大迭代限制', () => {
       ],
     };
 
+    // 步数预算唯一来源 = strategy.stepBudget（STEP-BUDGET-OVERRIDE-1 后无构造期 maxIterations）。
+    // **必须断次数**：只断「最后一句是撞顶提示」的话，跑 50 步也照样绿（原用例即此假绿）。
+    let providerCalls = 0;
+    const countingProvider: LlmProvider = {
+      name: 'counting',
+      supportsToolCalling: true,
+      supportsVision: false,
+      async *chat() {
+        providerCalls++;
+        yield { toolCalls: toolCall.toolCalls };
+      },
+    };
+
     const loop = new AgentLoop({
-      provider: mockProvider([toolCall]),
+      provider: countingProvider,
       bootstrapMemories: [],
       toolExecutor: vi.fn().mockResolvedValue('result'),
-      maxIterations: 3,
     });
+    loop.setStrategy({ stepBudget: 3 });
 
     const chunks: AgentChunk[] = [];
     for await (const chunk of loop.processUserInput('触发循环')) {
@@ -2186,6 +2188,8 @@ describe('AgentLoop · processUserInput 最大迭代限制', () => {
     expect(texts[texts.length - 1]).toContain('Max iterations reached');
     // 最后一个是 done 事件
     expect(chunks[chunks.length - 1]!.type).toBe('done');
+    // 钉死步数：3 步就是 3 次 LLM 调用（多一次少一次都红）
+    expect(providerCalls).toBe(3);
   });
 });
 

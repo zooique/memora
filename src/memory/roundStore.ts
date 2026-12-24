@@ -554,7 +554,7 @@ export type RoundEvidenceEvent =
     }
   | {
       /**
-       * 步数 / 迭代预算撞顶收尾（`maxIterations` 用尽），本轮以撞顶提示文本收场
+       * 步数 / 迭代预算撞顶收尾（`stepBudget` 用尽），本轮以撞顶提示文本收场
        *
        * 与 `output_truncated` 是**两个因、同一后果**：交付没给完，而轮照样以 `complete` 收场。
        * 差别只在量纲——这里是「步数用尽」（思考-工具往返走到上限），那里是「输出预算用尽」。
@@ -571,7 +571,7 @@ export type RoundEvidenceEvent =
       payload: {
         /** 撞顶时的轮内迭代序号（= 已用掉的步数，与 §1 step 同口径） */
         iteration: number;
-        /** 实际撞的那条线（角色包 `stepBudget` > 0 时为它，否则 `maxIterations`；不写死常量） */
+        /** 实际撞的那条线（角色包 `stepBudget` > 0 时为它，否则 DEFAULT_MAX_ITERATIONS；不写死常量） */
         limit: number;
       };
     }
