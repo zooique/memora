@@ -6,7 +6,8 @@
  * manifest、不随 Settings Sync 同步；D5 红线）。主键 `(rolePack, kind, ref)`，一条记录一个事实。
  *
  * 读口只此一处（{@link readMounts}）：装配期、角色激活态变更、配置变更事件（`memora.mounts`）
- * 三方都经它读；写口只此一处（{@link upsertMount}）。
+ * 三方都经它读；写口统一在本文件（{@link upsertMounts} / {@link removeMounts} /
+ * {@link writeRoleSkillMounts}，共用一条串行队列，防并发读改写互相覆盖）。
  *
  * 写入一律**记录级 upsert**（保留同主键记录上的未知字段、保留未知条目），不做整表重建——
  * 避免后写一方静默抹掉先写一方或未来版本字段（复用同一份数据前四问 · 写所有权）。
@@ -91,27 +92,48 @@ async function writeRawEntries(raw: unknown[]): Promise<void> {
 }
 
 /**
+ * 写队列（进程内串行化 · MCP-MOUNT-REVIEW-1）
+ *
+ * 所有写口都是「读原始条目 → 改 → 整键写回」；两次写并发（例如权限页快速连点两个开关）
+ * 会各自读到同一份旧值，后写覆盖先写。全部写口在此排队，保证「读-改-写」整体互斥；
+ * 前一任务失败不阻断后续任务（各取各自的结果）。
+ */
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(task, task);
+  writeQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/**
  * 记录级批量 upsert（写盘一次；同主键覆盖并保留未知字段，无则追加，未知条目原样保留）
  *
  * 单一写路径：{@link upsertMount} 只是本函数的一元调用。批量只用于「同一动作的多条事实」
  * （如权限页首次取消默认全挂的技能：把剩余技能逐条物化），不是整表覆盖。
+ * 与其它写口共用串行队列：读-改-写整体在队列内完成。
  *
  * @param records 要写入的挂载记录（主键去重，后者覆盖前者）
  * @throws Error 写盘失败 / 超时
  */
 export async function upsertMounts(records: readonly MountRecord[]): Promise<void> {
   if (records.length === 0) return;
-  const raw = readRawEntries();
-  for (const record of records) {
-    const index = raw.findIndex((entry) => isMountRecord(entry) && sameMountKey(entry, record));
-    if (index >= 0) {
-      // 保留同主键记录上的未知字段（未来版本加的键不被本次写覆盖掉）
-      raw[index] = { ...(raw[index] as Record<string, unknown>), ...record };
-    } else {
-      raw.push({ ...record });
+  await enqueueWrite(async () => {
+    const raw = readRawEntries();
+    for (const record of records) {
+      const index = raw.findIndex((entry) => isMountRecord(entry) && sameMountKey(entry, record));
+      if (index >= 0) {
+        // 保留同主键记录上的未知字段（未来版本加的键不被本次写覆盖掉）
+        raw[index] = { ...(raw[index] as Record<string, unknown>), ...record };
+      } else {
+        raw.push({ ...record });
+      }
     }
-  }
-  await writeRawEntries(raw);
+    await writeRawEntries(raw);
+  });
 }
 
 /**
@@ -133,13 +155,15 @@ export async function upsertMount(record: MountRecord): Promise<void> {
  */
 export async function removeMounts(keys: readonly MountKey[]): Promise<number> {
   if (keys.length === 0) return 0;
-  const raw = readRawEntries();
-  const kept = raw.filter(
-    (entry) => !(isMountRecord(entry) && keys.some((key) => sameMountKey(entry, key))),
-  );
-  const removed = raw.length - kept.length;
-  if (removed > 0) await writeRawEntries(kept);
-  return removed;
+  return enqueueWrite(async () => {
+    const raw = readRawEntries();
+    const kept = raw.filter(
+      (entry) => !(isMountRecord(entry) && keys.some((key) => sameMountKey(entry, key))),
+    );
+    const removed = raw.length - kept.length;
+    if (removed > 0) await writeRawEntries(kept);
+    return removed;
+  });
 }
 
 /**
@@ -160,19 +184,21 @@ export async function writeRoleSkillMounts(
 ): Promise<void> {
   const next = [...new Set(refs.filter((ref) => ref !== NO_SKILL_MOUNT_REF))];
   const targets = next.length > 0 ? next : [NO_SKILL_MOUNT_REF];
-  const raw = readRawEntries();
-  const kept: unknown[] = [];
-  const existing = new Map<string, Record<string, unknown>>();
-  for (const entry of raw) {
-    if (isMountRecord(entry) && entry.rolePack === rolePack && entry.kind === 'skill') {
-      existing.set(entry.ref, entry as unknown as Record<string, unknown>);
-      continue;
+  await enqueueWrite(async () => {
+    const raw = readRawEntries();
+    const kept: unknown[] = [];
+    const existing = new Map<string, Record<string, unknown>>();
+    for (const entry of raw) {
+      if (isMountRecord(entry) && entry.rolePack === rolePack && entry.kind === 'skill') {
+        existing.set(entry.ref, entry as unknown as Record<string, unknown>);
+        continue;
+      }
+      kept.push(entry);
     }
-    kept.push(entry);
-  }
-  for (const ref of targets) {
-    const old = existing.get(ref);
-    kept.push(old ? { ...old, rolePack, kind: 'skill', ref } : { rolePack, kind: 'skill', ref });
-  }
-  await writeRawEntries(kept);
+    for (const ref of targets) {
+      const old = existing.get(ref);
+      kept.push(old ? { ...old, rolePack, kind: 'skill', ref } : { rolePack, kind: 'skill', ref });
+    }
+    await writeRawEntries(kept);
+  });
 }

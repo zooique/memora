@@ -1145,6 +1145,11 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       // 2026-11-02 ASSET-PROJECT-SCOPE-1：覆盖分账只读快照（用户覆盖 / 项目覆盖互不混账，
       // 宿主与测试据此核对「项目覆盖不计入用户覆盖」）
       'get projectOverrideNames',
+      // 2026-12-24 新增（MCP-MOUNT-REVIEW-1 · 非 Breaking）：用户级技能池成员清单
+      // （用户级目录扫描所得，含被项目级同名覆盖者）；真消费者 = 宿主权限页的用户级技能池
+      // 与悬空判定（`permissionsOps.ts`）——此前宿主按合并列表 `layer==='user'` 自推池成员，
+      // 被项目级覆盖的用户级技能会掉出池并被误判悬空，故把池成员真源收回内核。
+      'get poolSkillNames',
       'get userOverrideNames',
       'getScriptPath',
       'listAvailable',

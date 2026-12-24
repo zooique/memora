@@ -165,31 +165,38 @@ export function createPermissionsView({
         for (const skill of snap.skills) {
           const checked =
             role.skillMount === 'defaultAll' || role.mountedSkills.includes(skill.name);
-          // 两类事实两个文案（§9-10）：全局禁用 ≠ 本角色未挂载（后者复选框未勾、全局仍可用）
-          const stateText = skill.disabled
-            ? l10n.t('Disabled globally')
-            : checked
-              ? l10n.t('Enabled')
-              : l10n.t('Not mounted for this role');
-          items.appendChild(
-            checkboxItem(
-              skill.displayName === skill.name
-                ? skill.name
-                : `${skill.displayName} (${skill.name})`,
-              checked,
-              stateText,
-              !skill.disabled && checked,
-              (mounted) =>
-                vscode.postMessage({
-                  type: 'role_permissions',
-                  action: 'toggle',
-                  rolePack: role.name,
-                  kind: 'skill',
-                  ref: skill.name,
-                  mounted,
-                }),
-            ),
+          // 覆盖来源优先于挂载态（§5.6 处置①）：被项目级同名技能覆盖的用户级技能仍可勾选/取消，
+          // 但必须让用户看见「生效的是项目级那份」，不承诺关掉就不出现
+          const overridden = skill.overriddenBy === 'project';
+          // 三类事实三个文案（§9-10）：覆盖来源 > 全局禁用 > 本角色挂载态
+          const stateText = overridden
+            ? l10n.t('Overridden by project-level skill')
+            : skill.disabled
+              ? l10n.t('Disabled globally')
+              : checked
+                ? l10n.t('Enabled')
+                : l10n.t('Not mounted for this role');
+          const item = checkboxItem(
+            skill.displayName === skill.name ? skill.name : `${skill.displayName} (${skill.name})`,
+            checked,
+            stateText,
+            !skill.disabled && checked && !overridden,
+            (mounted) =>
+              vscode.postMessage({
+                type: 'role_permissions',
+                action: 'toggle',
+                rolePack: role.name,
+                kind: 'skill',
+                ref: skill.name,
+                mounted,
+              }),
           );
+          if (overridden) {
+            item.title = l10n.t(
+              'A project-level skill with the same name takes precedence. Unmounting the user-level copy does not remove the project-level one.',
+            );
+          }
+          items.appendChild(item);
         }
         card.appendChild(items);
       }

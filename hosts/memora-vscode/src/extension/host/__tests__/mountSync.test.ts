@@ -18,7 +18,7 @@ vi.mock('vscode', () => ({
 }));
 
 import type { Agent, MountRecord, ToolDefinition, ToolHandler } from '@zooique/memora';
-import { applyAgentMounts } from '../mountSync.js';
+import { applyAgentMounts, warnDanglingMounts } from '../mountSync.js';
 import type { ToolRegistrar } from '../mcp/toolRegistry.js';
 
 /** 记录技能面与工具面被下穿的清单（技能面 null = 复位默认全挂） */
@@ -92,10 +92,72 @@ describe('applyAgentMounts（宿主唯一挂载对账点）', () => {
     expect(skillCalls).toEqual([['skill-a', 'skill-b'], null, null]);
   });
 
-  it('未激活任何角色包：技能面复位 + 工具面清空（池内物件一律不放行）', () => {
+  it('未激活任何角色包：技能面复位默认全挂（null）、工具面挂载集清空（MCP 不放行）', () => {
     const { agent, skillCalls, mountCalls } = setup(null);
     applyAgentMounts(agent, RECORDS);
     expect(skillCalls).toEqual([null]);
     expect(mountCalls).toEqual([[]]);
+  });
+});
+
+describe('warnDanglingMounts（装配期悬空告警 · 判据同内核 findDanglingMounts）', () => {
+  function poolAgent(roleNames: string[], poolSkillNames: string[] | undefined): Agent {
+    return {
+      rolePacks: { listMeta: () => roleNames.map((name) => ({ name })) },
+      ...(poolSkillNames ? { skills: { poolSkillNames } } : {}),
+    } as unknown as Agent;
+  }
+
+  it('存在悬空记录：logger.warn 一次并带 count / 明细；返回条数', () => {
+    const warn = vi.fn();
+    const mounts: MountRecord[] = [
+      { rolePack: '甲', kind: 'server', ref: 'fs' },
+      { rolePack: '甲', kind: 'skill', ref: 'skill-a' },
+      { rolePack: '甲', kind: 'server', ref: 'git' },
+      { rolePack: '甲', kind: 'skill', ref: 'skill-gone' },
+      { rolePack: 'gone', kind: 'server', ref: 'fs' },
+    ];
+    const count = warnDanglingMounts(poolAgent(['甲'], ['skill-a']), mounts, ['fs'], {
+      warn,
+    });
+    expect(count).toBe(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [payload] = warn.mock.calls[0] as [{ count: number; dangling: unknown[] }, string];
+    expect(payload.count).toBe(3);
+    expect(payload.dangling).toEqual([
+      { rolePack: '甲', kind: 'server', ref: 'git', reason: 'missingServer' },
+      { rolePack: '甲', kind: 'skill', ref: 'skill-gone', reason: 'missingSkill' },
+      { rolePack: 'gone', kind: 'server', ref: 'fs', reason: 'missingRole' },
+    ]);
+  });
+
+  it('无悬空：不写日志、返回 0', () => {
+    const warn = vi.fn();
+    const count = warnDanglingMounts(
+      poolAgent(['甲'], ['skill-a']),
+      [
+        { rolePack: '甲', kind: 'server', ref: 'fs' },
+        { rolePack: '甲', kind: 'skill', ref: 'skill-a' },
+      ],
+      ['fs'],
+      { warn },
+    );
+    expect(count).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('技能池不可知（无 skills 管理器）⇒ 只告警 server / 角色类悬空，不误报技能', () => {
+    const warn = vi.fn();
+    const count = warnDanglingMounts(
+      poolAgent(['甲'], undefined),
+      [
+        { rolePack: '甲', kind: 'skill', ref: 'skill-a' },
+        { rolePack: '甲', kind: 'server', ref: 'gone' },
+      ],
+      ['fs'],
+      { warn },
+    );
+    expect(count).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

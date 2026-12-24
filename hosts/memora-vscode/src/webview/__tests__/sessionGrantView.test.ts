@@ -24,10 +24,10 @@ function mount() {
   return { view, posted };
 }
 
-function pushState(granted: string[], candidates: string[]): void {
+function pushState(granted: string[], candidates: string[], disconnected: string[] = []): void {
   window.dispatchEvent(
     new MessageEvent('message', {
-      data: { type: 'session_grant', state: { granted, candidates } },
+      data: { type: 'session_grant', state: { granted, candidates, disconnected } },
     }),
   );
 }
@@ -99,6 +99,27 @@ describe('sessionGrantView', () => {
     pushState([], []);
     expect(byId('sessionGrantPill').hidden).toBe(true);
     expect(byId('sessionGrantBtn').hidden).toBe(true);
+    view.dispose();
+  });
+
+  it('仅未连接可拉起项（disconnected）：入口必现，面板列出并标「未连接」，勾选上行 toggle（宿主再弹确认）', () => {
+    const { view, posted } = mount();
+    pushState([], [], ['srv-off']);
+    const btn = byId('sessionGrantBtn');
+    expect(btn.hidden).toBe(false);
+    btn.click();
+    const box = document.querySelector<HTMLInputElement>('input[data-server="srv-off"]')!;
+    expect(box).not.toBeNull();
+    expect(box.checked).toBe(false);
+    expect(document.querySelector('.session-grant-row__note')?.textContent).toBe('Not connected');
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(posted.at(-1)).toEqual({
+      type: 'session_grant',
+      action: 'toggle',
+      server: 'srv-off',
+      granted: true,
+    });
     view.dispose();
   });
 });

@@ -5,10 +5,11 @@
  * 同构——只消费 `session_grant` 下行快照并上行 refresh / toggle，不触碰聊天渲染状态。
  *
  * 形态（方案 §8.2 / §13 #3）：
- *   - 入口按钮挂在输入区 Row 2 状态行，仅当有候选或已授权时显示（无授权不占位）；
+ *   - 入口按钮挂在输入区 Row 2 状态行，仅当有候选、未连接可拉起项或已授权时显示（无授权不占位）；
  *   - 已授权时显示常驻 pill + 一键撤销 ×（清空本会话全部授权）；
- *   - 面板只列池内**已连接且当前角色未挂载**的 server；已授权但掉线的 server 仍在面板里
- *     显示「未连接」标签，允许取消勾选（后果可分辨）。
+ *   - 面板列池内**已连接且当前角色未挂载**的 server（直接勾选）与**未连接但可拉起**的池内
+ *     server（标「未连接」，勾选先由宿主弹确认、拉起成功才授权，§5.4）；已授权但掉线的
+ *     server 仍在面板里显示「未连接」标签，允许取消勾选（后果可分辨）。
  */
 import * as l10n from '@vscode/l10n';
 import type {
@@ -54,7 +55,7 @@ export function createSessionGrantView(deps: SessionGrantViewDeps): SessionGrant
   if (!inputWrap) return { dispose: () => {} };
   const statusRow = inputWrap.querySelector<HTMLElement>('.composer-status') ?? inputWrap;
 
-  let state: SessionGrantStateDto = { granted: [], candidates: [] };
+  let state: SessionGrantStateDto = { granted: [], candidates: [], disconnected: [] };
   let open = false;
 
   // ── 入口按钮（状态行内）──
@@ -120,7 +121,7 @@ export function createSessionGrantView(deps: SessionGrantViewDeps): SessionGrant
 
   const renderList = (): void => {
     list.replaceChildren();
-    const names: string[] = [...state.candidates];
+    const names: string[] = [...state.candidates, ...state.disconnected];
     for (const name of state.granted) if (!names.includes(name)) names.push(name);
     if (names.length === 0) {
       list.appendChild(
@@ -128,9 +129,7 @@ export function createSessionGrantView(deps: SessionGrantViewDeps): SessionGrant
           doc,
           'p',
           'session-grant-panel__hint',
-          l10n.t(
-            'No unmounted MCP servers are connected. Add and connect one on the MCP settings page first.',
-          ),
+          l10n.t('No unmounted MCP servers in the pool. Add one on the MCP settings page first.'),
         ),
       );
       return;
@@ -144,8 +143,13 @@ export function createSessionGrantView(deps: SessionGrantViewDeps): SessionGrant
       box.addEventListener('change', () => sendToggle(name, box.checked));
       const nameSpan = el(doc, 'span', 'session-grant-row__name', name);
       row.append(box, nameSpan);
-      if (state.granted.includes(name) && !state.candidates.includes(name)) {
-        row.appendChild(el(doc, 'span', 'session-grant-row__note', l10n.t('Not connected')));
+      if (!state.candidates.includes(name)) {
+        const note = el(doc, 'span', 'session-grant-row__note', l10n.t('Not connected'));
+        if (!state.granted.includes(name)) {
+          // 未连接但可拉起（§5.4）：勾选后会先弹确认，确认并拉起成功才授权
+          note.title = l10n.t('Checking this asks for confirmation before the server is started.');
+        }
+        row.appendChild(note);
       }
       list.appendChild(row);
     }
@@ -157,7 +161,7 @@ export function createSessionGrantView(deps: SessionGrantViewDeps): SessionGrant
 
   const render = (): void => {
     const hasGranted = state.granted.length > 0;
-    btn.hidden = !hasGranted && state.candidates.length === 0;
+    btn.hidden = !hasGranted && state.candidates.length === 0 && state.disconnected.length === 0;
     btn.classList.toggle('session-grant-btn--active', hasGranted);
     btn.setAttribute('aria-expanded', String(open));
     pill.hidden = !hasGranted;

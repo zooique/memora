@@ -973,6 +973,33 @@ describe('SkillManager · 补充分支路径', () => {
       expect(manager.list.filter((s) => s.name === 'dup')).toHaveLength(1);
     });
 
+    it('用户级池成员账本 poolSkillNames：含被项目级覆盖者、不含纯项目技能，reload 后重建', async () => {
+      const userDir = join(testDir, 'user-skills');
+      createSkillFile(userDir, 'shared.md', '---\nname: shared\ndescription: u\n---\n用户版');
+      createSkillFile(userDir, 'only-user.md', '---\nname: only-user\ndescription: u\n---\n仅用户');
+      const projectDir = join(testDir, '.memora', 'skills');
+      createSkillFile(projectDir, 'shared.md', '---\nname: shared\ndescription: p\n---\n项目版');
+      createSkillFile(
+        projectDir,
+        'only-project.md',
+        '---\nname: only-project\ndescription: p\n---\n仅项目',
+      );
+
+      const manager = new SkillManager(testDir);
+      await manager.load();
+      await manager.loadExtraDir(userDir, 'user');
+      expect([...manager.poolSkillNames].sort()).toEqual(['only-user', 'shared']);
+
+      // 项目级同名覆盖用户级：生效者是项目版，但 shared 仍在用户级池里（不能判成悬空）
+      await manager.loadExtraDir(projectDir, 'project');
+      expect(manager.get('shared')?.content).toBe('项目版');
+      expect([...manager.poolSkillNames].sort()).toEqual(['only-user', 'shared']);
+
+      // reload 清账重扫后重建同一份池成员清单
+      await manager.reload();
+      expect([...manager.poolSkillNames].sort()).toEqual(['only-user', 'shared']);
+    });
+
     it('覆盖事实不臆测来源：被 register() 运行时项占位时 overriddenLayer 缺省（不谎报 builtin）', async () => {
       const userDir = join(testDir, 'user-skills');
       createSkillFile(

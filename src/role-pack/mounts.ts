@@ -41,6 +41,15 @@ export interface ResolvedMounts {
   servers: string[];
   /** 该角色挂载的池内技能名（直接进 SkillManager 挂载维度） */
   skills: string[];
+  /**
+   * 该角色是否存在显式 skill 记录（含空集哨兵 `NO_SKILL_MOUNT_REF`）
+   *
+   * 语义真源：`false` = 无任何 skill 记录 ⇒ 挂载维度未启用（默认全挂）；
+   * `true` = 有显式记录 ⇒ `skills` 就是该角色完整的技能挂载集（可能为空）。
+   * 宿主对账（`applyAgentMounts`）与权限页（显式 / 默认全挂、首次取消物化）都读本字段，
+   * 不在调用方另数一遍挂载表（否则同一判据三处各写一份）。
+   */
+  skillMountExplicit: boolean;
 }
 
 /**
@@ -51,16 +60,83 @@ export interface ResolvedMounts {
  *
  * @param rolePack 角色包身份（manifest `name`，缺省回落目录名——与 `rolePackTeams` 同源）
  * @param mounts 挂载表全量记录
- * @returns 该角色挂载的 server 名与技能名（按主键去重）
+ * @returns 该角色挂载的 server 名与技能名（按主键去重）+ 是否存在显式 skill 记录
  */
 export function resolveMounts(rolePack: string, mounts: readonly MountRecord[]): ResolvedMounts {
   const servers = new Set<string>();
   const skills = new Set<string>();
+  let skillMountExplicit = false;
   for (const record of mounts) {
     if (record.rolePack !== rolePack) continue;
     if (record.kind === 'server') servers.add(record.ref);
-    // 空集哨兵（NO_SKILL_MOUNT_REF）只用于让「显式零挂载」在持久层有记录，不是技能名
-    else if (record.kind === 'skill' && record.ref !== NO_SKILL_MOUNT_REF) skills.add(record.ref);
+    else if (record.kind === 'skill') {
+      // 空集哨兵也是显式记录：它承载「此角色显式挂载 0 个技能」，不能被当成「无记录」
+      skillMountExplicit = true;
+      // 哨兵不是技能名，不进挂载集
+      if (record.ref !== NO_SKILL_MOUNT_REF) skills.add(record.ref);
+    }
   }
-  return { servers: [...servers], skills: [...skills] };
+  return { servers: [...servers], skills: [...skills], skillMountExplicit };
+}
+
+/**
+ * 悬空挂载记录（挂载表里有、可用池里已没有的引用）
+ *
+ * 读时派生、不落盘、不自动删：宿主权限页标灰 + 一键清理、装配期 warning 共用同一判据。
+ */
+interface DanglingMount {
+  readonly rolePack: string;
+  readonly kind: 'server' | 'skill';
+  readonly ref: string;
+  readonly reason: 'missingRole' | 'missingServer' | 'missingSkill';
+}
+
+/**
+ * 可用池快照（悬空判定的唯一入参形状）
+ *
+ * `skills` 缺省（`undefined`）= 池成员此刻不可知（例如装配期技能管理器尚未就绪）⇒
+ * **不判**技能类悬空（宁可漏报，不可把合法记录误判成悬空让人一键清掉）。
+ */
+interface MountPoolSnapshot {
+  readonly roles: readonly string[];
+  readonly servers: readonly string[];
+  readonly skills?: readonly string[];
+}
+
+/**
+ * 从挂载表派生悬空记录（唯一判据 · SSOT）
+ *
+ * 判定顺序与旧宿主实现一致：角色缺失优先于物体缺失；空集哨兵（`NO_SKILL_MOUNT_REF`）
+ * 永不悬空。池成员边界（尤其 `skills` = 用户级目录扫描所得，含被项目级同名覆盖者）
+ * 由调用方按真源给全，本函数不猜。
+ *
+ * @param mounts 挂载表全量记录
+ * @param pool 可用池快照（见 {@link MountPoolSnapshot}）
+ * @returns 悬空记录（保持挂载表顺序）
+ */
+export function findDanglingMounts(
+  mounts: readonly MountRecord[],
+  pool: MountPoolSnapshot,
+): DanglingMount[] {
+  const roles = new Set(pool.roles);
+  const servers = new Set(pool.servers);
+  const skills = pool.skills === undefined ? undefined : new Set(pool.skills);
+  const dangling: DanglingMount[] = [];
+  for (const record of mounts) {
+    let reason: DanglingMount['reason'] | undefined;
+    if (!roles.has(record.rolePack)) reason = 'missingRole';
+    else if (record.kind === 'server' && !servers.has(record.ref)) reason = 'missingServer';
+    else if (
+      record.kind === 'skill' &&
+      record.ref !== NO_SKILL_MOUNT_REF &&
+      skills !== undefined &&
+      !skills.has(record.ref)
+    ) {
+      reason = 'missingSkill';
+    }
+    if (reason) {
+      dangling.push({ rolePack: record.rolePack, kind: record.kind, ref: record.ref, reason });
+    }
+  }
+  return dangling;
 }

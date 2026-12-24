@@ -51,8 +51,8 @@ import { resolveProjectDataDir } from './projectDataDir.js';
 import { ensureProjectDataDir } from './projectDataMigration.js';
 import { WorkspaceSessionStore } from './sessionStore.js';
 import { vscodeTracer } from './tracer.js';
-import { startMcpServers } from './mcp/runtime.js';
-import { applyAgentMounts } from './mountSync.js';
+import { getMcpServerStatus, startMcpServers } from './mcp/runtime.js';
+import { applyAgentMounts, warnDanglingMounts } from './mountSync.js';
 import { syncPackToolApprovals } from './packToolApproval.js';
 import type { McpServerConfig } from './mcp/connectionManager.js';
 import {
@@ -900,7 +900,16 @@ export async function assembleAgent(options: AssembleOptions): Promise<Agent> {
   //     无记录 ⇒ null 复位（挂载维度未启用 = 默认全挂，技能侧无迁移，§5.6）；
   //   - 工具面：server 名写入该注册面挂载集（server → 工具名只在宿主展开，内核不认识 MCP），
   //     `startMcpServers` 注册期按这份集合展开并下穿 `setToolMounts`。
-  applyAgentMounts(agent, readMounts());
+  const mounts = readMounts();
+  applyAgentMounts(agent, mounts);
+  // 6.3.1 装配期悬空告警（§5.3，MCP-MOUNT-REVIEW-1）：只写日志、不阻断装配、不自动删记录；
+  // server 池名按运行时的同一派生（getMcpServerStatus）取，技能池名取内核 poolSkillNames。
+  warnDanglingMounts(
+    agent,
+    mounts,
+    getMcpServerStatus(mcpServers ?? []).servers.map((server) => server.name),
+    logger,
+  );
 
   // 7. 接入 MCP server（用户级设置 memora.mcpServers）
   //

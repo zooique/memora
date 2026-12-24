@@ -115,8 +115,31 @@ describe('会话授权 refresh / toggle', () => {
     h.data['memora.mounts'] = [{ rolePack: 'roleA', kind: 'server', ref: 'srv-a' }];
     const { ops, posted } = setup('roleA');
     ops.refresh();
-    expect(lastState(posted)).toEqual({ granted: [], candidates: ['srv-b'] });
+    expect(lastState(posted)).toEqual({
+      granted: [],
+      candidates: ['srv-b'],
+      disconnected: ['srv-c'],
+    });
     expect(h.setGranted).toHaveBeenCalledWith(AGENT, []);
+  });
+
+  it('disconnected：列可拉起的未连接池内 server（disabled / failed / pending），排除 invalid / 已挂载 / 已授权', () => {
+    h.servers = [
+      { name: 'srv-a', state: 'running' },
+      { name: 'srv-c', state: 'disabled' },
+      { name: 'srv-d', state: 'failed' },
+      { name: 'srv-e', state: 'pending' },
+      { name: 'srv-f', state: 'invalid' },
+      { name: 'srv-g', state: 'disabled' },
+    ];
+    h.data['memora.mounts'] = [{ rolePack: 'roleA', kind: 'server', ref: 'srv-g' }];
+    const { ops, posted } = setup('roleA');
+    ops.refresh();
+    expect(lastState(posted)).toEqual({
+      granted: [],
+      candidates: ['srv-a'],
+      disconnected: ['srv-c', 'srv-d', 'srv-e'],
+    });
   });
 
   it('toggle 授权 / 撤销：下穿内核、推快照；已授权出现在 granted 与候选', async () => {
@@ -124,11 +147,19 @@ describe('会话授权 refresh / toggle', () => {
     const { ops, posted } = setup('roleA');
     await ops.handleAction({ action: 'toggle', server: 'srv-b', granted: true });
     expect(h.setGranted).toHaveBeenLastCalledWith(AGENT, ['srv-b']);
-    expect(lastState(posted)).toEqual({ granted: ['srv-b'], candidates: ['srv-b'] });
+    expect(lastState(posted)).toEqual({
+      granted: ['srv-b'],
+      candidates: ['srv-b'],
+      disconnected: ['srv-c'],
+    });
 
     await ops.handleAction({ action: 'toggle', server: 'srv-b', granted: false });
     expect(h.setGranted).toHaveBeenLastCalledWith(AGENT, []);
-    expect(lastState(posted)).toEqual({ granted: [], candidates: ['srv-b'] });
+    expect(lastState(posted)).toEqual({
+      granted: [],
+      candidates: ['srv-b'],
+      disconnected: ['srv-c'],
+    });
   });
 
   it('规范化：已授权 server 被角色挂载后 refresh 自动摘除（不留下无效 pill）', async () => {
@@ -140,7 +171,11 @@ describe('会话授权 refresh / toggle', () => {
       { rolePack: 'roleA', kind: 'server', ref: 'srv-b' },
     ];
     ops.refresh();
-    expect(lastState(posted)).toEqual({ granted: [], candidates: [] });
+    expect(lastState(posted)).toEqual({
+      granted: [],
+      candidates: [],
+      disconnected: ['srv-c'],
+    });
     expect(h.setGranted).toHaveBeenLastCalledWith(AGENT, []);
   });
 
@@ -149,7 +184,11 @@ describe('会话授权 refresh / toggle', () => {
     const { ops, posted } = setup('roleA');
     await ops.handleAction({ action: 'toggle', server: 'ghost', granted: true });
     expect(h.setGranted).toHaveBeenLastCalledWith(AGENT, []);
-    expect(lastState(posted)).toEqual({ granted: [], candidates: ['srv-b'] });
+    expect(lastState(posted)).toEqual({
+      granted: [],
+      candidates: ['srv-b'],
+      disconnected: ['srv-c'],
+    });
     expect(posted.some((m) => m.type === 'notice' && m.level === 'error')).toBe(true);
   });
 });
@@ -187,6 +226,7 @@ describe('§5.4 未连接 server：先问、确认后拉起', () => {
     expect(lastState(posted)).toEqual({
       granted: ['srv-c'],
       candidates: ['srv-a', 'srv-b', 'srv-c'],
+      disconnected: [],
     });
   });
 
@@ -229,7 +269,11 @@ describe('切会话 clear（内存态 + 纪元隔离）', () => {
     await ops.handleAction({ action: 'toggle', server: 'srv-b', granted: true });
     ops.clear();
     expect(h.setGranted).toHaveBeenLastCalledWith(AGENT, []);
-    expect(lastState(posted)).toEqual({ granted: [], candidates: ['srv-a', 'srv-b'] });
+    expect(lastState(posted)).toEqual({
+      granted: [],
+      candidates: ['srv-a', 'srv-b'],
+      disconnected: ['srv-c'],
+    });
   });
 
   it('在途确认跨会话：clear 后旧会话确认结果被丢弃（不写进新会话）', async () => {

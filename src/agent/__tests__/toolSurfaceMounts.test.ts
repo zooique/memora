@@ -54,9 +54,18 @@ describe('resolveMounts（唯一解析点 · S1a）', () => {
     expect(resolveMounts('甲', mounts)).toEqual({
       servers: ['fs'],
       skills: ['skill-a', 'skill-b'],
+      skillMountExplicit: true,
     });
-    expect(resolveMounts('乙', mounts)).toEqual({ servers: ['github'], skills: [] });
-    expect(resolveMounts('丙', mounts)).toEqual({ servers: [], skills: [] });
+    expect(resolveMounts('乙', mounts)).toEqual({
+      servers: ['github'],
+      skills: [],
+      skillMountExplicit: false,
+    });
+    expect(resolveMounts('丙', mounts)).toEqual({
+      servers: [],
+      skills: [],
+      skillMountExplicit: false,
+    });
   });
 });
 

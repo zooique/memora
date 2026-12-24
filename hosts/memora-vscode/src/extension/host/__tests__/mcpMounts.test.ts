@@ -205,6 +205,45 @@ describe('挂载表批量写口（S1b：upsertMounts / removeMounts / writeRoleS
     await writeRoleSkillMounts('甲', [NO_SKILL_MOUNT_REF]);
     expect(readMounts().every((r) => r.ref === NO_SKILL_MOUNT_REF)).toBe(true);
   });
+
+  it('并发写口串行化：两次写交错不互相覆盖（读-改-写在队列内互斥）', async () => {
+    // 模拟真实落盘延迟：不排队时两次写会读到同一份旧值，后写覆盖先写
+    h.config.updateImpl = async (fullKey: string, value: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      h.configStore.set(fullKey, value);
+    };
+    await Promise.all([
+      upsertMounts([{ rolePack: '甲', kind: 'server', ref: 's1' }]),
+      upsertMounts([{ rolePack: '甲', kind: 'server', ref: 's2' }]),
+    ]);
+    expect(readMounts()).toEqual([
+      { rolePack: '甲', kind: 'server', ref: 's1' },
+      { rolePack: '甲', kind: 'server', ref: 's2' },
+    ]);
+    // 删除与追加并发：两个动作都生效，不出现「删掉的复活 / 新增的丢失」
+    await Promise.all([
+      removeMounts([{ rolePack: '甲', kind: 'server', ref: 's1' }]),
+      upsertMounts([{ rolePack: '甲', kind: 'server', ref: 's3' }]),
+    ]);
+    expect(readMounts()).toEqual([
+      { rolePack: '甲', kind: 'server', ref: 's2' },
+      { rolePack: '甲', kind: 'server', ref: 's3' },
+    ]);
+  });
+
+  it('写失败不阻断后续排队写（各取各自结果）', async () => {
+    let calls = 0;
+    h.config.updateImpl = async (fullKey: string, value: unknown) => {
+      calls += 1;
+      if (calls === 1) throw new Error('transient write failure');
+      h.configStore.set(fullKey, value);
+    };
+    const first = upsertMounts([{ rolePack: '甲', kind: 'server', ref: 's1' }]);
+    const second = upsertMounts([{ rolePack: '甲', kind: 'server', ref: 's2' }]);
+    await expect(first).rejects.toThrow(/write failed/);
+    await expect(second).resolves.toBeUndefined();
+    expect(readMounts()).toEqual([{ rolePack: '甲', kind: 'server', ref: 's2' }]);
+  });
 });
 
 describe('MCP 挂载一次性迁移（host/mcpMountMigration.ts）', () => {

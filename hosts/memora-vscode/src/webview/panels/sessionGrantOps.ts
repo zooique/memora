@@ -4,7 +4,9 @@
  * 语义边界（方案 §5.4 / §7 S2 / §8.2）：
  *   - 真源 = 本模块闭包内的**宿主内存集合**，随会话销毁、切会话清空、不落盘
  *     （不写 `memora.mounts`、不写 `memora.mcpServers`，除非用户确认拉起未连接 server）；
- *   - 粒度 = server（与挂载表一致，不逐工具）；池面板只列**已连接且当前角色未挂载**的 server；
+ *   - 粒度 = server（与挂载表一致，不逐工具）；池面板列**已连接且当前角色未挂载**的 server
+ *     （可直接勾选）以及**未连接但可拉起**（有效配置且非 running；`invalid` 不列）的池内 server
+ *     （勾选先走 §5.4 确认，确认并拉起成功才写入授权）；
  *   - 下穿内核只走 `setAgentSessionGrantedServers`（来源 a），不改变模型路由依据（D3）；
  *   - 撤销 / 清空后立即重算展开集并推快照，pill 常驻由 webview 按 `granted` 非空渲染。
  *
@@ -95,6 +97,17 @@ function buildState(granted: Set<string>, activeRolePack: string | null): Sessio
     granted: [...granted],
     candidates: statuses
       .filter((server) => server.state === 'running' && !mounted.has(server.name))
+      .map((server) => server.name),
+    // §5.4 未连接入口：池内未挂载、当前非 running 且配置有效（invalid 不列 = 拉起必然失败）；
+    // 已授权者不在此列（仍随 granted 渲染并标「未连接」，取消勾选即撤销）
+    disconnected: statuses
+      .filter(
+        (server) =>
+          server.state !== 'running' &&
+          server.state !== 'invalid' &&
+          !mounted.has(server.name) &&
+          !granted.has(server.name),
+      )
       .map((server) => server.name),
   };
 }

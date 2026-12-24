@@ -17,7 +17,7 @@
  */
 import * as vscode from 'vscode';
 import {
-  NO_SKILL_MOUNT_REF,
+  findDanglingMounts,
   resolveMounts,
   type MountRecord,
   type RolePackManager,
@@ -36,6 +36,7 @@ import type {
   ExtensionToWebviewMessage,
   RolePermissionsActionPayload,
   RolePermissionsDanglingDto,
+  RolePermissionsSkillDto,
   RolePermissionsSnapshotDto,
 } from '../../shared/protocol.js';
 import { loadPanelSkills, type PanelSkillSource } from '../helpers/panelSkillList.js';
@@ -48,7 +49,7 @@ export interface PermissionsDeps {
   readRolePacks: () => Promise<RolePackManager | undefined>;
   /** 角色包来源层判定（builtin / user / project） */
   rolePackSource: (filePath: string | undefined) => 'builtin' | 'user' | 'project';
-  /** 面板技能清单读取面（技能池来源；本模块自行按 layer='user' 过滤） */
+  /** 面板技能清单读取面（技能池成员真源 = 内核 poolSkillNames，经 loadPanelSkills 带出） */
   readSkills: () => Promise<PanelSkillSource>;
   /** 当前激活角色包名（提示「当前角色」用；无激活返回 null） */
   activeRolePack: () => string | null;
@@ -62,12 +63,17 @@ interface PoolView {
   readonly roleNames: ReadonlySet<string>;
   readonly serverNames: ReadonlySet<string>;
   readonly skillNames: ReadonlySet<string>;
+  /** 用户级池成员是否可知（false = 内核未给出池账本 ⇒ 悬空判定跳过技能类、拒写技能挂载） */
+  readonly skillNamesKnown: boolean;
 }
 
 /**
  * 派生池视图（角色目录 + MCP 连接态 + 用户级技能池）
  *
  * 只读、不写盘：快照渲染与 toggle 校验用同一份，避免「页面显示可勾、点了宿主说不在池里」。
+ * 用户级技能池成员真源 = 内核 `SkillManager.poolSkillNames`（用户级目录扫描所得，含被项目级
+ * 同名覆盖者）；不再按合并列表的 `layer === 'user'` 自推（被项目级覆盖的池成员会掉出池并
+ * 被误判悬空，MCP-MOUNT-REVIEW-1 排雷）。
  */
 async function derivePool(deps: PermissionsDeps): Promise<PoolView> {
   const manager = await deps.readRolePacks();
@@ -86,14 +92,20 @@ async function derivePool(deps: PermissionsDeps): Promise<PoolView> {
     name: server.name,
     connected: server.state === 'running',
   }));
-  const { skills: rawSkills } = await loadPanelSkills(await deps.readSkills());
-  const skills = rawSkills
-    .filter((skill) => skill.layer === 'user')
-    .map((skill) => ({
-      name: skill.name,
-      displayName: skill.displayName ?? skill.name,
-      disabled: skill.disabled === true,
-    }));
+  const { skills: rawSkills, poolSkillNames } = await loadPanelSkills(await deps.readSkills());
+  const mergedByName = new Map(rawSkills.map((skill) => [skill.name, skill]));
+  // 展示信息取合并列表（displayName / 全局禁用）；成员资格只认内核池账本
+  const skills: RolePermissionsSkillDto[] = (poolSkillNames ?? []).map((name) => {
+    const merged = mergedByName.get(name);
+    // 合并列表里同名胜者覆盖了用户级那份（overriddenLayer='user'）⇒ 标出覆盖来源（§5.6 处置①）
+    const overriddenBy = merged?.overriddenLayer === 'user' ? ('project' as const) : undefined;
+    return {
+      name,
+      displayName: merged?.displayName ?? name,
+      disabled: merged?.disabled === true,
+      ...(overriddenBy ? { overriddenBy } : {}),
+    };
+  });
   return {
     roles,
     servers,
@@ -101,11 +113,15 @@ async function derivePool(deps: PermissionsDeps): Promise<PoolView> {
     roleNames: new Set(roles.map((role) => role.name)),
     serverNames: new Set(servers.map((server) => server.name)),
     skillNames: new Set(skills.map((skill) => skill.name)),
+    skillNamesKnown: poolSkillNames !== undefined,
   };
 }
 
 /**
- * 从挂载表算悬空记录（角色包已删 / server 或技能已不在池内；空集哨兵永不悬空）
+ * 从挂载表算悬空记录（判据唯一 = 内核 `findDanglingMounts`，与装配期 warning 同源）
+ *
+ * 池成员全部来自真源：角色包 / server 池 / 内核用户级技能池账本；池成员不可知时
+ * 不传 `skills`（不判技能类悬空，防把合法记录误判后一键清掉）。
  *
  * @param pool 池视图
  * @param mounts 挂载表全量记录
@@ -114,24 +130,11 @@ function deriveDangling(
   pool: PoolView,
   mounts: readonly MountRecord[],
 ): RolePermissionsDanglingDto[] {
-  const dangling: RolePermissionsDanglingDto[] = [];
-  for (const record of mounts) {
-    let reason: RolePermissionsDanglingDto['reason'] | undefined;
-    if (!pool.roleNames.has(record.rolePack)) reason = 'missingRole';
-    else if (record.kind === 'server' && !pool.serverNames.has(record.ref))
-      reason = 'missingServer';
-    else if (
-      record.kind === 'skill' &&
-      record.ref !== NO_SKILL_MOUNT_REF &&
-      !pool.skillNames.has(record.ref)
-    ) {
-      reason = 'missingSkill';
-    }
-    if (reason) {
-      dangling.push({ rolePack: record.rolePack, kind: record.kind, ref: record.ref, reason });
-    }
-  }
-  return dangling;
+  return findDanglingMounts(mounts, {
+    roles: [...pool.roleNames],
+    servers: [...pool.serverNames],
+    ...(pool.skillNamesKnown ? { skills: [...pool.skillNames] } : {}),
+  });
 }
 
 /**
@@ -146,15 +149,12 @@ export async function buildPermissionsSnapshot(
   const mounts = readMounts();
   const roles = pool.roles.map((role) => {
     const resolved = resolveMounts(role.name, mounts);
-    const hasSkillRecords = mounts.some(
-      (record) => record.rolePack === role.name && record.kind === 'skill',
-    );
     return {
       ...role,
       // 挂载列表只报「池内有效挂载」：悬空记录单列在 dangling（UI 不把它们误算成已勾选）
       mountedServers: resolved.servers.filter((name) => pool.serverNames.has(name)),
-      skillMount: hasSkillRecords ? ('explicit' as const) : ('defaultAll' as const),
-      mountedSkills: hasSkillRecords
+      skillMount: resolved.skillMountExplicit ? ('explicit' as const) : ('defaultAll' as const),
+      mountedSkills: resolved.skillMountExplicit
         ? resolved.skills.filter((name) => pool.skillNames.has(name))
         : [],
     };
@@ -204,17 +204,16 @@ export async function applyPermissionsAction(
           await removeMounts([{ rolePack: msg.rolePack, kind: 'server', ref: msg.ref }]);
         }
       } else {
+        if (!pool.skillNamesKnown) {
+          throw new Error(vscode.l10n.t('User-level skill pool is not ready; try again'));
+        }
         if (!pool.skillNames.has(msg.ref)) {
           throw new Error(vscode.l10n.t('Skill "{0}" is not in the user-level pool', msg.ref));
         }
         const mounts = readMounts();
-        const hasSkillRecords = mounts.some(
-          (record) => record.rolePack === msg.rolePack && record.kind === 'skill',
-        );
+        const resolved = resolveMounts(msg.rolePack, mounts);
         // 默认全挂 ⇒ 首次取消时把「当前实际勾选的全集」物化成显式记录（一条记录一个事实）
-        const current = hasSkillRecords
-          ? resolveMounts(msg.rolePack, mounts).skills
-          : [...pool.skillNames];
+        const current = resolved.skillMountExplicit ? resolved.skills : [...pool.skillNames];
         const next = new Set(current);
         if (msg.mounted) next.add(msg.ref);
         else next.delete(msg.ref);

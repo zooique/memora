@@ -539,6 +539,13 @@ export interface RolePermissionsSkillDto {
   name: string;
   displayName: string;
   disabled: boolean;
+  /**
+   * 池内用户级技能被更高优先级同名技能覆盖（当前只有 `'project'`：项目级覆盖用户级）
+   *
+   * 该技能仍在用户级池里（挂载记录不悬空、可勾选/取消）；覆盖后实际生效的是项目级那份，
+   * 挂载过滤只在用户级那份上生效（§5.6 已知副作用，UI 须显示覆盖来源、不承诺关掉就消失）。
+   */
+  overriddenBy?: 'project';
 }
 
 /** 角色权限页：悬空挂载记录（标灰展示 + 一键清理；读时派生，不自动删） */
@@ -576,8 +583,13 @@ export type SessionGrantActionPayload =
 export interface SessionGrantStateDto {
   /** 本会话已授权的 server 名（常驻 pill 的数据源；空 = 无 pill） */
   granted: readonly string[];
-  /** 池内已连接、但当前角色未挂载的 server（只列已连接的物件，S2 §8.2） */
+  /** 池内已连接、但当前角色未挂载的 server（可直接勾选授权，§8.2） */
   candidates: readonly string[];
+  /**
+   * 池内未挂载、当前未连接但**可拉起**（有效配置且未在运行；`invalid` 非法配置不列）的
+   * server（§5.4）：勾选先弹确认，确认后才启用配置并触发热更，拉起成功才写入授权
+   */
+  disconnected: readonly string[];
 }
 
 export type WebviewToExtensionMessage =

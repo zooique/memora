@@ -23,6 +23,10 @@ const h = vi.hoisted(() => ({
   data: {} as Record<string, unknown>,
   update: (_fullKey: string, _value: unknown): Promise<void> => Promise.resolve(),
   servers: [] as Array<{ name: string; state: string }>,
+  /** loadPanelSkills 的合并后技能列表（含被项目级同名覆盖的胜者条目） */
+  panelSkills: [] as Array<Record<string, unknown>>,
+  /** 用户级池成员真源（内核 poolSkillNames）；undefined = 池成员不可知（loadPanelSkills 未带出） */
+  poolSkillNames: ['u1', 'u2'] as string[] | undefined,
   threeWay: vi.fn(),
   choice: vi.fn(),
 }));
@@ -61,11 +65,8 @@ vi.mock('../../extension/host/ui/confirmModal.js', () => ({
 
 vi.mock('../helpers/panelSkillList.js', () => ({
   loadPanelSkills: async () => ({
-    skills: [
-      { name: 'u1', displayName: 'User One', layer: 'user' },
-      { name: 'u2', displayName: 'User Two', layer: 'user', disabled: true },
-      { name: 'b1', layer: 'builtin' },
-    ],
+    skills: h.panelSkills,
+    ...(h.poolSkillNames === undefined ? {} : { poolSkillNames: h.poolSkillNames }),
   }),
 }));
 
@@ -137,6 +138,12 @@ beforeEach(() => {
     { name: 'srv-a', state: 'running' },
     { name: 'srv-b', state: 'pending' },
   ];
+  h.panelSkills = [
+    { name: 'u1', displayName: 'User One', layer: 'user' },
+    { name: 'u2', displayName: 'User Two', layer: 'user', disabled: true },
+    { name: 'b1', layer: 'builtin' },
+  ];
+  h.poolSkillNames = ['u1', 'u2'];
   h.threeWay.mockReset();
   h.choice.mockReset();
 });
@@ -183,6 +190,59 @@ describe('buildPermissionsSnapshot', () => {
       { rolePack: 'roleA', kind: 'server', ref: 'srv-gone', reason: 'missingServer' },
       { rolePack: 'roleA', kind: 'skill', ref: 'skill-gone', reason: 'missingSkill' },
     ]);
+  });
+
+  it('被项目级同名覆盖的用户级技能：仍在池里、标覆盖来源、挂载记录不悬空且清理不删', async () => {
+    h.panelSkills = [
+      { name: 'u1', displayName: 'User One', layer: 'user' },
+      // 合并后胜者是项目级条目，内核直通 overriddenLayer='user'（它盖掉了用户级同名技能）
+      { name: 'u3', displayName: 'User Three', layer: 'project', overriddenLayer: 'user' },
+    ];
+    h.poolSkillNames = ['u1', 'u3'];
+    h.data['memora.mounts'] = [
+      { rolePack: 'roleA', kind: 'skill', ref: 'u3' },
+      { rolePack: 'roleA', kind: 'skill', ref: 'skill-gone' },
+    ];
+    const deps = makeDeps([ROLE_A], 'roleA');
+    const snap = await buildPermissionsSnapshot(deps);
+    // 池成员来自内核 poolSkillNames（不是 layer==='user' 过滤）：u3 在列表里且标出覆盖来源
+    expect(snap.skills).toEqual([
+      { name: 'u1', displayName: 'User One', disabled: false },
+      {
+        name: 'u3',
+        displayName: 'User Three',
+        disabled: false,
+        overriddenBy: 'project',
+      },
+    ]);
+    // u3 挂载记录有效（不判悬空）；真正不在池里的 skill-gone 才悬空
+    expect(snap.roles[0]?.mountedSkills).toEqual(['u3']);
+    expect(snap.dangling).toEqual([
+      { rolePack: 'roleA', kind: 'skill', ref: 'skill-gone', reason: 'missingSkill' },
+    ]);
+
+    // 清理只删真悬空；被覆盖的 u3 记录保留
+    await applyPermissionsAction(deps, { action: 'cleanup' });
+    expect(mounts()).toEqual([{ rolePack: 'roleA', kind: 'skill', ref: 'u3' }]);
+  });
+
+  it('池成员不可知（loadPanelSkills 未带出 poolSkillNames）：不判技能类悬空、拒绝技能写入', async () => {
+    h.poolSkillNames = undefined;
+    h.data['memora.mounts'] = [{ rolePack: 'roleA', kind: 'skill', ref: 'u1' }];
+    const deps = makeDeps([ROLE_A], 'roleA');
+    const snap = await buildPermissionsSnapshot(deps);
+    expect(snap.skills).toEqual([]);
+    expect(snap.dangling).toEqual([]); // 宁可漏报，不误删
+    await applyPermissionsAction(deps, {
+      action: 'toggle',
+      rolePack: 'roleA',
+      kind: 'skill',
+      ref: 'u1',
+      mounted: false,
+    });
+    const notice = deps.posted.find((m) => m.type === 'notice' && m.level === 'error');
+    expect(notice).toBeDefined();
+    expect(mounts()).toEqual([{ rolePack: 'roleA', kind: 'skill', ref: 'u1' }]);
   });
 });
 

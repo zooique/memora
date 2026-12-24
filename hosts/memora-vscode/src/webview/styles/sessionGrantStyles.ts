@@ -19,7 +19,7 @@ export const sessionGrantStyles = `
     display: inline-flex;
     align-items: center;
     gap: var(--sp-1, 4px);
-    max-width: 200px;
+    max-width: min(200px, calc(100vw - var(--sp-6)));
     padding: var(--sp-hair, 1px) var(--sp-2, 6px);
     font-size: var(--font-xs, 10px);
     color: var(--accent, #0e639c);
@@ -46,10 +46,10 @@ export const sessionGrantStyles = `
     position: fixed;
     z-index: 1000;
     padding: var(--sp-2, 6px);
-    background: var(--bg-secondary, #252526);
-    border: 1px solid var(--border, #3c3c3c);
+    background: var(--surface-card, #252526);
+    border: 1px solid var(--border-panel, rgba(128, 128, 128, 0.4));
     border-radius: var(--radius-md, 6px);
-    box-shadow: var(--shadow-lg, 0 4px 12px rgba(0, 0, 0, 0.35));
+    box-shadow: var(--shadow-modal);
   }
   .session-grant-panel__header {
     display: flex;
@@ -66,7 +66,7 @@ export const sessionGrantStyles = `
     color: var(--text-secondary, #9aa0a6);
     cursor: pointer;
     padding: 0 var(--sp-1, 4px);
-    font-size: var(--font-sm, 12px);
+    font-size: var(--font-sm, 11px);
     line-height: 1;
   }
   .session-grant-panel__close:hover {
@@ -85,7 +85,7 @@ export const sessionGrantStyles = `
     gap: var(--sp-2, 6px);
     padding: var(--sp-1, 4px);
     border-radius: var(--radius-sm, 2px);
-    font-size: var(--font-sm, 12px);
+    font-size: var(--font-sm, 11px);
     color: var(--text-primary, #cccccc);
     cursor: pointer;
   }

@@ -231,8 +231,16 @@ const EXEMPT_PROPS = new Set([
  *       下划线偏移无刻度档；.ask-dock__opt-num 的 min-width: 12px — 单字符数字槽，
  *       --sq-* 下界 16px 会把行首撑宽）。同批 4 处可令牌化的裸值已收口
  *       （18/18→--sq-sm、16→--sq-xs、gap 1px→--sp-hair），故净值仍 29，不是放水。
+ *   31：会话授权浮层面板（S2 落地 `sessionGrantStyles.ts`，2026-12-24 补账）新增 2 处
+ *       C 类一次性维度：`.session-grant-pill` 的 `max-width: min(200px, calc(100vw - --sp-6))`
+ *       （常驻 pill 宽上限；视口兜底由 min() 承担，见 narrowWidthGuard）与 `.session-grant-panel__list` 的 `max-height: 180px`（列表滚动上限）——`--dim-*`
+ *       档位为 40/60/160/280/320/360，无 200 / 180 档，且两者都是该面板专属尺寸，不造
+ *       共享刻度；按 C 类一次性维度登记。首轮落地漏跑本守卫致 29→31 未入账，本轮补记。
+ *       同批该文件的幽灵 token（--bg-secondary / --border / --shadow-lg）与 `--font-sm`
+ *       回退值 12px 已改回既有令牌（--surface-card / --border-panel / --shadow-modal /
+ *       --font-sm, 11px），未新增令牌。
  */
-const FROZEN_VALUE_BASELINE = 29;
+const FROZEN_VALUE_BASELINE = 31;
 
 /** 剥离 var() 整体（含其 fallback），残留者才是真裸值 */
 const stripVar = (v: string): string => v.replace(/var\(\s*--[\w-]+(\s*,[^)]*)?\)/g, '');
@@ -648,7 +656,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 67：提问区同体卡（ASK-DOCK-2 / ASK-PICK-1，2026-12-20）——.ask-dock__q 与
     // .ask-dock__opt-label 各引 var(--lh-normal) +2（沿用正文行高档，不造新档）；
     // 实数经 scripts/count-token-refs.mjs 实锤同步。
-    'lh-': 67, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
+    // 68：角色权限页 permissionsStyles 说明段 `.perm-page-desc` 引 var(--lh-relaxed) +1
+    // （S1b 落地，2026-12-24 补账；复用宽松正文档，未造新档）；实数经
+    // scripts/count-token-refs.mjs 实锤同步。
+    'lh-': 68, // MEM-EVENT-2：工具行内命中徽章 line-height: var(--lh-flat)（chatStyles）+1；
     //             MCP 页级说明段落改 var(--lh-relaxed) +1（2026-10-24）
     //             MCP 隐藏条目解释行 var(--lh-relaxed) +1（2026-10-24）
     // 18：回到原值。中途曾 +2（🔒 未钉态 / ✕ 弱化态各用 opacity: var(--op-6)），后经真机
@@ -722,7 +733,10 @@ describe('各令牌族消费引用数反向守卫（根治批量统计失真）'
     // 103：提问区同体卡（ASK-DOCK-2，2026-12-20）——.ask-dock 原先四边描边（两处
     // border: var(--line-solid)）收成一条 border-bottom（同体卡视觉盒只有 #inputWrap 一个，
     // 提问段只留分隔线）⇒ −1；实数经 scripts/count-token-refs.mjs 实锤同步。
-    'line-': 103, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
+    // 105：角色权限页 permissionsStyles 页头 border-bottom 与角色卡 border 各引
+    // var(--line-solid) +2（S1b 落地，2026-12-24 补账；与设置页卡片同款既有令牌，未造新颜色）；
+    // 实数经 scripts/count-token-refs.mjs 实锤同步。
+    'line-': 105, // 输入区状态行分隔（2026-11-04）：`.composer-row--status` 的 border-top:
     //             var(--line-solid) +1 ⇒ 79→80（UI-STATUS-DIVIDE-1，与
     //             `.context-ring__injection` 同一既有令牌，未新造颜色）；
     //             实数经 scripts/count-token-refs.mjs 实锤同步。

@@ -38,7 +38,7 @@ describe('permissionsView', () => {
           readOnly: false,
           mountedServers: [],
           skillMount: 'explicit',
-          mountedSkills: ['mounted', 'off'],
+          mountedSkills: ['mounted', 'off', 'shadowed'],
         },
       ],
       servers: [],
@@ -46,6 +46,8 @@ describe('permissionsView', () => {
         { name: 'off', displayName: 'off', disabled: true },
         { name: 'mounted', displayName: 'mounted', disabled: false },
         { name: 'idle', displayName: 'idle', disabled: false },
+        // 被项目级同名技能覆盖的用户级技能：仍可勾选，但标出覆盖来源（§5.6 处置①）
+        { name: 'shadowed', displayName: 'shadowed', disabled: false, overriddenBy: 'project' },
       ],
       dangling: [],
       activeRolePack: '甲',
@@ -55,17 +57,28 @@ describe('permissionsView', () => {
     );
 
     const labels = [...root.querySelectorAll<HTMLElement>('.perm-item')];
-    expect(labels).toHaveLength(3);
+    expect(labels).toHaveLength(4);
     const states = labels.map((row) => row.querySelector('.perm-state')?.textContent);
-    expect(states).toEqual(['Disabled globally', 'Enabled', 'Not mounted for this role']);
+    expect(states).toEqual([
+      'Disabled globally',
+      'Enabled',
+      'Not mounted for this role',
+      'Overridden by project-level skill',
+    ]);
 
-    const [off, mounted, idle] = labels;
+    const [off, mounted, idle, shadowed] = labels;
     expect((off!.querySelector('input') as HTMLInputElement).checked).toBe(true);
     expect(off!.querySelector('.perm-state')?.classList.contains('perm-state--on')).toBe(false);
     expect((mounted!.querySelector('input') as HTMLInputElement).checked).toBe(true);
     expect(mounted!.querySelector('.perm-state')?.classList.contains('perm-state--on')).toBe(true);
     expect((idle!.querySelector('input') as HTMLInputElement).checked).toBe(false);
     expect(idle!.querySelector('.perm-state')?.classList.contains('perm-state--on')).toBe(false);
+    // 覆盖来源：勾选态照常（仍可取消挂载），但不是绿色启用态，且带说明 title
+    expect((shadowed!.querySelector('input') as HTMLInputElement).checked).toBe(true);
+    expect(shadowed!.querySelector('.perm-state')?.classList.contains('perm-state--on')).toBe(
+      false,
+    );
+    expect(shadowed!.getAttribute('title')).toContain('project-level skill');
 
     const idleBox = idle!.querySelector('input') as HTMLInputElement;
     idleBox.checked = true;

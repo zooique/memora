@@ -1714,6 +1714,10 @@
   "Revoke all session grants": "",
   "Session-only MCP servers": "",
   "Session-only: cleared when you switch sessions. Role mounts are managed in Settings → Role permissions.": "",
-  "No unmounted MCP servers are connected. Add and connect one on the MCP settings page first.": "",
+  "No unmounted MCP servers in the pool. Add one on the MCP settings page first.": "",
+  "Checking this asks for confirmation before the server is started.": "",
+  "User-level skill pool is not ready; try again": "",
+  "Overridden by project-level skill": "",
+  "A project-level skill with the same name takes precedence. Unmounting the user-level copy does not remove the project-level one.": "",
   "Session: {0}": ""
 }

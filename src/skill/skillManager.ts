@@ -116,6 +116,19 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
   private readonly extraSkillNames = new Set<string>();
 
   /**
+   * 用户级技能池成员名集合（S1a 池边界；S1b 后补 `MCP-MOUNT-REVIEW-1` 收作真源）。
+   *
+   * 口径 = **用户级目录（tier='user'）扫描成功过的技能名**，含此后被项目级同名覆盖的
+   * 技能（覆盖后 `injectedFrom` 已被改写为项目目录，光靠它反查不出「原本在用户级目录里」）。
+   * 与 `isPoolSkill()` 的分工：
+   *   - 本集合回答「用户级池里**有哪些**技能」（管理面展示 / 悬空判定 —— 被项目级覆盖的
+   *     用户级技能仍在池里，不能判成悬空让人一键删掉它的挂载记录）；
+   *   - `isPoolSkill()` 回答「**当前生效条目**是否来自用户级」（挂载过滤是否约束它 ——
+   *     被项目覆盖后生效的是项目级那份，不受挂载约束）。
+   */
+  private readonly userPoolNames = new Set<string>();
+
+  /**
    * 每个额外目录注入技能名 → 来源目录。
    *
    * 幂等判据的真源：**同一目录**重复扫描才跳过；同名但来自**不同目录**时，
@@ -237,12 +250,23 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
     }
   }
 
-  /** 清空额外目录的全部记账（覆盖分账 + 注入名单 + 来源映射；目录登记本身保留） */
+  /** 清空额外目录的全部记账（覆盖分账 + 注入名单 + 来源映射 + 用户级池成员；目录登记本身保留） */
   private clearExtraBookkeeping(): void {
     this.extraSkillNames.clear();
     this.injectedFrom.clear();
     this.userOverrides.clear();
     this.projectOverrides.clear();
+    this.userPoolNames.clear();
+  }
+
+  /**
+   * 用户级技能池成员名快照（只读，供宿主权限页与悬空判定消费；含被项目级同名覆盖者）
+   *
+   * 真源 = 用户级目录扫描成功（`createEntry` 通过）的技能名；`resyncUserSkills` / `reload`
+   * 重扫时由 `clearExtraBookkeeping` 清空后按磁盘重建。
+   */
+  get poolSkillNames(): string[] {
+    return [...this.userPoolNames];
   }
 
   /**
@@ -678,6 +702,8 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
         if (overriddenLayer) skill.overriddenLayer = overriddenLayer;
       }
       this.registerRuntimeItem(skill);
+      // 池成员账本在覆盖记账之后登记：被项目级同名覆盖的用户级技能仍算池成员（见 userPoolNames）
+      if (tier === 'user') this.userPoolNames.add(entry.name);
       this.extraSkillNames.add(entry.name);
       this.injectedFrom.set(entry.name, dir);
       count++;

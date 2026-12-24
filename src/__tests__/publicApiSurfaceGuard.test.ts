@@ -311,8 +311,11 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'MemoryInspector',
   'MemorySnapshot',
   // 挂载表记录形状（2026-12-23 · 方案-MCP与全局技能归属治理 S1a，非 Breaking）：
-  // 消费面 = 宿主挂载表读写（globalState）与 resolveMounts 入参；定性 = 真能力。
+  // 消费面 = 宿主挂载表读写（memora.mounts）与 resolveMounts / findDanglingMounts 入参；定性 = 真能力。
   'MountRecord',
+  // 空集哨兵（2026-12-24 · S1b 权限页技能取消写空集；此前漏登记快照，随本次排雷补上）：
+  // 消费面 = 宿主 host/mounts.ts / permissionsOps 与内核 resolveMounts / findDanglingMounts。
+  'NO_SKILL_MOUNT_REF',
   'PROJECT_SEARCH_RESULT_MAX_LEN',
   'Permission',
   'PolishResult',
@@ -386,6 +389,9 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'createNodeSqliteStorage',
   'createProviderFromConfig',
   'describeStrategyKeys',
+  // 悬空挂载判定（2026-12-24 · MCP-MOUNT-REVIEW-1，非 Breaking）：内核唯一判据，宿主权限页清理与
+  // 装配期 warning 同源消费；真消费者 = 宿主 permissionsOps / mountSync；定性 = 真能力（纯函数）。
+  'findDanglingMounts',
   'estimateOccupancy',
   'estimateTokensMessages',
   'estimateTokensText',

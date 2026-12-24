@@ -17,7 +17,7 @@ import {
   listVisibleSkills,
   resolveSkill,
 } from '../../extension/host/skillAggregation.js';
-import { buildColdSkillSources, buildDraftSkillList } from './draftConfigSurface.js';
+import { buildColdSkillSources } from './draftConfigSurface.js';
 
 /** 技能数据源注入项（面板按「此刻有没有 Agent」填 agent 字段，其余来源固定） */
 export interface PanelSkillSource {
@@ -36,14 +36,16 @@ export interface PanelSkillSource {
 }
 
 /**
- * 取设置页技能清单（含健康校验 / 禁用标注）
+ * 取设置页技能清单（含健康校验 / 禁用标注 / 用户级池成员真源）
  *
  * @param src 数据源（见 {@link PanelSkillSource}）
- * @returns 技能 DTO 与「禁用集里找不到的名单」；来源不可用时返回空清单
+ * @returns 技能 DTO、禁用集里找不到的名单，以及**用户级池成员清单**（`poolSkillNames` 缺省 =
+ *   池成员此刻不可知，悬空判定据此跳过技能类，防误删）；来源不可用时返回空清单
  */
 export async function loadPanelSkills(src: PanelSkillSource): Promise<{
   skills: SkillDto[];
   unmatchedDisabled?: string[];
+  poolSkillNames?: string[];
 }> {
   if (src.agent && src.configDir) {
     const skills = listVisibleSkills({
@@ -76,19 +78,34 @@ export async function loadPanelSkills(src: PanelSkillSource): Promise<{
       sm?.disabledSkillNames ?? [],
       skills.map((s) => ({ name: s.name }) as SkillDto),
     );
-    return { skills: validated, unmatchedDisabled };
+    // 池成员真源 = 内核 SkillManager（用户级目录扫描所得，含被项目级同名覆盖者）；
+    // 合并后的 skills 列表对同名只留胜者，不能拿来反推池成员
+    return {
+      skills: validated,
+      unmatchedDisabled,
+      ...(sm ? { poolSkillNames: sm.poolSkillNames } : {}),
+    };
   }
   if (!src.configDir || !src.loadRolePackManager) return { skills: [] };
   // 冷启动没有 Agent 的 validateFile：不做磁盘健康校验（列表本身就是现读扫描的结果，
   // 与对话草稿页同一口径；health 徽章只在已装配态出现）
+  const { skills: coldSkills, rolePackManager } = await buildColdSkillSources({
+    configDir: src.configDir,
+    userSkillsDir: src.userSkillsDir,
+    projectSkillsDir: src.projectSkillsDir,
+    rolePackName: src.rolePackName,
+    loadRolePackManager: src.loadRolePackManager,
+  });
+  // 全局池装载失败（异常降级）⇒ 池成员不可知，不返回空数组（避免把技能挂载全判成悬空）
+  if (!coldSkills) return { skills: [] };
   return {
-    skills: await buildDraftSkillList({
+    skills: listVisibleSkills({
+      agent: { skills: coldSkills, rolePackManager },
       configDir: src.configDir,
       userSkillsDir: src.userSkillsDir,
       projectSkillsDir: src.projectSkillsDir,
-      rolePackName: src.rolePackName,
-      loadRolePackManager: src.loadRolePackManager,
     }),
+    poolSkillNames: coldSkills.poolSkillNames,
   };
 }
 

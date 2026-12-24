@@ -1714,6 +1714,10 @@
   "Revoke all session grants": "撤销全部会话授权",
   "Session-only MCP servers": "仅本会话可用的 MCP 服务器",
   "Session-only: cleared when you switch sessions. Role mounts are managed in Settings → Role permissions.": "仅本会话有效：切换会话即清空。角色挂载在「设置 → 角色权限」中管理。",
-  "No unmounted MCP servers are connected. Add and connect one on the MCP settings page first.": "没有已连接且未挂载的 MCP 服务器。请先在 MCP 设置页添加并连接。",
+  "No unmounted MCP servers in the pool. Add one on the MCP settings page first.": "池内没有未挂载的 MCP 服务器。请先在 MCP 设置页添加。",
+  "Checking this asks for confirmation before the server is started.": "勾选后会先请求确认，确认后再启动该服务器。",
+  "User-level skill pool is not ready; try again": "用户级技能池尚未就绪，请重试",
+  "Overridden by project-level skill": "已被项目级同名技能覆盖",
+  "A project-level skill with the same name takes precedence. Unmounting the user-level copy does not remove the project-level one.": "项目级同名技能优先。取消用户级副本的挂载不会移除项目级技能。",
   "Session: {0}": "本会话：{0}"
 }
