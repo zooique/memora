@@ -35,6 +35,8 @@
 
 ### Changed（宿主）
 
+- **对话面板内容列由 `body` 单点收口**（`CHAT-COL-ANCHOR-SSOT-1`）：此前 720px 阅读列宽只覆盖部分子元素，顶部身份条 / 工作台抽屉 / 标题条等仍是全宽，面板出现「限宽列」与「全宽块」两种风格；现列边距由 `tokens.ts` 的 `--chat-col-inset` 单点定义、`body` 的 `padding-inline` 一次消费，所有流式子元素（含消息区、输入卡、审批确认卡）自然同列，会话入口卡按标题文字自然伸缩并与气泡同左缘，滚动条与圆点导航条同侧。**对消费者**：宽视口下全面板对齐为同一列，窄视口自动退回 12px 内距；真机复验口径见台账 `CHAT-COL-ANCHOR-SSOT-1`。
+
 - **角色权限页技能状态徽章区分「已禁用（全局）」/「未挂载（本角色）」**（`MCP-MOUNT-GAP-1` · 方案 §9-10）：全局停用的技能标「已禁用（全局）」；未全局停用但未挂载到当前角色的技能标「未挂载（本角色）」并取消绿色启用态，不再在未勾选复选框旁显示「Enabled」。另补真实 `assembleAgent` 挂载接线测试（6.3 装配期收窄 / 7.1 角色切换重算；`MCP-MOUNT-COVERAGE-1`），并把 `extension.ts` 的 `onDidChangeConfiguration('memora.mounts')` 分支抽到 `host/mountsConfigChange.ts`、补行为单测与源码锚定接线守卫（`mountsConfigChange.test.ts`，3 例），`MCP-MOUNT-COVERAGE-1` 闭合。**对消费者**：仅文案与测试，无行为变化。
 
 - **MCP 设置页只保留连接与审批，挂载归属移交「角色权限」页（S1b）**：MCP 页不再展示「哪个角色能用」，新增「管理角色挂载」跳转；空态文案改为指向 Settings → Role permissions 并说明未挂载工具不进模型工具列表。写口侧 `host/mounts.ts` 新增 `upsertMounts`（一次写盘批量记录级合并）、`removeMounts`（按主键删除并返回实际删除数）、`writeRoleSkillMounts`（替换某角色显式技能集，空集写 `NO_SKILL_MOUNT_REF`）；`mcpServerOps` 新增 `onServerAdded` 回调（新增 / 导入 server 成功后触发进池弹窗，编辑既有 server 不触发）。
@@ -42,6 +44,8 @@
 - **BREAKING：MCP 工具须挂载到角色才对模型可见**（`MCP-MOUNT-HOST-1` / `MCP-MOUNT-KERNEL-1` · S1a，`docs/方案-MCP与全局技能归属治理-20261222.md`）：此前 MCP server 一连接，它的工具就进每个会话的模型工具列表；现拆成「可用池 / 挂载 / 会话授权」三层的第一段落地——池 = `memora.mcpServers` 全部 + 用户级技能；挂载表 = 用户级设置 `memora.mounts`（machine 作用域，可手编，不进角色包 manifest），每条记录 `{ rolePack, kind: 'server' | 'skill', ref }` 只挂一个物件。MCP server 默认不挂：每个角色只看见挂载到它的 server 的工具；切换角色包、改 `memora.mounts`（设置页或手编 settings.json 均可）即时重算可见面，不重启 MCP 子进程。用户级技能默认全挂（该角色有显式 `skill` 记录才收窄）。首次启动若已有存量 server 且挂载表无任何 server 记录，弹一次二选一：保持现状（把有效存量 server 挂到当前角色，行为与升级前等价）/ 我自己重新分配（默认不挂）；存量清单按运行时同一口径归一（trim、跳过停用 / 非法 / 重名）。同时「未声明能力 = 放行全部」的外延收窄为只指内置特权工具——池内 MCP 工具仍须挂载。**对消费者**：升级后既有 MCP 工具默认不可见，按首次弹窗选择或在 `memora.mounts` 里授权即可恢复；技能侧无迁移。
 
 ### Fixed（宿主）
+
+- **设置面板内「管理角色挂载」与「返回 MCP」按钮点击无反应**（`MCP-TAB-NAV-DEAD-BUTTON-1`）：两颗按钮发出的 `open_settings_tab` 消息此前只有对话面板消费，设置面板的消息路由漏了同一分支，点击零反应且无报错；现补上分支并复用 `memora.openSettings` → `openSettingsAt` 唯一入口，与对话面板同口径。**对消费者**：MCP 页与角色权限页可互相跳转，2026-12-24 真机已确认通过。
 
 - **扩展宿主重启后，新轮送达却不上屏**（`STALE-DOC-AFTER-HOST-RESTART-1`，2026-12-23 真机）：宿主重启会重跑 `resolveWebviewView`，而 `render()` 之前只在自愈时烙时间戳，正常装配产出的串与旧文档**一模一样**——VS Code 对同一串 html 的重复赋值**不重置文档**，于是旧文档活过宿主重启，却再也不会发 `ready`。`ready` 是唯一的回放入口，旧文档不发它，回放就永不发生：宿主按自己的会话继续路由，页面停在旧内容，真机表现为「回复已落盘 `complete`，面板一帧不动，整窗 Reload 才补出来」。改法：`chatPanel.render()` 去掉 `reload` 形参，**每次装配恒传 `Date.now()`** 作身份戳（`buildChatHtml` 只是多烙一枚注释，不新增消息或通道），自愈路径与正常装配回到同一写点。托管页（编辑器页）未动——它有自己的就绪时序，未按同判据验证过。**对消费者**：重启扩展宿主后不必再手动 Reload Window 才看得见新对话。
 
