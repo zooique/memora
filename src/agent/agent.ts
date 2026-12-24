@@ -1998,7 +1998,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
 
   /**
    * 应用当前角色包的工具暴露面（换角色 → 工具集切换）。
-   * 🔴 三态（CAP-TRISTATE-1）：`undefined` = 未声明能力（放行全部，向后兼容旧包）；
+   * 🔴 三态（CAP-TRISTATE-1）：`undefined` = 未声明能力（**内置特权工具**放行全部，向后兼容旧包；
+   * 池内 MCP 工具仍受角色挂载轴约束，不因本态放行，见 `toolMounts` / 挂载表）；
    * `[]` = 显式空能力（仅常驻工具）；非空数组 = 白名单。
    * **必须判 `undefined`，不得判 `length > 0`**——后者把「显式空」与「未声明」折叠成同一个「全开」。
    * toolMode=block 全禁与此正交；变更经 setToolWhitelist → onToolsChanged 链路同步 loop 快照与 system prompt。

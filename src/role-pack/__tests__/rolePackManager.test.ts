@@ -1339,6 +1339,27 @@ describe('RolePackManager（manifest 文件夹形态）', () => {
       ]);
     });
 
+    it('多个监听者按注册顺序全部收到（订阅语义，互不覆盖）；单个抛错不影响其余', async () => {
+      const packsDir = join(dir, 'role-packs');
+      await mkdir(packsDir, { recursive: true });
+      await writePack(packsDir, '技术文档工程师', MANIFEST_TECH);
+      await writePack(packsDir, '全能写手', MANIFEST_MULTI_SKILL_NO_PERSONA);
+
+      const manager = new RolePackManager(dir);
+      const first: Array<string | null> = [];
+      const second: Array<string | null> = [];
+      manager.onRolePackActivated((_from, to) => first.push(to));
+      manager.onRolePackActivated(() => {
+        throw new Error('监听者自身故障');
+      });
+      manager.onRolePackActivated((_from, to) => second.push(to));
+
+      await manager.load('技术文档工程师');
+      manager.activate('全能写手');
+      expect(first).toEqual(['技术文档工程师', '全能写手']);
+      expect(second).toEqual(['技术文档工程师', '全能写手']);
+    });
+
     it('同名激活不触发回调', async () => {
       const packsDir = join(dir, 'role-packs');
       await mkdir(packsDir, { recursive: true });

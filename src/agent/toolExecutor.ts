@@ -1478,8 +1478,8 @@ export class ToolExecutor {
    * 设置挂载展开集（工具面挂载轴 · S1a）
    *
    * 只对 `source: 'mcp'` 的自定义工具生效（宿主原生 `source: 'host'` 不受挂载约束）。
-   * 装配期由宿主经 `AgentOptions.toolMounts` 注入初始值；MCP 连接后工具名才可知，
-   * 由宿主在 `registerServerTools` 逐 server 调用点展开后经本方法更新。
+   * 装配期可经 `AgentOptions.toolMounts` 提供初始值；MCP 连接后工具名才可知，宿主实际在装配期
+   * 用当前激活角色包解析挂载表、并在 `registerServerTools` 逐 server 调用点展开后经本方法注入 / 更新。
    * 内核不认识 MCP：这里只收展开后的工具名，传空集 = 全部未挂载。
    *
    * @param names 该角色挂载展开后的工具名集合

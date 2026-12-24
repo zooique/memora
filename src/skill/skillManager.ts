@@ -286,8 +286,11 @@ export class SkillManager extends ConfigResourceManager<SkillEntry> {
   }
 
   /**
-   * 设置技能挂载清单（S1a · 装配期由宿主经 `AgentOptions.skillMounts` 注入）
+   * 设置技能挂载清单（S1a · 由宿主在装配期 / 角色包激活态变更后注入）
    *
+   * 注入入口（同一状态的初始值 / 运行期更新）：可经 `AgentOptions.skillMounts` 在装配期提供初始值，
+   * 或运行期经本方法更新；宿主实际用当前激活角色包解析挂载表后调用本方法
+   *（该角色无显式 skill 记录时传 `null` 复位 = 默认全挂）。
    * 只约束池内（用户级）技能：内置 / 项目级 / 运行时注入技能不在池内，不受挂载过滤。
    * 与 `disabledNames` 取交集（全局禁用优先），二者互不覆盖。
    *

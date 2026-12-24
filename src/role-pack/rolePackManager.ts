@@ -498,8 +498,10 @@ export function buildTeamContextBlockText(leader: string, members: readonly stri
  * 角色包管理器
  */
 export class RolePackManager extends ConfigResourceManager<RolePack> {
-  /** 激活角色包变更回调（首次参数为变前，第二参数为变后；宿主据此同步 UI/记忆标题） */
-  private onActiveChanged: ((from: string | null, to: string | null) => void) | null = null;
+  /** 激活角色包变更监听（订阅语义，可多个；各自收 (from, to)，按注册序通知） */
+  private readonly onActiveChangedListeners: Array<
+    (from: string | null, to: string | null) => void
+  > = [];
   /** 切换锁定触发回调（宿主据此展示「角色切换已锁定 2 分钟」提示） */
   private onSwitchLocked: ((reason: string, lockedSeconds: number) => void) | null = null;
   /** 当前激活的角色包名 */
@@ -1044,10 +1046,13 @@ export class RolePackManager extends ConfigResourceManager<RolePack> {
 
   /**
    * 注册激活角色包变更监听：每次激活状态实际变化（切换 / 默认激活 / 回退）时回调。
+   *
+   * 订阅语义：可注册多个监听者（如宿主设置面板桥 + 角色挂载对账），按注册顺序全部通知；
+   * 单个监听者抛错不影响其余（逐个 try/catch）。
    * @param handler 收到（from, to）；to 为 null 表示激活被清空；同名不变不触发
    */
   onRolePackActivated(handler: (from: string | null, to: string | null) => void): void {
-    this.onActiveChanged = handler;
+    this.onActiveChangedListeners.push(handler);
   }
 
   /**
@@ -1127,15 +1132,17 @@ export class RolePackManager extends ConfigResourceManager<RolePack> {
     return true;
   }
 
-  /** 统一激活态赋值：实际变化时触发 onActiveChanged 回调（宿主同步 UI/记忆标题） */
+  /** 统一激活态赋值：实际变化时逐个通知激活监听（宿主同步 UI/记忆标题、重算角色挂载） */
   private setActivePackName(next: string | null): void {
     const prev = this.activePackName;
     this.activePackName = next;
     if (prev !== next) {
-      try {
-        this.onActiveChanged?.(prev, next);
-      } catch (err) {
-        logger.warn({ err, from: prev, to: next }, '角色包激活回调执行失败');
+      for (const handler of this.onActiveChangedListeners) {
+        try {
+          handler(prev, next);
+        } catch (err) {
+          logger.warn({ err, from: prev, to: next }, '角色包激活回调执行失败');
+        }
       }
     }
   }
