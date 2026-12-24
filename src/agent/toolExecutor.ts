@@ -829,6 +829,15 @@ export class ToolExecutor {
    */
   private toolMounts: ReadonlySet<string> = new Set();
   /**
+   * 会话授权展开集（工具面来源 a · S2 · 会话层内存态，不落盘）
+   *
+   * 用户在输入区为本会话显式指定的池内 MCP server，宿主展开成工具名后经 `setSessionGrant`
+   * 注入（内核不认识 MCP，只按名字收）。判定上它是暴露来源 a：只穿透挂载轴（`source: 'mcp'`
+   * 的未挂载判定）——组面前置否决 / allow-only / deny 都在它之前命中；只读闸 / 确认档 /
+   * 子会话只读在执行面另行裁决，不因本集放行（D6）。默认空集 = 无会话授权。
+   */
+  private sessionGrant: ReadonlySet<string> = new Set();
+  /**
    * 当前已注册的**角色包专属工具名**（§8 · `customTools` 的子集索引）
    *
    * 只承担「切包时该清哪些名字」这一件事，不参与暴露判定（`isToolExposed` 仍只看
@@ -1495,6 +1504,26 @@ export class ToolExecutor {
   }
 
   /**
+   * 设置会话授权展开集（工具面来源 a · S2 · 会话层内存态，不落盘）
+   *
+   * 只对 `source: 'mcp'` 的自定义工具生效：命中的未挂载工具在本会话内视为已暴露（来源 a），
+   * 与角色挂载（来源 b）在判定链上并列为 OR，**不是**更高优先级的特权分支——组面前置否决 /
+   * allowOnly / deny 均在它之前命中，只读闸 / 确认档 / 子会话只读在执行面另行裁决（D6）。
+   * 内核不认识 MCP：这里只收宿主展开后的工具名，传空集 = 撤销全部会话授权。
+   * 会话生命周期由宿主管理（切会话清空）；内容未变不触发工具面刷新。
+   *
+   * @param names 本会话授权的工具名集合
+   */
+  setSessionGrant(names: Iterable<string>): void {
+    const next = new Set(names);
+    if (next.size === this.sessionGrant.size && [...next].every((n) => this.sessionGrant.has(n))) {
+      return;
+    }
+    this.sessionGrant = next;
+    this.onToolsChanged?.();
+  }
+
+  /**
    * 「某工具此刻是否暴露」的唯一判定（EXPOSURE-GATE-1 单点）
    *
    * 暴露面（`list`）与执行闸（`execute`）共用本方法：前者决定「摆给 LLM 看什么」，
@@ -1511,8 +1540,9 @@ export class ToolExecutor {
    * - **deny 集：第一层，且必须早于 `customTools` 判定**——宿主注册的自定义工具在 deny 之外
    *   本可放行，deny 排在它后面就等于写工具绕过 deny（变异测试钉住）；
    * - **自定义工具按 `source` 二分（S1a · D2）**：`'host'`（宿主原生，含角色包工具）放行；
-   *   `'mcp'`（MCP 桥接）只有命中 `toolMounts`（角色挂载展开集）才放行，不落白名单 / 常驻豁免
-   *   ——`toolWhitelist === null` 的全开只覆盖内置特权工具，不构成对 MCP 的放行；
+   *   `'mcp'`（MCP 桥接）命中 `sessionGrant`（来源 a · 会话授权，S2）或 `toolMounts`（来源 b ·
+   *   角色挂载展开集）即放行，不落白名单 / 常驻豁免——`toolWhitelist === null` 的全开只覆盖
+   *   内置特权工具，不构成对 MCP 的放行；会话授权只穿透挂载轴（组面 / allowOnly / deny 更前）；
    * - search_project：注入即暴露（宿主能力面，角色包能力声明不越权过滤）；
    * - DEFAULT_EXPOSED_TOOLS：常驻豁免集，无条件暴露（能力收窄只收窄特权工具）；
    * - 其余特权工具：`toolWhitelist === null` 全暴露；非 null 只在名单内暴露
@@ -1566,6 +1596,8 @@ export class ToolExecutor {
     const custom = this.customTools.get(name);
     if (custom) {
       if (custom.source === 'host') return null;
+      // 来源 a 会话授权（S2）：本会话显式指定的 MCP 工具，只穿透挂载轴（组面 / allowOnly / deny 均已在前）
+      if (this.sessionGrant.has(name)) return null;
       return this.toolMounts.has(name) ? null : 'mount';
     }
     // search_project 注入即暴露（方案乙）：本地只读，等价 read_file 的只读语义

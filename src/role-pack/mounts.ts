@@ -25,6 +25,16 @@ export interface MountRecord {
   readonly ref: string;
 }
 
+/**
+ * 「该角色显式不挂任何用户级技能」的空集哨兵 ref（S1b · 修 fail-open）
+ *
+ * 为什么需要：用户级技能默认全挂（该角色无任何 skill 记录 ⇒ `setMountedSkills(null)` 复位）。
+ * 没有哨兵时，用户在权限页取消该角色最后一个技能 ⇒ 记录删光 ⇒ 被判成「无记录 = 默认全挂」，
+ * 刚取消的技能又全回来了。真实技能名不可能是空串，所以 `ref: ''` 可无歧义地承载
+ * 「此角色显式挂载了 0 个技能」这一条事实；宿主读到它时 `hasSkillRecords=true` 且解析结果为空集。
+ */
+export const NO_SKILL_MOUNT_REF = '';
+
 /** 挂载解析结果：该角色可见的池内物件引用（保持挂载表顺序、去重） */
 export interface ResolvedMounts {
   /** 该角色挂载的池内 server 名（宿主据此展开成工具名） */
@@ -49,7 +59,8 @@ export function resolveMounts(rolePack: string, mounts: readonly MountRecord[]):
   for (const record of mounts) {
     if (record.rolePack !== rolePack) continue;
     if (record.kind === 'server') servers.add(record.ref);
-    else if (record.kind === 'skill') skills.add(record.ref);
+    // 空集哨兵（NO_SKILL_MOUNT_REF）只用于让「显式零挂载」在持久层有记录，不是技能名
+    else if (record.kind === 'skill' && record.ref !== NO_SKILL_MOUNT_REF) skills.add(record.ref);
   }
   return { servers: [...servers], skills: [...skills] };
 }

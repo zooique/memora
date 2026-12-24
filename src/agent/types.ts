@@ -844,7 +844,7 @@ export interface AgentOptions {
    * 工具挂载展开集（可选 · S1a）：该角色挂载的池内工具名。
    *
    * 注入入口（同一状态的初始值 / 运行期更新，最终都落到 `ToolExecutor.setToolMounts`）：
-   * 装配期可经本选项或 `AgentOptions.toolMounts` 提供初始值；宿主实际在装配期用当前激活
+   * 装配期可经本选项提供初始值；宿主实际在装配期用当前激活
    * 角色包解析挂载表后经 `setToolMounts` 注入（含 MCP 连接后的展开更新）。
    * 只对 MCP 桥接注册（`source: 'mcp'`）生效：未命中即对 LLM 不可见、执行闸同拒。
    * 内核不认识 MCP——这里收的是展开后的工具名，`server → 工具名` 展开由宿主单点完成。

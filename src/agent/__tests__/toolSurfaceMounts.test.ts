@@ -8,12 +8,14 @@
  *   - `explainToolSurface`（S0）：visible 与 `list` 逐项相等；blocked 带层号与原因；
  *   - S0 结构性验收：每个内置角色包 × 一台池内 server（假 mcp 工具），出口结果与 list 逐项相等。
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ToolExecutor, type ToolDefinition } from '@/agent/toolExecutor.js';
+import type { ToolGroup } from '@/role-pack/strategyKeys.js';
+import type { ToolOutcome } from '@/agent/managers/toolCallHelpers.js';
 import { assembleComponents, type AssembleInput } from '@/agent/assembler.js';
 import { InMemoryStorage } from '@/memory/inMemoryStorage.js';
 import { SecurityGuard } from '@/security/pathGuard.js';
@@ -22,6 +24,10 @@ import type { LlmProvider } from '@/llm/provider.js';
 import type { LlmChunk } from '@/llm/types.js';
 import { resolveMounts, type MountRecord } from '@/role-pack/mounts.js';
 import { RolePackManager } from '@/role-pack/rolePackManager.js';
+import { ToolRunner } from '@/agent/toolRunner.js';
+import { NOOP_TRACER } from '@/agent/tracer.js';
+import { DEFAULT_L2_STRATEGY } from '@/role-pack/strategyResolver.js';
+import type { L2RuntimeStrategy } from '@/role-pack/types.js';
 
 /** 池内假工具名（内核不认识 MCP 命名约定，这里用中性名模拟宿主展开后的工具名） */
 const POOL_TOOL = 'pool_probe_tool';
@@ -117,6 +123,94 @@ describe('ToolExecutor 来源二分与挂载轴（S1a · D2）', () => {
     const mounted = executor.explainToolSurface();
     expect(mounted.visible).toEqual(executor.list.map((t) => t.name));
     expect(mounted.blocked.find((b) => b.name === POOL_TOOL)).toBeUndefined();
+  });
+});
+
+describe('会话授权（来源 a · S2）', () => {
+  let projectPath: string;
+  let executor: ToolExecutor;
+
+  beforeEach(async () => {
+    projectPath = await mkdtemp(join(tmpdir(), 'memora-session-grant-'));
+    executor = new ToolExecutor(
+      projectPath,
+      new SecurityGuard(projectPath, projectPath),
+      new InMemoryStorage(),
+    );
+    executor.registerTool(POOL_TOOL_DEF, async () => 'ok', { source: 'mcp' });
+  });
+
+  afterEach(async () => {
+    await rm(projectPath, { recursive: true, force: true });
+  });
+
+  it('未挂载的 mcp 工具经会话授权可见且可执行；撤销（空集）后立即消失', async () => {
+    expect(executor.list.map((t) => t.name)).not.toContain(POOL_TOOL);
+    executor.setSessionGrant([POOL_TOOL]);
+    expect(executor.list.map((t) => t.name)).toContain(POOL_TOOL);
+    expect(await executor.execute(POOL_TOOL, '{}')).toBe('ok');
+
+    executor.setSessionGrant([]);
+    expect(executor.list.map((t) => t.name)).not.toContain(POOL_TOOL);
+    expect(await executor.execute(POOL_TOOL, '{}')).toContain('本轮工具面未包含它');
+  });
+
+  it('会话授权不穿透三类前置否决：deny / allowOnly / 组面各自仍挡住', () => {
+    executor.setSessionGrant([POOL_TOOL]);
+    executor.setDenyTools([POOL_TOOL]);
+    expect(executor.list.map((t) => t.name)).not.toContain(POOL_TOOL);
+    expect(executor.explainToolSurface().blocked.find((b) => b.name === POOL_TOOL)?.layer).toBe(
+      'deny',
+    );
+    executor.setDenyTools([]);
+
+    executor.setToolAllowOnly(['__another_tool__']);
+    expect(executor.list.map((t) => t.name)).not.toContain(POOL_TOOL);
+    expect(executor.explainToolSurface().blocked.find((b) => b.name === POOL_TOOL)?.layer).toBe(
+      'allowOnly',
+    );
+    executor.setToolAllowOnly(null);
+
+    executor.setToolGroupSurface({
+      allowedGroups: new Set<ToolGroup>(['readonly']),
+      disabledGroups: new Set<ToolGroup>(),
+      disabledTools: new Set<string>(),
+    });
+    expect(executor.list.map((t) => t.name)).not.toContain(POOL_TOOL);
+    expect(executor.explainToolSurface().blocked.find((b) => b.name === POOL_TOOL)?.layer).toBe(
+      'group:allowedGroups',
+    );
+  });
+
+  it('D6：只读包 + 会话授权非只读 MCP 工具，执行仍被只读闸拒 [ERR:TOOL:READONLY_DENIED]', async () => {
+    executor.setSessionGrant([POOL_TOOL]);
+    // 工具在暴露面可见（来源 a 只穿透挂载轴），执行面由 ToolRunner 只读闸另判
+    expect(executor.list.map((t) => t.name)).toContain(POOL_TOOL);
+    const execute = vi.fn(
+      async (
+        name: string,
+        args: string,
+        emitOutcome?: (outcome: ToolOutcome) => void,
+        toolCallId?: string,
+        signal?: AbortSignal,
+      ) => executor.execute(name, args, undefined, emitOutcome, toolCallId, signal),
+    );
+    const runner = new ToolRunner({
+      execute,
+      getStrategy: () =>
+        ({ ...DEFAULT_L2_STRATEGY, toolReadonly: 'readonly' }) as L2RuntimeStrategy,
+      allTools: () => executor.allToolDefinitions,
+      tracer: NOOP_TRACER,
+    });
+    const result = await runner.runOne({
+      id: 't1',
+      type: 'function',
+      function: { name: POOL_TOOL, arguments: '{}' },
+    });
+    expect(result.status).toBe('blocked');
+    expect(result.blockedReason).toBe('readonly_denied');
+    expect(result.text).toContain('[ERR:TOOL:READONLY_DENIED]');
+    expect(execute).not.toHaveBeenCalled();
   });
 });
 

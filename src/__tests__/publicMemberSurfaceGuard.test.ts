@@ -1400,6 +1400,12 @@ const REACHABLE_MEMBERS: Record<string, { kind: string; members: string[] }> = {
       'setOnMemoryRecalled',
       'setOnToolsChanged',
       'setSearchResultObserver',
+      // 2026-12-24 新增（方案-MCP与全局技能归属治理 S2 · 工具面来源 a 会话授权，非 Breaking）：
+      // 定性 = 真能力（非 no-op 谎报）：唯一消费点 isToolExposed 的 source='mcp' 分支
+      // （会话授权命中 ⇒ 未挂载也放行）；只穿透挂载轴，组面 / allowOnly / deny 更前，
+      // 只读闸 / 确认档 / 子会话只读在执行面另行裁决（D6）。真消费者 = 宿主会话授权对账
+      // （用户勾选 server → 展开成工具名注入；切会话清空）。空集 = 撤销全部授权（默认态）。
+      'setSessionGrant',
       // 2026-11-18 新增（KERNEL-TOOL-ALLOW-ONLY-1 · 工具面排他轴）：装配期注入封闭工具面，
       // 与 setDenyTools 同形态且语义互斥。真消费者 = assembler.assembleComponents
       // （AgentOptions.allowOnlyTools 透传）；定性 = 真能力：不注入时现有消费者逐字不变。
@@ -1688,7 +1694,14 @@ describe('公开成员面登记守卫（PUBLIC-MEMBER-SURFACE-1）', () => {
       `      mergeMetricsPayload 取末段），值由内核 judgeRoundDelivery 从盘面证据求值。\n` +
       `    为什么必须与 success 并列：撞顶 / 截断轮以 complete 收场 ⇒ success:true，\n` +
       `      把它压回 success 就等于继续把「没给完」记成成功（DELIVERY-COMPLETE-1 的症状）。\n` +
-      `    代价 = 零（可选字段：旧数据缺省 = 未求值，读方不得按 true 解释，无需 deprecation）。`;
+      `    代价 = 零（可选字段：旧数据缺省 = 未求值，读方不得按 true 解释，无需 deprecation）。` +
+      `\n  ㉕ ToolExecutor.setSessionGrant(names) 新增（2026-12-24 · 方案-MCP与全局技能归属治理 S2，非 Breaking）：\n` +
+      `    定性 = **真能力**（非 no-op 谎报）：会话授权（暴露来源 a）的注入口，消费点 =\n` +
+      `    ToolExecutor.exposureBlockLayer 的 source='mcp' 分支（命中即放行未挂载的池内工具）。\n` +
+      `    只穿透挂载轴：组面前置否决 / allowOnly / deny 均更前；只读闸 / 确认档 / 子会话只读\n` +
+      `    在执行面另行裁决（D6，内核 toolRunner 只读闸测试 + 宿主装配测试守护）。\n` +
+      `    真消费者 = 宿主会话授权对账（勾选 server → 展开成工具名注入，切会话清空）；\n` +
+      `    代价 = 零（不调用时空集，isToolExposed 既有判据链逐字不变）。`;
     expect(
       issues,
       `\n成员面差异 ${issues.length} 项：\n${issues.map((s) => `  - ${s}`).join('\n')}\n${hint}`,
