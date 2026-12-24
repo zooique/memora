@@ -27,8 +27,8 @@ import { ensureProjectDataDir } from './host/projectDataMigration.js';
 import { WorkspaceSessionStore } from './host/sessionStore.js';
 import { SessionModeStore } from './host/sessionModeStore.js';
 import { readSessionRolePackName } from './host/sessionRolePack.js';
-import { MOUNTS_SETTING_KEY, readMounts } from './host/mounts.js';
-import { applyAgentMounts } from './host/mountSync.js';
+import { readMounts } from './host/mounts.js';
+import { handleMountsConfigChange } from './host/mountsConfigChange.js';
 import { promptMcpMountMigration } from './host/mcpMountMigrationPrompt.js';
 // 托管发送者名（单一真源 = shared/constants 的 HOSTED_SENDER_NAME：授权叫醒与装配共用）
 import { HOSTED_SENDER_NAME } from '../shared/constants.js';
@@ -1347,7 +1347,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       // MCP 配置（切片 4 起即时生效）：按 name 差分增量启停 + allowlist 只重算档位，
       // 无需重载窗口；差分细节见 host/mcp/runtime.ts，读取与装配期同源（mcpConfig.ts）。
-      // 已连接 ≠ 对模型可见：可见性由角色挂载决定，挂载表变更走下方 MOUNTS_SETTING_KEY 分支。
+      // 已连接 ≠ 对模型可见：可见性由角色挂载决定，挂载表变更走下方 handleMountsConfigChange 分支。
       if (
         e.affectsConfiguration('memora.mcpServers') ||
         e.affectsConfiguration('memora.mcpToolAllowlist')
@@ -1365,10 +1365,9 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       // 挂载表（S1a）：设置面板写入、迁移写入与用户手改 settings.json 都落到这里 →
       // 对全部已装配 Agent 重算挂载面（技能面 + 工具面；不重启 MCP 子进程）。
-      // 读口与装配期同源（readMounts），此处现读，不缓存装配期快照。
-      if (e.affectsConfiguration(MOUNTS_SETTING_KEY)) {
-        runOnAssembledAgent((agent) => applyAgentMounts(agent, readMounts()), 'role mounts sync');
-      }
+      // 判键（memora.mounts）与读口（readMounts）封装在 host/mountsConfigChange.ts，行为有单测；
+      // 此处只保留接线（mountsConfigChange.test.ts 有源码锚定守卫）。
+      handleMountsConfigChange(e, runOnAssembledAgent);
     }),
   );
 

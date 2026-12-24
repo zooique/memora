@@ -32,7 +32,7 @@
 
 ### Changed（宿主）
 
-- **角色权限页技能状态徽章区分「已禁用（全局）」/「未挂载（本角色）」**（`MCP-MOUNT-GAP-1` · 方案 §9-10）：全局停用的技能标「已禁用（全局）」；未全局停用但未挂载到当前角色的技能标「未挂载（本角色）」并取消绿色启用态，不再在未勾选复选框旁显示「Enabled」。另补真实 `assembleAgent` 挂载接线测试（6.3 装配期收窄 / 7.1 角色切换重算；`MCP-MOUNT-COVERAGE-1`）。**对消费者**：仅文案与测试，无行为变化。
+- **角色权限页技能状态徽章区分「已禁用（全局）」/「未挂载（本角色）」**（`MCP-MOUNT-GAP-1` · 方案 §9-10）：全局停用的技能标「已禁用（全局）」；未全局停用但未挂载到当前角色的技能标「未挂载（本角色）」并取消绿色启用态，不再在未勾选复选框旁显示「Enabled」。另补真实 `assembleAgent` 挂载接线测试（6.3 装配期收窄 / 7.1 角色切换重算；`MCP-MOUNT-COVERAGE-1`），并把 `extension.ts` 的 `onDidChangeConfiguration('memora.mounts')` 分支抽到 `host/mountsConfigChange.ts`、补行为单测与源码锚定接线守卫（`mountsConfigChange.test.ts`，3 例），`MCP-MOUNT-COVERAGE-1` 闭合。**对消费者**：仅文案与测试，无行为变化。
 
 - **MCP 设置页只保留连接与审批，挂载归属移交「角色权限」页（S1b）**：MCP 页不再展示「哪个角色能用」，新增「管理角色挂载」跳转；空态文案改为指向 Settings → Role permissions 并说明未挂载工具不进模型工具列表。写口侧 `host/mounts.ts` 新增 `upsertMounts`（一次写盘批量记录级合并）、`removeMounts`（按主键删除并返回实际删除数）、`writeRoleSkillMounts`（替换某角色显式技能集，空集写 `NO_SKILL_MOUNT_REF`）；`mcpServerOps` 新增 `onServerAdded` 回调（新增 / 导入 server 成功后触发进池弹窗，编辑既有 server 不触发）。
 
