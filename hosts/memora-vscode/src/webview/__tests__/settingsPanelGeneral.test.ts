@@ -1,15 +1,17 @@
 /**
- * settingsPanel 常规页消息链路测试（活动指标 + 复制诊断）
+ * settingsPanel 常规页消息链路测试（活动指标 + 复制诊断 + 面板内跨 tab 导航）
  *
  * 覆盖被测不变量（对齐 settingsPanelArchiveMode 的「消息分支 → 唯一写入 → 回推」形态）：
  *   ① 活动指标写既有 `memora.showMetrics`（Global），写入后回推配置真值；
  *   ② 复制诊断是动作型 kind：在 config.update 之前分流，只执行现有命令，
  *      不写幽灵配置键、不弹「保存失败」误导提示；
- *   ③ 回推值取自配置读口而非写入意图——受管设置上写入失败时 UI 复位到盘上真值。
+ *   ③ 回推值取自配置读口而非写入意图——受管设置上写入失败时 UI 复位到盘上真值；
+ *   ④ 面板内 `open_settings_tab` 走既有 `memora.openSettings` 命令并透传 tab 与 addProvider。
  *
  * ⚠ 变异验证靶标：把 copyDiagnostics 分流移到 writeSetting 之后 → 本文件
  * 「不写配置」用例真红（幽灵键 + 错误 toast）；删掉 pushGeneralStatus 的
- * showMetrics 回推 → 「回推」用例真红。
+ * showMetrics 回推 → 「回推」用例真红；删掉 open_settings_tab 分支 →
+ * 「跨 tab 导航」两条用例真红（真机「点了没反应」的回归守卫）。
  */
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -128,5 +130,21 @@ describe('settingsPanel 常规页消息路由', () => {
       posted.filter((m) => m.type === 'general_setting' && m.kind === 'showMetrics'),
     ).toMatchObject([{ value: false }]);
     expect(posted.some((m) => m.type === 'notice' && m.level === 'error')).toBe(true);
+  });
+});
+
+describe('settingsPanel 面板内跨 tab 导航', () => {
+  it('MCP 页「管理角色挂载」→ 复用 memora.openSettings 切到角色权限页', async () => {
+    const { provider, posted } = setup();
+    await send(provider, { type: 'open_settings_tab', tab: 'permissions' });
+    expect(executeCommand).toHaveBeenCalledWith('memora.openSettings', 'permissions', undefined);
+    expect(vscodeConfigMock.cfgUpdate).not.toHaveBeenCalled();
+    expect(posted.filter((m) => m.type === 'notice')).toEqual([]);
+  });
+
+  it('addProvider 标记沿同一导航链透传，不另造第二条路径', async () => {
+    const { provider } = setup();
+    await send(provider, { type: 'open_settings_tab', tab: 'config', addProvider: true });
+    expect(executeCommand).toHaveBeenCalledWith('memora.openSettings', 'config', true);
   });
 });

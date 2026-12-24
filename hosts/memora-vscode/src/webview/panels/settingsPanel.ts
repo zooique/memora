@@ -816,6 +816,15 @@ export class MemoraSettingsPanel {
       void vscode.commands.executeCommand('workbench.action.openSettings', msg.key);
       return;
     }
+    // 面板内跨选项卡导航（MCP 页「Manage role mounts」→ 角色权限页；角色权限页 → MCP 页）：
+    // 与对话面板同走 `memora.openSettings` → `openSettingsAt` 唯一实现，不在 webview 另建
+    // 一套 tab 切换路径（否则宿主 `_pendingTab` 缓冲与可投时机全被绕过）。
+    // 2026-12-24 真机实测：此前仅对话面板消费 `open_settings_tab`，设置面板发出的消息被
+    // 静默丢弃，两页的导航按钮均「点了没反应」。
+    if (msg.type === 'open_settings_tab') {
+      void vscode.commands.executeCommand('memora.openSettings', msg.tab, msg.addProvider);
+      return;
+    }
     // 「恢复初始状态」：三个按钮 → 注入的处理器（extension 侧 modal + 清理 + reload），
     // 范围由消息的 `scope` 决定（缺省 config）；结果由执行面按同一 scope 回推。
     // 面板不自行实现清理逻辑（单一路径，与命令面板共用）。
