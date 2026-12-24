@@ -213,10 +213,14 @@ $s = ".trae\skills\real-device-test\scripts\win-ui.ps1"
 - 组合键白名单：`enter` / `esc` / `tab` / `up` / `down` / `f12` / `ctrl+shift+p` / `ctrl+v` / `ctrl+l` / `ctrl+w` / `ctrl+shift+i` / `alt+f4`。
 - 脚本只驱动输入与取像素，**不判通过**；判据仍按 `rules/generic/real-device-acceptance-rules.md` 走世界态。
 
-已知失败模式（本轮踩到两次，记载以免重犯）：
+已知失败模式（2026-12-22 / 12-24 两轮真机累计 6 条，记载以免重犯）：
 
 - **DevTools 抢焦点**：焦点还在 DevTools 窗口时发命令面板指令，指令会打进 DevTools 自己的命令面板（表现为「找不到任何命令」），主窗口毫无变化。
 - **DevTools 关闭连带**：`Developer: Reload Window` 会顺带关掉已开的 webview DevTools，重载后要重新打开再取数。
+- **合成 `Alt` 抢菜单栏**（2026-12-24）：置前时无条件发合成 `Alt`，会顺带把焦点送进 VS Code 菜单栏，之后的命令面板指令全部落空。`win-ui.ps1` 的 `Fg()` 已改为条件化直连 `SetForegroundWindow`；不要把 `alt` 当置前手段。
+- **webview 忽略合成 `Ctrl+V`**（2026-12-24）：剪贴板写入成功、输入框仍为空。面板内文本一律用 `-Action keys -Text` 逐键输入（真实按键事件），不要走 `ctrl+v`。
+- **`shift` 连按两次 = 中英切换**（2026-12-24）：切完输入法，后续逐键 `type` 的整段文本会变成拼音。注入前不要连按 `shift`。
+- **按钮坐标随面板宽度漂移**（2026-12-24）：同一逻辑按钮实测 1494/1571 → 1644/1705（面板宽度变化后）。`-X/-Y` 一律当帧截图现取再点。
 
 面板取数通道（优先用第一条，DevTools 只作补充）：
 
