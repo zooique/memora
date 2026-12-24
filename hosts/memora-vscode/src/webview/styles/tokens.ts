@@ -403,8 +403,12 @@ export const tokens = `
     --settings-col-w: calc(var(--dim-3xl) * 2);
 
     /* 对话正文列宽上限：与设置页内容列同值（一处改、两处跟）。
-       只在宽视口生效（chatStyles 的媒体查询消费），侧栏态不命中 ⇒ 布局不变。 */
+       由 --chat-col-inset 在容器层统一消费，不散落到子元素。 */
     --chat-col-w: var(--settings-col-w);
+    /* 对话内容列左右留白（CHAT-COL-1 单一真源）：宽视口按列宽居中，窄视口退回
+       --sp-5 常规内距；#messages 用 padding-inline、#inputBar/#writeConfirmCard 用
+       margin-inline，三者同为 body 直接子元素 ⇒ 解析出同一像素值、自然对齐。 */
+    --chat-col-inset: max(var(--sp-5, 12px), calc((100% - var(--chat-col-w)) / 2));
 
     /* === L1 基础令牌：动画/过渡时长刻度（全库唯一动画时长源，chatStyles 引用） === */
     --dur-fast: 120ms;        /* 快速过渡（hover / 瞬时反馈） */

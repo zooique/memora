@@ -163,37 +163,38 @@ describe('窄宽度兜底守卫（IMG-12）', () => {
     expect(empty).toEqual([]);
   });
 
-  it('内容列归属/宽度正交单一真源：全员共享居中封顶，仅撑满成员要 100%（CHAT-COL-1）', () => {
-    const src = readFileSync(join(STYLES_DIR, 'chatStyles.ts'), 'utf8').replace(
-      /\/\*[\s\S]*?\*\//g,
-      '',
+  it('内容列单一真源在容器层：#messages 定列、输入卡同边距、子元素零列宽补丁（CHAT-COL-1）', () => {
+    const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '');
+    const src = strip(readFileSync(join(STYLES_DIR, 'chatStyles.ts'), 'utf8'));
+    const tokens = strip(readFileSync(TOKENS_PATH, 'utf8'));
+    // 唯一列边距真源：由 --chat-col-w 推导，定义一次
+    expect(tokens.match(/--chat-col-inset\s*:/g)?.length).toBe(1);
+    expect(tokens).toContain(
+      '--chat-col-inset: max(var(--sp-5, 12px), calc((100% - var(--chat-col-w)) / 2))',
     );
-    const media = src.match(/@media\s*\(min-width:\s*900px\)\s*\{([\s\S]*?)\n  \}/);
-    expect(media).not.toBeNull();
-    const rules = [...(media?.[1] ?? '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
-      sel: (m[1] ?? '').replace(/\s+/g, ' ').trim(),
-      body: (m[2] ?? '').trim(),
-    }));
-    // 归属：含按文字显示的会话入口卡在内，全部成员共享一条居中 + 列宽封顶
-    const anchor = rules.find((r) => r.sel.includes('#messages > :not(.empty-state),'));
-    expect(anchor?.sel).toContain('#inputBar');
-    expect(anchor?.sel).toContain('#writeConfirmCard');
-    expect(anchor?.body).toContain('max-width: min(100%, var(--chat-col-w))');
-    expect(anchor?.body).toContain('margin-left: auto');
-    expect(anchor?.body).toContain('margin-right: auto');
-    expect(anchor?.body).not.toContain('width: 100%');
-    // 宽度行为：只有撑满型成员显式要 100%，不重复定义居中或封顶
-    const full = rules.find((r) => r.sel.includes(':not(.dispatch-session-card)'));
-    expect(full?.sel).toContain('#inputBar');
-    expect(full?.sel).toContain('#writeConfirmCard');
-    expect(full?.body).toBe('width: 100%;');
-    // 全文件列宽令牌与居中声明各只出现一次；入口卡本体不自带第二份列宽真源
-    expect(src.match(/var\(--chat-col-w\)/g)?.length).toBe(1);
-    expect((media?.[1] ?? '').match(/margin-left:\s*auto/g)?.length).toBe(1);
+    // 容器层消费：#messages 用 padding-inline 收出内容列
+    const msgStart = src.indexOf('#messages {');
+    expect(src.slice(msgStart, src.indexOf('}', msgStart))).toContain(
+      'padding: var(--sp-5, 12px) var(--chat-col-inset)',
+    );
+    // 输入卡与同盒替身共享同一 --chat-col-inset，不另设列宽或居中
+    const barStart = src.indexOf('#inputBar,\n  #writeConfirmCard {');
+    expect(barStart).toBeGreaterThan(-1);
+    expect(src.slice(barStart, src.indexOf('}', barStart))).toContain(
+      'margin-inline: var(--chat-col-inset);',
+    );
+    expect(src.match(/var\(--chat-col-inset\)/g)?.length).toBe(2);
+    // 剪枝判据：不再有媒体查询断点、:not() 排除、子元素列宽令牌或居中声明
+    expect(src).not.toContain('@media (min-width: 900px)');
+    expect(src).not.toContain(':not(.empty-state)');
+    expect(src).not.toContain('var(--chat-col-w)');
+    expect(src.slice(msgStart, src.indexOf('}', msgStart))).not.toContain('margin-left: auto');
+    expect(src.slice(barStart, src.indexOf('}', barStart))).not.toContain('margin-left: auto');
+    // 会话入口卡按文字自然显示、左右零 margin，左缘与助手气泡一致
     const cardStart = src.indexOf('.dispatch-session-card {');
     const cardRule = src.slice(cardStart, src.indexOf('}', cardStart));
     expect(cardRule).toContain('width: fit-content');
-    expect(cardRule).toContain('max-width: 100%');
-    expect(cardRule).not.toContain('var(--chat-col-w)');
+    expect(cardRule).toContain('margin: var(--sp-2, 6px) 0');
+    expect(cardRule).not.toContain('chat-col-');
   });
 });

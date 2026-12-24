@@ -39,34 +39,25 @@ export const chatStyles = `
    * 消息区：全量铺开；z-index 设为 1（底层），输入区 z-index:20（上层承载浮层）——
    * 消除模型下拉菜单展开时「挤压对话区」的错觉：菜单是覆盖而非挤入布局。 */
   #messages {
-    flex: 1; overflow-y: auto; padding: var(--sp-5, 12px); box-sizing: border-box;
+    flex: 1; overflow-y: auto;
+    padding: var(--sp-5, 12px) var(--chat-col-inset); box-sizing: border-box;
     /* 滚动链隔离（主流 agent chat 容器惯例）：消息区滚到边界时，
        不把滚轮事件继续泄漏给外层/相邻滚动容器（如输入框），避免"滚不上去"的串扰感 */
     overscroll-behavior: contain;
     display: flex; flex-direction: column; gap: var(--sp-4, 10px);
     position: relative; z-index: var(--z-base);
   }
-  /* 宽视口下内容列形态（CHAT-COL-1）：位置归属与宽度行为正交，各只有一条真源。
-     · 归属（下面第一条）：全部内容列成员——所有非空态消息区直接子元素、输入卡、
-       「同盒替身」确认卡——共享同一居中与列宽封顶；空态卡片自带 320 上限不参与，
-       否则会被放大反而变空。侧栏常态 <900px 不命中 ⇒ 该形态逐字不变。
-     · 宽度（下面第二条）：只有撑满型成员要 width:100%；会话入口卡自带 fit-content
-       按标题自然显示，但仍走第一条的居中与封顶，不与内容列错位。
-     真机教训（2026-12-24）：此前把入口卡从 width:100% 组排除时连居中一起排掉，
-     卡片贴左缘；修法不是在卡片上另写 margin:auto（第二真源），而是把归属从宽度中拆出。 */
-  @media (min-width: 900px) {
-    #messages > :not(.empty-state),
-    #inputBar,
-    #writeConfirmCard {
-      max-width: min(100%, var(--chat-col-w));
-      margin-left: auto;
-      margin-right: auto;
-    }
-    #messages > :not(.empty-state):not(.dispatch-session-card),
-    #inputBar,
-    #writeConfirmCard {
-      width: 100%;
-    }
+  /* 内容列对齐（CHAT-COL-1）：列宽由容器层一处定义，子元素只自然继承，
+     不再逐元素声明 max-width / margin:auto / :not() 排除。
+     #messages 用 padding-inline 收出内容列（滚动条仍贴视口右缘），
+     #inputBar 与「同盒替身」#writeConfirmCard 用同一 --chat-col-inset 做 margin-inline，
+     三者同为 body 直接子元素 ⇒ 左缘与宽度逐像素一致。
+     会话入口卡自带 fit-content、左右零 margin ⇒ 与助手气泡同左缘、按标题自然伸缩。
+     剪枝教训（2026-12-24）：此前把列宽挂在子元素上，为兼顾按文字显示的卡片连打
+     三次补丁（宽度 → 居中 → 正交两条规则），根因是归属层放错，不是漏了一条规则。 */
+  #inputBar,
+  #writeConfirmCard {
+    margin-inline: var(--chat-col-inset);
   }
   /* 一键到底按钮（对齐 TRAE App「上滚后回到底部」）：
    * 用户上滚离开底部时浮现于消息区右下角，点击回到底部后隐藏。
@@ -3707,10 +3698,10 @@ export const chatStyles = `
      sp-2/sp-4 档撑大点击区，不新造刻度、不触碰消息气泡样式。 */
   .dispatch-session-card {
     display: flex; align-items: center; gap: var(--sp-2, 6px);
-    /* 按文字自然显示，不进 CHAT-COL-1 的撑满组（其 ID 特异性会压过本规则）；
-       列归属与宽视口封顶由 CHAT-COL-1 统一提供，此处 100% 仅作窄视口兜底。 */
+    /* 按文字自然显示，左缘沿用 CHAT-COL-1 容器列左缘（与助手气泡一致），
+       不自带列宽或居中声明；max-width 100% 仅防长标题越出内容列。 */
     width: fit-content; max-width: 100%;
-    margin: var(--sp-2, 6px) var(--sp-3, 8px);
+    margin: var(--sp-2, 6px) 0;
     padding: var(--sp-2, 6px) var(--sp-4, 10px);
     border: var(--line-solid);
     border-radius: var(--radius, 6px);
