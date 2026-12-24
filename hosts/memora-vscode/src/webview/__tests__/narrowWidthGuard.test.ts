@@ -163,28 +163,37 @@ describe('窄宽度兜底守卫（IMG-12）', () => {
     expect(empty).toEqual([]);
   });
 
-  it('内容列单一宽度源：撑满成员共享列宽，会话入口卡按文字自然显示（CHAT-COL-1）', () => {
+  it('内容列归属/宽度正交单一真源：全员共享居中封顶，仅撑满成员要 100%（CHAT-COL-1）', () => {
     const src = readFileSync(join(STYLES_DIR, 'chatStyles.ts'), 'utf8').replace(
       /\/\*[\s\S]*?\*\//g,
       '',
     );
     const media = src.match(/@media\s*\(min-width:\s*900px\)\s*\{([\s\S]*?)\n  \}/);
     expect(media).not.toBeNull();
-    const block = media?.[1] ?? '';
-    for (const sel of [
-      '#messages > :not(.empty-state):not(.dispatch-session-card)',
-      '#inputBar',
-      '#writeConfirmCard',
-    ]) {
-      expect(block).toContain(sel);
-    }
-    expect(block).toContain('width: 100%');
-    expect(block.match(/max-width:\s*var\(--chat-col-w\)/g)?.length).toBe(1);
-    expect(src.match(/max-width:\s*var\(--chat-col-w\)/g)?.length).toBe(1);
-    // 会话入口卡本体自带 fit-content + 同一列宽封顶与视口兜底，不被 width:100% 拉成整条
+    const rules = [...(media?.[1] ?? '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+      sel: (m[1] ?? '').replace(/\s+/g, ' ').trim(),
+      body: (m[2] ?? '').trim(),
+    }));
+    // 归属：含按文字显示的会话入口卡在内，全部成员共享一条居中 + 列宽封顶
+    const anchor = rules.find((r) => r.sel.includes('#messages > :not(.empty-state),'));
+    expect(anchor?.sel).toContain('#inputBar');
+    expect(anchor?.sel).toContain('#writeConfirmCard');
+    expect(anchor?.body).toContain('max-width: min(100%, var(--chat-col-w))');
+    expect(anchor?.body).toContain('margin-left: auto');
+    expect(anchor?.body).toContain('margin-right: auto');
+    expect(anchor?.body).not.toContain('width: 100%');
+    // 宽度行为：只有撑满型成员显式要 100%，不重复定义居中或封顶
+    const full = rules.find((r) => r.sel.includes(':not(.dispatch-session-card)'));
+    expect(full?.sel).toContain('#inputBar');
+    expect(full?.sel).toContain('#writeConfirmCard');
+    expect(full?.body).toBe('width: 100%;');
+    // 全文件列宽令牌与居中声明各只出现一次；入口卡本体不自带第二份列宽真源
+    expect(src.match(/var\(--chat-col-w\)/g)?.length).toBe(1);
+    expect((media?.[1] ?? '').match(/margin-left:\s*auto/g)?.length).toBe(1);
     const cardStart = src.indexOf('.dispatch-session-card {');
     const cardRule = src.slice(cardStart, src.indexOf('}', cardStart));
     expect(cardRule).toContain('width: fit-content');
-    expect(cardRule).toContain('max-width: min(100%, var(--chat-col-w))');
+    expect(cardRule).toContain('max-width: 100%');
+    expect(cardRule).not.toContain('var(--chat-col-w)');
   });
 });
