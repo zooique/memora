@@ -21,7 +21,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('list', 'find', 'focus', 'palette', 'run', 'keys', 'paste', 'click', 'shot', 'wait')]
+  [ValidateSet('list', 'find', 'focus', 'palette', 'run', 'keys', 'paste', 'type', 'click', 'shot', 'wait')]
   [string]$Action,
   [string]$TitleLike = '',
   [string]$Text = '',
@@ -91,18 +91,23 @@ public class WinUi {
   public static bool Fg(long h) {
     IntPtr p = new IntPtr(h);
     ShowWindow(p, 9);
-    // Windows foreground lock rejects SetForegroundWindow from a background
-    // process. A synthetic Alt press unlocks it; AttachThreadInput covers the
-    // case where another app keeps the foreground thread.
-    keybd_event(0x12, 0, 0, UIntPtr.Zero);
-    keybd_event(0x12, 0, 2, UIntPtr.Zero);
     uint fgPid; uint fgTid = GetWindowThreadProcessId(GetForegroundWindow(), out fgPid);
     uint curTid = GetCurrentThreadId();
     bool attached = fgTid != 0 && fgTid != curTid && AttachThreadInput(curTid, fgTid, true);
     BringWindowToTop(p);
     SetForegroundWindow(p);
     if (attached) { AttachThreadInput(curTid, fgTid, false); }
-    System.Threading.Thread.Sleep(350);
+    System.Threading.Thread.Sleep(260);
+    if (GetForegroundWindow().ToInt64() == h) { return true; }
+    // Fallback only: unlock the foreground lock with a synthetic Alt tap, then retry.
+    // 2026-12-24 实测：无条件的 Alt 点击会让 VS Code 菜单栏取得焦点，随后 Enter
+    // 变成「打开文件菜单」而不是确认当前控件（面板自检的 quick input 就这样被吞掉两次）。
+    // 故只在直连失败时才动 Alt。
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(140);
+    SetForegroundWindow(p);
+    System.Threading.Thread.Sleep(260);
     return GetForegroundWindow().ToInt64() == h;
   }
 
@@ -128,6 +133,32 @@ public class WinUi {
   }
 
   public static void Paste() { Chord(new byte[] { 0x11, 0x56 }); }
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern short VkKeyScanW(char ch);
+
+  // 逐字符敲键：Chromium webview 会忽略合成 Ctrl+V（无 trusted 事件 ⇒ 不触发 paste），
+  // 而 keydown 是认的。2026-12-24 实测：面板输入框 Set-Clipboard + Ctrl+V 三次全空，
+  // 改逐键 type 后一次成功。只支持 VkKeyScanW 能映射的字符（ASCII 面），中文请走别的通道。
+  public static int TypeText(string s) {
+    int typed = 0;
+    foreach (char c in s) {
+      if (c == '\n') { Press(0x0D); typed++; continue; }
+      short v = VkKeyScanW(c);
+      if (v == -1) { continue; }
+      byte vk = (byte)(v & 0xFF);
+      byte mods = (byte)((v >> 8) & 0xFF);
+      if ((mods & 6) != 0) { continue; } // ctrl / alt 组合不在本通道范围
+      bool shift = (mods & 1) != 0;
+      if (shift) { keybd_event(0x10, 0, 0, UIntPtr.Zero); }
+      keybd_event(vk, 0, 0, UIntPtr.Zero);
+      System.Threading.Thread.Sleep(18);
+      keybd_event(vk, 0, 2, UIntPtr.Zero);
+      if (shift) { keybd_event(0x10, 0, 2, UIntPtr.Zero); }
+      typed++;
+      System.Threading.Thread.Sleep(14);
+    }
+    return typed;
+  }
 }
 "@
 
@@ -181,6 +212,10 @@ $comboMap = @{
   'ctrl+w'      = @(0x11, 0x57)
   'ctrl+shift+i' = @(0x11, 0x10, 0x49)
   'alt+f4'      = @(0x12, 0x73)
+  'win+space'   = @(0x5B, 0x20)
+  'shift'       = @(0x10)
+  'ctrl+a'      = @(0x11, 0x41)
+  'backspace'   = @(0x08)
 }
 
 switch ($Action) {
@@ -221,6 +256,13 @@ switch ($Action) {
     [WinUi]::Click($X, $Y)
     if ($WaitMs -gt 0) { Start-Sleep -Milliseconds $WaitMs }
     "clicked=$X,$Y"
+  }
+  'type' {
+    if (-not $Text) { throw 'need -Text' }
+    if ($Hwnd -gt 0 -or $TitleLike) { [void](Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike) }
+    $n = [WinUi]::TypeText($Text)
+    if ($WaitMs -gt 0) { Start-Sleep -Milliseconds $WaitMs }
+    "typed chars=$n of $($Text.Length) - verify with -Action shot"
   }
   'palette' {
     $h = Ensure-Fg -HwndArg $Hwnd -TitleLike $TitleLike
