@@ -2224,8 +2224,15 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
 
   /**
    * 关闭 Agent，释放存储连接等资源
+   *
+   * @param options.timeoutMs 后台摘要/命名/归档的收口等待上限（毫秒，缺省
+   *   `AGENT_CONSTANTS.SHUTDOWN_ARCHIVE_TIMEOUT_MS`）。超时后不再阻塞关闭，同时关闭
+   *   `RoundSummaryGenerator` / `SessionNamer` 的迟到写入入口——迟到的 LLM 结果直接丢弃，
+   *   不碰已关闭或即将关闭的共享存储（DSK-019）。
    */
-  async close(): Promise<void> {
+  async close(options: { timeoutMs?: number } = {}): Promise<void> {
+    const timeoutMs = Math.max(0, options.timeoutMs ?? AGENT_CONSTANTS.SHUTDOWN_ARCHIVE_TIMEOUT_MS);
+    const deadline = Date.now() + timeoutMs;
     // 清理 chat 锁管理器（递增 token 使进行中 chat() 的 finally 跳过清理，close 已接管）
     this.internals.chatLockManager?.dispose();
     this.internals.chatLockManager = null;
@@ -2239,9 +2246,7 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
     const backgroundTasks = this.internals.backgroundTasks;
     if (backgroundTasks) {
       try {
-        const awaited = await backgroundTasks.awaitPending(
-          AGENT_CONSTANTS.SHUTDOWN_ARCHIVE_TIMEOUT_MS,
-        );
+        const awaited = await backgroundTasks.awaitPending(timeoutMs);
         // 超时后丢弃**未启动**的排队任务（只清队列，不中断在途）——防关后从队列启动新任务写已关 storage
         const discarded = backgroundTasks.cancelPending();
         if (awaited > 0) {
@@ -2254,6 +2259,10 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
         logger.warn({ err: toError(err) }, 'close: 后台任务等待失败');
       }
     }
+    // 等待窗口结束即封住后台 LLM 任务的迟到写入：摘要/命名在 await LLM 返回后才写存储，
+    // 超时放行关闭后 storage 会被宿主关掉；此处关闭写入口，迟到结果直接丢弃（DSK-019）。
+    this.internals.roundSummaryGenerator?.close();
+    this.internals.sessionNamer?.close();
     // 后台「命令」任务实例终态收割——与上方 BackgroundTaskScheduler 是同名异物：
     // 上方等的是归档/打分/命名类内存副作用，此处杀的是注册表（BackgroundTaskRegistry）持有的 shell 子进程。
     // turn 终态刻意脱管不杀（跨轮存活），但注册表按 Agent 实例隔离，实例销毁后任务
@@ -2294,7 +2303,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
     // 顺序敏感：先等后台归档完成再移除监听器，否则 await 期间归档 reject 的 emit 变 no-op、事件丢失
     if (this.history) {
       try {
-        await this.history.awaitPendingArchives(AGENT_CONSTANTS.SHUTDOWN_ARCHIVE_TIMEOUT_MS);
+        // 与后台任务共用同一个 close 截止时间，避免两个 5s 等待叠成 10s
+        await this.history.awaitPendingArchives(Math.max(0, deadline - Date.now()));
       } catch (err) {
         logger.warn({ err: toError(err) }, 'close: awaitPendingArchives 失败');
       }

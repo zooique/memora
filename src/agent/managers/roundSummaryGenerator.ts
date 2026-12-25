@@ -121,10 +121,12 @@ ${SUMMARY_JSON_CONTRACT}`;
  * LlmProvider 生成摘要 + IMemoryStorage 持久化。
  */
 export class RoundSummaryGenerator {
-  /** 当前使用的 Provider（后台优先，降级到默认） */
+  /** 后台 Provider（后台优先，降级默认）依赖的当前 Provider */
   private provider: LlmProvider;
   /** 构造时的默认 Provider（backgroundProvider 为 null 时回退使用） */
   private readonly defaultProvider: LlmProvider;
+  /** 关闭标记：Agent.close 收口后置 true，迟到的 LLM 结果不得再写存储（DSK-019） */
+  private closed = false;
 
   constructor(
     provider: LlmProvider,
@@ -137,6 +139,15 @@ export class RoundSummaryGenerator {
   /** 注入后台 Provider（Agent.setBackgroundProvider 调用）；null 表示回退到默认 Provider */
   setBackgroundProvider(provider: LlmProvider | null): void {
     this.provider = provider ?? this.defaultProvider;
+  }
+
+  /**
+   * 关闭写入口（Agent.close 等待超时后调用，DSK-019）。
+   * 生成器是单次 Agent 生命周期组件，关闭后不可复用；在途 LLM 调用返回后直接丢弃，
+   * 不再 upsert 共享存储，避免撞上宿主已关闭的存储连接。
+   */
+  close(): void {
+    this.closed = true;
   }
 
   /** 记忆写入回调（memoryAdded 事件出口）：摘要即记忆，新摘要写入后通知宿主「已沉淀」。
@@ -168,6 +179,10 @@ export class RoundSummaryGenerator {
     focus?: string,
   ): Promise<void> {
     try {
+      if (this.closed) {
+        logger.debug({ roundId, sessionName }, '轮次摘要丢弃：Agent 已关闭');
+        return;
+      }
       // ── 前置精确去重（P1-5a）：原料全等 ⇒ 摘要无增量，不调 LLM 直接跳过 ──
       // 判据取原文全文 + 字符串全等（确定性），仅铁重复时跳过；近似重复留给下游 supersedeSimilar。
       // 存量条目无 materialFingerprint（不参与匹配），只拦新增重复。
@@ -186,6 +201,10 @@ export class RoundSummaryGenerator {
       ];
 
       const raw = await accumulateStream(this.provider, messages, { temperature: LLM_TEMPERATURE });
+      if (this.closed) {
+        logger.debug({ roundId, sessionName }, '轮次摘要丢弃：关闭收口期间 LLM 才返回');
+        return;
+      }
       const result = parseLlmJson<{ summary: string | null; type: string }>(raw);
 
       if (!result) {
@@ -239,6 +258,10 @@ export class RoundSummaryGenerator {
       this.supersedeSimilar(memory, this.getSessionCandidates(memory));
       logger.debug({ memoryId, summaryType, sessionName, roundId }, '轮次摘要已生成');
     } catch (err) {
+      if (this.closed) {
+        logger.debug({ err, roundId }, '轮次摘要丢弃：关闭收口期间 LLM 调用失败');
+        return;
+      }
       logger.warn({ err, roundId }, '轮次摘要生成失败');
     }
   }

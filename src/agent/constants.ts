@@ -25,7 +25,11 @@ export const AGENT_CONSTANTS = {
    */
   CHAT_LOCK_TIMEOUT_MS: 180_000,
 
-  /** close() 关闭时等待归档完成的超时（毫秒）。 */
+  /**
+   * close() 关闭时等待后台摘要/命名/归档完成的默认超时（毫秒）。
+   * 可由 `Agent.close({ timeoutMs })` 覆盖；超时后未完成的摘要/命名迟到结果会被直接丢弃，
+   * 不再写共享存储（DSK-019）。
+   */
   SHUTDOWN_ARCHIVE_TIMEOUT_MS: 5_000,
 
   /** chat() 输入最大长度（字节）。128KB。 */

@@ -289,4 +289,65 @@ describe('RoundSummaryGenerator', () => {
   it('materialFingerprint 分隔符防拼接歧义：("ab","c") 与 ("a","bc") 指纹不同', () => {
     expect(materialFingerprint('ab', 'c')).not.toBe(materialFingerprint('a', 'bc'));
   });
+
+  it('DSK-019：close() 后迟到的 LLM 结果不再写存储', async () => {
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const provider = {
+      name: 'slow-provider',
+      chat: async function* () {
+        markStarted();
+        await gate;
+        yield { content: JSON.stringify({ summary: '迟到的摘要', type: 'fact' }) };
+      },
+    } as unknown as LlmProvider;
+    const gen = new RoundSummaryGenerator(provider, storage);
+    let added = 0;
+    gen.setOnMemoryAdded(() => {
+      added += 1;
+    });
+
+    const pending = gen.generate('关闭前的输入', '关闭前的回复', 'round-close', 'session-a');
+    await started;
+    gen.close();
+    release();
+    await pending;
+
+    expect(storage.getBySource(SOURCE_LABELS.ROUND_SUMMARY)).toHaveLength(0);
+    expect(added).toBe(0);
+  });
+
+  it('DSK-019：close() 后迟到的 LLM 异常也不写存储、不抛错', async () => {
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let rejectCall!: (err: Error) => void;
+    const gate = new Promise<void>((_resolve, reject) => {
+      rejectCall = reject;
+    });
+    const provider = {
+      name: 'slow-provider',
+      chat: async function* () {
+        markStarted();
+        await gate;
+        yield { content: '{}' };
+      },
+    } as unknown as LlmProvider;
+    const gen = new RoundSummaryGenerator(provider, storage);
+
+    const pending = gen.generate('关闭前的输入', '关闭前的回复', 'round-close-err', 'session-a');
+    await started;
+    gen.close();
+    rejectCall(new Error('连接已关闭'));
+    await expect(pending).resolves.toBeUndefined();
+
+    expect(storage.getBySource(SOURCE_LABELS.ROUND_SUMMARY)).toHaveLength(0);
+  });
 });

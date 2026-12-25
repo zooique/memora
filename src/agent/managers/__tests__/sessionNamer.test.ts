@@ -227,6 +227,43 @@ describe('SessionNamer · ensureSessionTitle 主流程', () => {
     const meta = sessionStore.getMeta('2026-07-03-main');
     expect(meta?.autoName?.length).toBeLessThanOrEqual(30);
   });
+
+  it('DSK-019：close() 后迟到的标题不再写入元数据、不触发回调', async () => {
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slowProvider = {
+      name: 'slow-provider',
+      chat: async function* () {
+        markStarted();
+        await gate;
+        yield { content: '{"title": "迟到的标题"}' };
+      },
+    } as unknown as LlmProvider;
+    const localStore = new MockSessionStore();
+    let titleUpdates = 0;
+    const slowNamer = new SessionNamer({
+      getProvider: () => slowProvider,
+      sessionStore: localStore,
+      onTitleUpdated: () => {
+        titleUpdates += 1;
+      },
+    });
+
+    const pending = slowNamer.ensureSessionTitle('2026-07-03', 'main', '关闭前命名');
+    await started;
+    slowNamer.close();
+    release();
+    await pending;
+
+    expect(localStore.getMeta('2026-07-03-main')).toBeUndefined();
+    expect(titleUpdates).toBe(0);
+  });
 });
 
 describe('SessionNamer · 降级策略', () => {

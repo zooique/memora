@@ -32,6 +32,7 @@ import { todayDate } from '@/utils/time.js';
 import { AGENT_EVENTS } from '@/utils/eventEmitter.js';
 import { logger } from '@/logging/logger.js';
 import { AgentLoop } from '@/agent/loop.js';
+import { BackgroundTaskScheduler } from '@/utils/backgroundTask.js';
 
 // ═══════════════════════════════════════════════════════════════
 // Mock LLM Provider（模拟 LLM 响应，不依赖真实 API）
@@ -3973,5 +3974,68 @@ describe('Agent · imageReadPort 转发（read_image 暴露面）', () => {
 
     expect(surface.resolveActiveTools().map((t) => t.name)).not.toContain('read_image');
     expect(surface.readImageUnavailableReason()).toBe('host-no-port');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// 测试：close 收口（DSK-019）
+// ═══════════════════════════════════════════════════════════════
+
+describe('Agent · close 收口（DSK-019）', () => {
+  let tmpProject: string;
+  let tmpConfig: string;
+  let tmpData: string;
+  let agent: Agent | null = null;
+
+  beforeEach(() => {
+    tmpData = mkdtempSync(join(tmpdir(), 'memora-close-data-'));
+    tmpProject = mkdtempSync(join(tmpdir(), 'memora-close-proj-'));
+    tmpConfig = mkdtempSync(join(tmpdir(), 'memora-close-cfg-'));
+    seedProject(tmpProject, tmpConfig, tmpData);
+  });
+
+  afterEach(async () => {
+    if (agent) {
+      await agent.close();
+      agent = null;
+    }
+    rmSync(tmpProject, { recursive: true, force: true });
+    rmSync(tmpConfig, { recursive: true, force: true });
+    rmSync(tmpData, { recursive: true, force: true });
+  });
+
+  it('close({timeoutMs}) 超时后关闭摘要/命名写入口，不让迟到任务写已关存储', async () => {
+    agent = makeAgent(tmpProject, tmpConfig, tmpData);
+    await agent.init();
+
+    const internals = (
+      agent as unknown as {
+        internals: {
+          backgroundTasks: unknown;
+          roundSummaryGenerator: unknown;
+          sessionNamer: unknown;
+        };
+      }
+    ).internals;
+    const scheduler = new BackgroundTaskScheduler();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    scheduler.schedule('slow-background', () => gate);
+    const summaryClose = vi.fn();
+    const namerClose = vi.fn();
+    internals.backgroundTasks = scheduler;
+    internals.roundSummaryGenerator = { close: summaryClose };
+    internals.sessionNamer = { close: namerClose };
+
+    const startedAt = Date.now();
+    await agent.close({ timeoutMs: 10 });
+    release();
+
+    expect(summaryClose).toHaveBeenCalledTimes(1);
+    expect(namerClose).toHaveBeenCalledTimes(1);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    agent = null;
   });
 });

@@ -22,6 +22,8 @@ export class SessionNamer {
   private sessionStore: ISessionStore | undefined;
   /** 标题更新回调（可选，用于通知 Agent 发射事件） */
   private onTitleUpdated?: (sessionId: string, title: string) => void;
+  /** 关闭标记：Agent.close 收口后置 true，迟到的命名结果不得再写会话元数据（DSK-019） */
+  private closed = false;
 
   constructor(options: {
     /** 惰性获取当前 LLM Provider */
@@ -37,6 +39,14 @@ export class SessionNamer {
   }
 
   /**
+   * 关闭写入口（Agent.close 等待超时后调用，DSK-019）。
+   * 关闭后不再写 autoName/displayName，也不再触发 onTitleUpdated；在途 LLM 结果直接丢弃。
+   */
+  close(): void {
+    this.closed = true;
+  }
+
+  /**
    * 确保会话拥有 autoName（仅新建会话首次问答触发）。已有 autoName 则跳过（不覆盖）。
    *
    * 失败语义（2026-11-07 修正）：LLM 失败 / 无价值时**什么都不写**，只留一条 warn。
@@ -46,6 +56,10 @@ export class SessionNamer {
    * best-effort：不抛异常，由调用方 fire-and-forget。
    */
   async ensureSessionTitle(date: string, session: string, firstUserContent: string): Promise<void> {
+    if (this.closed) {
+      logger.debug({ date, session }, 'SessionNamer: Agent 已关闭，丢弃命名');
+      return;
+    }
     if (!this.sessionStore) {
       logger.debug({ hasSessionStore: false }, 'SessionNamer: 未注入 sessionStore，跳过命名');
       return;
@@ -68,7 +82,15 @@ export class SessionNamer {
     try {
       title = await this.generateTitle(firstUserContent);
     } catch (err) {
+      if (this.closed) {
+        logger.debug({ err, sessionId }, 'SessionNamer: Agent 已关闭，丢弃迟到的命名错误');
+        return;
+      }
       logger.warn({ err, sessionId }, 'SessionNamer: 标题生成失败，本轮不写，下一轮重试');
+    }
+    if (this.closed) {
+      logger.debug({ sessionId }, 'SessionNamer: Agent 已关闭，丢弃迟到的命名结果');
+      return;
     }
     if (!title) {
       logger.warn({ sessionId }, 'SessionNamer: 未取得有效标题，本轮不写，下一轮重试');
