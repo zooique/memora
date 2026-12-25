@@ -25,7 +25,9 @@
 - **BREAKING**：MCP 桥接工具不再「注册即暴露」——须由用户把对应 server 挂载到当前角色才可见（`docs/方案-MCP与全局技能归属治理-20261222.md` §5.1 / S1a）。`ToolExecutor.registerTool` 新增可选 `source: 'host' | 'mcp'`（缺省 `'host'`，既有宿主原生工具行为不变）；MCP 注册入口显式传 `'mcp'`，判定链按来源二分：`'mcp'` 未命中角色挂载展开集即对 LLM 不可见、执行闸同拒，`toolWhitelist === null` 不再构成对 MCP 的放行。新增 `AgentOptions.toolMounts` / `AgentOptions.skillMounts` 与 `resolveMounts(rolePack, mounts)`（宿主对账唯一解析点）、`ToolExecutor.explainToolSurface()` 诊断出口；`SkillManager` 新增挂载维度（只约束用户级技能，未启用时默认全挂 = 现状等价，技能侧无迁移）；`ToolExecutor.setToolMounts` / `SkillManager.setMountedSkills` 支持运行期更新；`RolePackManager.onRolePackActivated` 由单槽改为多监听订阅（同一激活态可挂多个监听者，单个抛错不影响其余）——宿主据此在切角色包后即时重算挂载面。**对消费者**：升级后既有 MCP server 的工具默认不可见，首次启动弹一次二选一（保持现状：挂到当前角色 / 我自己重新分配）。
 - **未暴露工具的执行闸回喂改为按挡下层精确归因**（`MCP-MOUNT-GAP-1` · 方案 §8.3 #3）：此前五轴收窄共用一段笼统原因；现经唯一判定链 `exposureBlockLayer` 取首个挡下层，非 `mount` 层复用 S0 同源原因，`mount` 层回喂可操作提示（指路「设置 → 角色权限」或输入区「本会话 MCP」，仅提示、不自动挂载、不新增事件 / 控件）。**对消费者**：只改模型可见的拒绝文案，`[ERR:TOOL:NOT_EXPOSED]` 前缀与 `blocked / not_exposed` 语义不变。
 
-## [Unreleased] · 宿主
+## [0.18.0] · 2026-12-25 · 宿主
+
+> **随包内核代次 = `10.0.0`**（同批先发；esbuild 内联 `dist`，宿主打包时内联当期内核）。**版本号判定：minor（0.x 线例外，见下）**——按 SEMVER-GATE 形态 2「合法输入语义反转」，MCP 工具由「注册即暴露」收紧为「须挂载到角色才可见」判 **major**；本版实发 **0.18.0（minor）**，与内核 `10.0.0`（major）同批，按 0.x 线惯例以 minor 承载不兼容变更。⚠️ **这是行为收紧，不是纯 bugfix**：已安装宿主升级后，既有 MCP server 的工具默认不再进入模型工具列表，未挂载时调用会被执行闸拒绝（`[ERR:TOOL:NOT_EXPOSED]`）；升级要做的 = 首次启动弹窗选「保持现状」（自动把有效存量 server 挂到当前角色，与升级前等价）或「我自己重新分配」，也可在设置 `memora.mounts` 或「角色权限」页逐角色授权；技能侧无迁移。**承担方与举证** = 已安装宿主用户（VS Code Marketplace / Open VSX 升级路径），有首次启动二选一迁移弹窗、`memora.mounts` 用户级可手编设置与本区 B 受众迁移说明兜底；台账 `**版本例外**` 行见 `MCP-MOUNT-HOST-1`。除 BREAKING 外，本区新增「角色权限」页 / 会话授权 / 三档数据清理 / 对话面板内容列单点收口等属新行为与新形态，既有命令 / 配置键 / 远程协议零删除。本区收 `vscode@0.17.0..HEAD` 区间内**用户/消费者可感知**的宿主改动：区间 77 笔（`git log vscode@0.17.0..HEAD --oneline`，2026-12-25 实测），触及 `hosts/` 32 笔，归并为下述 16 条；纯测试、纯注释、纯台账、纯门禁/CI、纯文档的提交一律不收。部分条目同时改内核，内核侧行为见 `10.0.0` 内核区。
 
 ### Added（宿主）
 

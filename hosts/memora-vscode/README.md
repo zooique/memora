@@ -10,7 +10,7 @@ Memora is a kernel-driven **VS Code AI assistant**: a thin shell that assembles 
 
 **Phone app**: [github.com/zooique/memora-mobile](https://github.com/zooique/memora-mobile) — the companion app for remote control (download the latest release)
 
-**Kernel**: built on the npm package [@zooique/memora](https://www.npmjs.com/package/@zooique/memora) `9.0.0` (the kernel generation bundled into this version, reconciled with every host release)
+**Kernel**: built on the npm package [@zooique/memora](https://www.npmjs.com/package/@zooique/memora) `10.0.0` (the kernel generation bundled into this version, reconciled with every host release)
 
 ---
 
