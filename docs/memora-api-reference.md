@@ -244,7 +244,7 @@ new Agent({
 |------|------|
 | `new Agent(opts)` | 构造函数（无副作用，不连接 LLM） |
 | `init()` → `Promise<ProjectContext>` | 初始化：建立存储、加载配置、组装组件。**项目在构造时钉死**（`AgentOptions.projectPath`）——换项目请新建一个 Agent 实例，单实例内不可改绑 |
-| `close()` → `Promise<void>` | 关闭：释放项目锁、关闭数据库 |
+| `close({ timeoutMs? })` → `Promise<void>` | 关闭：释放项目锁、关闭数据库；可选 `timeoutMs` 覆盖后台摘要/命名/归档等待上限（缺省 `AGENT_CONSTANTS.SHUTDOWN_ARCHIVE_TIMEOUT_MS`，超时后关闭迟到写入入口，不再写已关闭/将关闭的存储） |
 
 ### 2.3 Agent 只读访问器
 
