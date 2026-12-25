@@ -8,6 +8,12 @@
 >
 > 本文件 2026-10-19 起按 `CHLOG-TRIM-1` 精简：只记「改了什么 + 为什么 + 对消费者的影响」；逐批拍板过程、变异验证收据、台账叙事的 SSOT 在仓库台账 `tasks/待完成任务.md` 对应 ID 条目（npm 包不含），此处只留 ID 锚保交叉引用。
 
+## [Unreleased]
+
+### Added（内核）
+
+- **web_fetch 联网安全收口（`WEB-FETCH-SSRF-1`）**：① 默认 `FetchWebFetchProvider` 新增目标地址策略（`src/web-fetch/fetchAddressPolicy.ts`）：本机/私网/链路本地/保留/CGNAT/文档/组播等地址段一律拒绝，IP 字面量直接判定、域名解析到任一屏蔽地址即拒，重定向改为手动逐跳复核（最多 5 跳、整链共用 10s deadline），地址策略**始终生效**、不受确认开关影响；拒绝时 `safeFetch` 如实返回「不在允许抓取范围」而不回「请稍后重试/检查网络连接」。② `AgentOptions.confirmWebFetch`（缺省 `false`）与 `SecurityGuard.requestWebFetchConfirmation(url, description?)`（走既有 `confirmGate`，`tool='web_fetch'`、`source='builtin'`、`hasDiff=false`；guest 或开关开启时弹确认，未注入 handler fail-closed）；`web_fetch` 拒绝时返回 `[ERR:WEB_FETCH_DECLINE]` 并 emit `blocked / permission_denied`、不调用抓取器。**对消费者**：不设 `confirmWebFetch` 的宿主行为保持不变（仅多出始终生效的内网地址拦截，若原本故意抓本机/内网地址会被拒）；公开面仅增 `AgentOptions.confirmWebFetch` 与 `SecurityGuard` 的 `confirmWebFetch` / `requestWebFetchConfirmation` 三处成员，零删除、零导出变更。**已知边界**：出站前 DNS 预检与 `fetch` 内部解析之间的极小 DNS rebinding 窗口未完全封死（需要替换传输层才能根除），台账如实登记。
+
 ## [10.0.0] · 2026-12-24
 
 > **版本号判定：major**——依据（SEMVER-GATE 形态 2「合法输入语义反转」· B 类受众静默变化）：`9.0.0` 包内 MCP 桥接工具「注册即暴露」，同一份合法角色包 manifest 在 `10.0.0` 下变成「须把 server 挂载到该角色才对模型可见」。A 类受众（直接 import 的 TS 消费者）为纯增量（形态 4：新增 `resolveMounts` / `findDanglingMounts` / `NO_SKILL_MOUNT_REF` 导出，`registerTool` 第三参 `options.source` 可选），**B 成立即 major，即使 A 不成立**。区间（`v9.0.0..HEAD`）导出面零删。

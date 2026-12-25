@@ -5,6 +5,7 @@
  * 定时器必须外部持有 + finally 清理，否则残留定时器会拖住进程退出。
  */
 import type { FetchedPage, FetchOptions, IFetchProvider } from '@/web-fetch/types.js';
+import { FetchTargetRejectedError } from '@/web-fetch/fetchAddressPolicy.js';
 
 /** 网页抓取超时时间（毫秒） */
 const FETCH_TIMEOUT_MS = 30_000;
@@ -29,10 +30,15 @@ export async function safeFetch(
     // 抓取失败不抛异常，返回降级提示页；fetchFailed 单向标记 = 「这不是一次成功抓取」，
     // 供消费方（toolExecutor 登录墙判断）排除「失败被误报为登录墙」的谎报路径
     const message = err instanceof Error ? err.message : String(err);
+    // 地址策略拒绝不是网络故障：不要回「请稍后重试/检查网络连接」（重试多少次都过不了策略）
+    const content =
+      err instanceof FetchTargetRejectedError
+        ? `抓取失败：${message}。该地址不在允许抓取的范围内，请更换公开可访问的地址。`
+        : `抓取失败：${message}。请稍后重试，或检查网络连接。`;
     return {
       url,
       title: '网页抓取暂不可用',
-      content: `抓取失败：${message}。请稍后重试，或检查网络连接。`,
+      content,
       fetchFailed: true,
     };
   } finally {

@@ -727,6 +727,8 @@ export interface AgentOptions {
   confirmWrites?: boolean;
   /** 脚本/代码执行确认（独立于写入确认；true 时 run_code/run_project_script 执行前弹窗，默认 false 不弹窗） */
   confirmScripts?: boolean;
+  /** 联网抓取确认（独立于写入/脚本确认；true 时 web_fetch 抓取前弹窗，默认 false 不弹窗；地址策略始终生效） */
+  confirmWebFetch?: boolean;
   /** 外部注入的存储实例（不传则内部创建 InMemoryStorage） */
   storage?: IMemoryStorage;
   /** 外部注入的会话存储（round-based 唯一模式；未注入则消息仅内存保存） */
@@ -891,6 +893,7 @@ export type AgentConfig = Omit<
   | 'allowedPaths'
   | 'confirmWrites'
   | 'confirmScripts'
+  | 'confirmWebFetch'
   | 'enableContextSummary'
   | 'archiveMode'
   | 'autoStartGc'
@@ -904,6 +907,8 @@ export type AgentConfig = Omit<
   confirmWrites: boolean;
   /** 脚本/代码执行确认开关（AgentOptions.confirmScripts 的默认值解析结果） */
   confirmScripts: boolean;
+  /** 联网抓取确认开关（AgentOptions.confirmWebFetch 的默认值解析结果） */
+  confirmWebFetch: boolean;
   enableContextSummary: boolean;
   archiveMode: ArchiveMode;
   /** 是否自动启动周期 GC（AgentOptions.autoStartGc 的默认值解析结果，缺省 true） */

@@ -248,6 +248,7 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       // 禁止覆盖根判据保留，运行期经 `agent.security.setNoOverwriteRoots(paths)` 启用。
       confirmWrites: opts.confirmWrites ?? false,
       confirmScripts: opts.confirmScripts ?? false,
+      confirmWebFetch: opts.confirmWebFetch ?? false,
       storage: opts.storage,
       sessionStore: opts.sessionStore,
       roundStore: opts.roundStore,
@@ -456,6 +457,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
           // 禁止覆盖根初始值：装配期不再有配置入口（6.0.0 移除 AgentOptions.noOverwriteRoots），
           // 恒传空 = 初始不启用；需要时由消费者运行期调 `agent.security.setNoOverwriteRoots(...)`。
           [],
+          // 联网抓取确认（AgentOptions.confirmWebFetch 的默认值解析结果；追加在末位保持兼容）
+          this.#config.confirmWebFetch,
         ),
     });
 

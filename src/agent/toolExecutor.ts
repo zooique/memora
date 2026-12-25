@@ -2005,6 +2005,20 @@ export class ToolExecutor {
             ToolErrorCode.ARGUMENT_ERROR,
           );
         }
+        // 联网抓取确认（WEB-FETCH-SSRF-1）：独立于写入/脚本确认的第三类执行闸；
+        // 判据在 SecurityGuard（guest 或 confirmWebFetch，缺 handler fail-closed），宿主确认弹窗展示 URL；
+        // 地址策略是另一道独立闸（默认 provider 内），两者互不替代
+        const confirmed = await this.security.requestWebFetchConfirmation(
+          url,
+          `联网抓取网页：${url}`,
+        );
+        if (!confirmed) {
+          const declineText =
+            '[ERR:WEB_FETCH_DECLINE] 网页抓取未获执行许可（用户拒绝 / 未注入确认回调 fail-closed）。' +
+            '未执行抓取；如确需抓取，请用户确认后再试。';
+          emitOutcome?.(blockedOutcome('permission_denied', declineText));
+          return declineText;
+        }
         const maxChars = Math.min(
           // limit 默认值与钳制上限同源（builtinTools WEB_FETCH_TOOL schema 文案，SSOT 收敛）
           Number.parseInt(strArg('limit', String(WEB_FETCH_CONTENT_DEFAULT_LEN)), 10) ||

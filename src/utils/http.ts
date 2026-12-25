@@ -22,6 +22,8 @@ export async function fetchWithDeadline(
   timeoutMs: number,
   userAgent?: string,
   signal?: AbortSignal,
+  /** 重定向策略；默认 follow。默认抓取器传 manual 自行逐跳复核目标地址（WEB-FETCH-SSRF-1） */
+  redirect: 'follow' | 'error' | 'manual' = 'follow',
 ): Promise<FetchDeadline> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -38,6 +40,7 @@ export async function fetchWithDeadline(
     const response = await resolveHostFetch()(url, {
       headers: userAgent ? { 'User-Agent': userAgent } : undefined,
       signal: controller.signal,
+      redirect,
     });
     return { response, dispose };
   } catch (err) {

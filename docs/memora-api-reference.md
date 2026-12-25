@@ -201,6 +201,7 @@ new Agent({
 | `maxContextTokens` | `number` | ❌ | 上下文窗口上限（缺省 = 内核 `AGENT_CONSTANTS.DEFAULT_MAX_CONTEXT_TOKENS`，数字以该常量为真源，此处不落账） |
 | `maxTokens` | `number` | ❌ | per-LLM 输出预算（token；宿主配置面板「输出上限」透传，undefined = 回服务端默认）。与角色包策略 `act.outputLimit` **取更小值**，`buildChatOptions` 单点裁决，宿主经 `agent.getEffectiveMaxTokens()` 读生效值 |
 | `confirmScripts` | `boolean` | ❌ | 脚本/代码执行确认（独立于写入确认；true 时 `run_code` / `run_project_script` 执行前弹窗，默认 false 不弹窗） |
+| `confirmWebFetch` | `boolean` | ❌ | 联网抓取确认（独立于写入/脚本确认；true 时 `web_fetch` 抓取前弹窗，默认 false 不弹窗；默认抓取器的地址策略不受本开关影响、始终生效） |
 | `activeRolePack` | `string` | ❌ | 启动激活的角色包名（缺失/不存在回退默认激活首个） |
 | `rolePackTeams` | `RolePackTeam[]` | ❌ | 组（宿主装配级）：组长角色包 + 组员名单（会议名单容器；组长唯一、组员可跨组引用，仅用于小组会议，不用于日常） |
 | `builtinFallbackRole` | `string` | ❌ | 程序级内置兜底角色（覆盖内核常量 `BUILTIN_FALLBACK_PACK`；覆盖值须指向存在的包，否则回退内核常量） |

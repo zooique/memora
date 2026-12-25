@@ -1791,6 +1791,114 @@ describe('工具执行器（6 个工具）', () => {
       expect(result).toContain('如何登录示例站点');
       expect(result).not.toContain('可能需要登录');
     });
+
+    // ─── 联网抓取确认闸（WEB-FETCH-SSRF-1） ────────────────────────────────
+    it('confirmWebFetch=true 且确认拒绝 → 返回 WEB_FETCH_DECLINE（blocked/permission_denied），不调用抓取器', async () => {
+      const guarded = new SecurityGuard(
+        tmpProject,
+        tmpData,
+        [],
+        false,
+        'owner',
+        false,
+        undefined,
+        undefined,
+        [],
+        true,
+      );
+      const handler = vi.fn(async () => false);
+      guarded.onWriteConfirmation(handler);
+      const fetchSpy = vi.fn(async (url: string) => ({
+        url,
+        title: '不应被抓取',
+        content: 'secret',
+      }));
+      const exec = new ToolExecutor(tmpProject, guarded, index, undefined, undefined, {
+        fetch: fetchSpy,
+      });
+      const outcomes: ToolOutcome[] = [];
+      const out = await exec.execute(
+        'web_fetch',
+        JSON.stringify({ url: 'https://example.com/page' }),
+        undefined,
+        (o) => outcomes.push(o),
+      );
+      expect(out).toContain('[ERR:WEB_FETCH_DECLINE]');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(handler).toHaveBeenCalledTimes(1);
+      const info = (
+        handler.mock.calls[0] as unknown as [{ tool: string; targetPath: string; hasDiff: boolean }]
+      )[0];
+      expect(info.tool).toBe('web_fetch');
+      expect(info.targetPath).toBe('https://example.com/page');
+      expect(info.hasDiff).toBe(false);
+      expect(outcomes).toHaveLength(1);
+      expect(outcomes[0]!.status).toBe('blocked');
+      expect(outcomes[0]!.blockedReason).toBe('permission_denied');
+    });
+
+    it('confirmWebFetch=true 且确认允许 → 照常抓取并返回正文', async () => {
+      const guarded = new SecurityGuard(
+        tmpProject,
+        tmpData,
+        [],
+        false,
+        'owner',
+        false,
+        undefined,
+        undefined,
+        [],
+        true,
+      );
+      guarded.onWriteConfirmation(async () => true);
+      const fetchSpy = vi.fn(async (url: string) => ({
+        url,
+        title: '已确认页面',
+        content: '确认后可读正文',
+      }));
+      const exec = new ToolExecutor(tmpProject, guarded, index, undefined, undefined, {
+        fetch: fetchSpy,
+      });
+      const result = await exec.execute(
+        'web_fetch',
+        JSON.stringify({ url: 'https://example.com/page' }),
+      );
+      expect(result).toContain('标题：已确认页面');
+      expect(result).toContain('确认后可读正文');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('confirmWebFetch 缺省 false（owner）→ 不弹窗直接抓取（其他宿主行为不变）', async () => {
+      const fetchSpy = vi.fn(async (url: string) => ({
+        url,
+        title: '默认直通',
+        content: '正文',
+      }));
+      const exec = new ToolExecutor(tmpProject, security, index, undefined, undefined, {
+        fetch: fetchSpy,
+      });
+      const result = await exec.execute(
+        'web_fetch',
+        JSON.stringify({ url: 'https://example.com/page' }),
+      );
+      expect(result).toContain('标题：默认直通');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('guest 模式即使 confirmWebFetch=false 也需确认（未注入 handler 时 fail-closed 拒绝）', async () => {
+      const guest = new SecurityGuard(tmpProject, tmpData, [], false, 'guest');
+      expect(guest.confirmWebFetch).toBe(false);
+      const fetchSpy = vi.fn();
+      const exec = new ToolExecutor(tmpProject, guest, index, undefined, undefined, {
+        fetch: fetchSpy,
+      });
+      const out = await exec.execute(
+        'web_fetch',
+        JSON.stringify({ url: 'https://example.com/page' }),
+      );
+      expect(out).toContain('[ERR:WEB_FETCH_DECLINE]');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe('run_code（注入提供者）', () => {

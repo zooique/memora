@@ -488,6 +488,10 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'codeExecutionProvider',
       'configDir',
       'confirmScripts',
+      // 2026-12-25 新增（WEB-FETCH-SSRF-1 · 联网抓取确认，非 Breaking）：
+      // 定性 = 真能力（非 no-op 谎报）：唯一消费点 Agent 构造 SecurityGuard + toolExecutor 的
+      // web_fetch 执行闸；缺省 false ⇒ 其他宿主行为逐字不变，地址策略独立于本开关始终生效。
+      'confirmWebFetch',
       'confirmWrites',
       'dataDir',
       // 2026-11-11 新增（子 agent v1 第一刀 · deny 轴，非 Breaking）：
@@ -1329,10 +1333,15 @@ const REACHABLE_MEMBERS: Record<string, { kind: string; members: string[] }> = {
       'confirmCommandRun',
       'confirmScriptRun',
       'confirmScripts',
+      // 2026-12-25 新增（WEB-FETCH-SSRF-1）：web_fetch 确认开关（Agent 装配期注入，guest 仍强制确认）。
+      'confirmWebFetch',
       'confirmWrites',
       'onAudit',
       'onWriteConfirmation',
       'requestToolCallConfirmation',
+      // 2026-12-25 新增（WEB-FETCH-SSRF-1）：web_fetch 执行闸（toolExecutor 唯一消费点；
+      // 与写入/脚本/自定义工具共用 confirmGate，不另造确认路径）。
+      'requestWebFetchConfirmation',
       'requestWriteConfirmation',
       'setAllowedPaths',
       'setConfirmScripts',

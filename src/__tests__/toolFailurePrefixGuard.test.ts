@@ -238,6 +238,8 @@ const TOOL_RESULT_TAGS: Readonly<Record<string, string>> = {
   ERR_COMMAND_DECLINE: '命令未获许可（未获执行许可：黑名单 / 用户拒绝 / 未注入确认回调）',
   ERR_TOOL_DECLINE:
     '自定义工具未获许可（confirmPolicy 过闸：用户拒绝 / 未注入确认回调 fail-closed）',
+  ERR_WEB_FETCH_DECLINE:
+    '网页抓取未获确认（WEB-FETCH-SSRF-1 确认闸：用户拒绝 / 未注入确认回调 fail-closed，未执行）',
   ERR_PATH_DENIED: '路径越界（脚本路径超出项目根，安全护栏拦截）',
   ERR_TOOL_ABORTED: '工具执行被中断（signal abort，走 emitOutcome 显式结算）',
   ERR_TOOL_NOT_AVAILABLE: '工具能力未装配（宿主未注入 provider / 回调）',

@@ -7,9 +7,16 @@
  *   - HTTP 错误处理（4xx/5xx）
  *   - maxChars 截断
  *   - 网络错误降级（抛出异常，由 safeFetch 上层降级）
+ *   - 地址策略（WEB-FETCH-SSRF-1）：本机/内网地址不发请求直接拒；重定向逐跳复核；
+ *     公网重定向正常跟随；重定向次数上限
+ *
+ * 地址说明：测试统一用公网 IP 字面量（93.184.216.34）作为请求目标，跳过真实 DNS，
+ * 保证单测离线可跑；域名解析规则由 fetchAddressPolicy.test.ts 注入假解析器覆盖。
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { FetchWebFetchProvider } from '@/web-fetch/fetchWebFetchProvider.js';
+
+const PUBLIC_URL = 'https://93.184.216.34/page';
 
 /** 模拟一个典型网页 HTML（含 title / script / style / 实体字符 / 多空白） */
 const MOCK_PAGE_HTML = `<!DOCTYPE html>
@@ -47,10 +54,16 @@ function htmlResponse(
     ok: true,
     status: 200,
     statusText: 'OK',
-    url: overrides.url ?? 'https://example.com/page',
+    // 缺省不伪造 response.url：真实 Response.url 为空或当前请求地址，由 provider 回退到 currentUrl
+    url: overrides.url ?? '',
     headers: { get: (k: string) => overrides.headers?.[k] ?? null },
     text: () => Promise.resolve(html),
   };
+}
+
+/** 真实 Response 形态的重定向响应（302 + Location） */
+function redirectResponse(location: string): Response {
+  return new Response(null, { status: 302, headers: { location } });
 }
 
 describe('FetchWebFetchProvider', () => {
@@ -69,7 +82,7 @@ describe('FetchWebFetchProvider', () => {
 
   it('应解析 HTML 为纯文本（去 script/style/head/标签 + 解实体 + 压缩空白）', async () => {
     globalThis.fetch = asFetch(vi.fn().mockResolvedValue(htmlResponse(MOCK_PAGE_HTML)));
-    const page = await provider.fetch('https://example.com/page');
+    const page = await provider.fetch(PUBLIC_URL);
     expect(page.content).toContain('欢迎');
     expect(page.content).toContain('这是第一段 内容');
     expect(page.content).toContain('<标签>');
@@ -81,7 +94,7 @@ describe('FetchWebFetchProvider', () => {
 
   it('应提取 <title> 并解码实体', async () => {
     globalThis.fetch = asFetch(vi.fn().mockResolvedValue(htmlResponse(MOCK_PAGE_HTML)));
-    const page = await provider.fetch('https://example.com/page');
+    const page = await provider.fetch(PUBLIC_URL);
     expect(page.title).toBe('示例页面 & 标题');
   });
 
@@ -94,7 +107,7 @@ describe('FetchWebFetchProvider', () => {
         }),
       ),
     );
-    const page = await provider.fetch('https://example.com/page');
+    const page = await provider.fetch(PUBLIC_URL);
     expect(page.url).toBe('https://example.com/final');
     expect(page.contentType).toContain('text/html');
   });
@@ -103,12 +116,12 @@ describe('FetchWebFetchProvider', () => {
     globalThis.fetch = asFetch(
       vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: 'Not Found' }),
     );
-    await expect(provider.fetch('https://example.com/missing')).rejects.toThrow('404');
+    await expect(provider.fetch(PUBLIC_URL)).rejects.toThrow('404');
   });
 
   it('maxChars 应截断正文', async () => {
     globalThis.fetch = asFetch(vi.fn().mockResolvedValue(htmlResponse(MOCK_PAGE_HTML)));
-    const page = await provider.fetch('https://example.com/page', { maxChars: 6 });
+    const page = await provider.fetch(PUBLIC_URL, { maxChars: 6 });
     // 截断后长度 <= 6（截断符 … 计入）
     expect(page.content.length).toBeLessThanOrEqual(7);
     expect(page.content).toContain('…');
@@ -134,7 +147,7 @@ describe('FetchWebFetchProvider', () => {
         ),
     );
 
-    const page = await provider.fetch('https://example.com/endless');
+    const page = await provider.fetch(PUBLIC_URL);
 
     expect(cancelled).toBe(true);
     expect(pulls).toBeLessThan(10);
@@ -143,14 +156,72 @@ describe('FetchWebFetchProvider', () => {
 
   it('网络异常应向上抛出（由 safeFetch 上层降级）', async () => {
     globalThis.fetch = asFetch(vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
-    await expect(provider.fetch('https://example.com')).rejects.toThrow('ECONNREFUSED');
+    await expect(provider.fetch(PUBLIC_URL)).rejects.toThrow('ECONNREFUSED');
   });
 
   it('空正文页面应返回空 content', async () => {
     globalThis.fetch = asFetch(
       vi.fn().mockResolvedValue(htmlResponse('<html><body></body></html>')),
     );
-    const page = await provider.fetch('https://example.com/empty');
+    const page = await provider.fetch(PUBLIC_URL);
     expect(page.content).toBe('');
+  });
+
+  // ─── 地址策略（WEB-FETCH-SSRF-1） ─────────────────────────────────────────
+  it('本机/内网目标应在发请求前被拒（fetch 零调用）', async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = asFetch(fetchMock);
+    await expect(provider.fetch('http://127.0.0.1:8080/admin')).rejects.toThrow(
+      /目标地址不允许抓取/,
+    );
+    await expect(provider.fetch('http://169.254.169.254/latest/meta-data')).rejects.toThrow(
+      /目标地址不允许抓取/,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('重定向指向内网时拒绝跟随（只请求首跳，内网目标零请求）', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(redirectResponse('http://127.0.0.1:8080/internal'));
+    globalThis.fetch = asFetch(fetchMock);
+    await expect(provider.fetch('https://93.184.216.34/start')).rejects.toThrow(
+      /目标地址不允许抓取/,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('公网重定向逐跳复核后正常跟随，并使用 manual 模式', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(redirectResponse('https://93.184.216.34/final'))
+      .mockResolvedValueOnce(htmlResponse(MOCK_PAGE_HTML));
+    globalThis.fetch = asFetch(fetchMock);
+    const page = await provider.fetch('https://93.184.216.34/start');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).redirect).toBe('manual');
+    expect((fetchMock.mock.calls[1]![1] as RequestInit).redirect).toBe('manual');
+    expect(page.url).toBe('https://93.184.216.34/final');
+    expect(page.title).toBe('示例页面 & 标题');
+  });
+
+  it('相对路径 Location 按当前 URL 解析并复核', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(redirectResponse('/next'))
+      .mockResolvedValueOnce(htmlResponse(MOCK_PAGE_HTML));
+    globalThis.fetch = asFetch(fetchMock);
+    const page = await provider.fetch('https://93.184.216.34/start');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]![0]).toBe('https://93.184.216.34/next');
+    expect(page.url).toBe('https://93.184.216.34/next');
+  });
+
+  it('重定向次数超过上限应报错（不无限跟随）', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => redirectResponse('/again'));
+    globalThis.fetch = asFetch(fetchMock);
+    await expect(provider.fetch('https://93.184.216.34/loop')).rejects.toThrow(
+      /重定向次数过多（超过 5 次）/,
+    );
+    // 首跳 + 最多 5 次跟随 = 6 次请求，第 7 个重定向不再发请求
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 });

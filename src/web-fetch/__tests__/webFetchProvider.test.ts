@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { FetchedPage, IFetchProvider } from '@/web-fetch/types.js';
 import { safeFetch } from '@/web-fetch/webFetchProvider.js';
+import { FetchTargetRejectedError } from '@/web-fetch/fetchAddressPolicy.js';
 
 /** 创建一个模拟的抓取提供者（总是成功） */
 function createMockProvider(
@@ -94,6 +95,23 @@ describe('safeFetch', () => {
       vi.useRealTimers();
       vi.restoreAllMocks();
     }
+  });
+
+  it('地址策略拒绝（FetchTargetRejectedError）→ 降级文案不回「稍后重试/检查网络连接」', async () => {
+    const provider: IFetchProvider = {
+      async fetch() {
+        throw new FetchTargetRejectedError(
+          '目标地址不允许抓取（本机 / 内网 / 保留地址）：127.0.0.1',
+        );
+      },
+    };
+    const result = await safeFetch(provider, 'http://127.0.0.1/secret');
+    expect(result.fetchFailed).toBe(true);
+    expect(result.content).toContain('抓取失败');
+    expect(result.content).toContain('127.0.0.1');
+    expect(result.content).toContain('不在允许抓取的范围内');
+    expect(result.content).not.toContain('稍后重试');
+    expect(result.content).not.toContain('检查网络连接');
   });
 
   it('非 Error 类型的异常应降级处理', async () => {

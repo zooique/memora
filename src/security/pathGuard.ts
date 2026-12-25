@@ -390,6 +390,9 @@ export class SecurityGuard {
   /** 是否对脚本/代码执行启用确认（owner 模式；guest 强制开启；默认 false = 默认不弹窗） */
   public confirmScripts: boolean;
 
+  /** 是否对 web_fetch 联网抓取启用确认（owner 模式；guest 强制开启；默认 false = 默认不弹窗） */
+  public confirmWebFetch: boolean;
+
   constructor(
     projectPath: string,
     memoraDir: string,
@@ -410,6 +413,8 @@ export class SecurityGuard {
      * 本判据与 setter 保留——消费者在 Agent 构造后经 `agent.security.setNoOverwriteRoots(paths)` 启用。
      */
     noOverwriteRoots: string[] = [],
+    /** 联网抓取确认开关（独立于写入/脚本确认，供 web_fetch 单独收紧；追加在末位保持既有位置实参兼容） */
+    confirmWebFetch: boolean = false,
   ) {
     // 基准信任根用真实路径（resolveRealpath），与 assertPathAllowed 对齐，避免前缀匹配错位
     this.baseRoots = [
@@ -425,6 +430,8 @@ export class SecurityGuard {
     this.confirmWrites = confirmWrites;
     // 脚本执行确认开关（独立于写入确认）
     this.confirmScripts = confirmScripts;
+    // 联网抓取确认开关（独立于写入/脚本确认）
+    this.confirmWebFetch = confirmWebFetch;
     // 用户额外白名单（构造器注入），基准根与额外项分离以便 setAllowedPaths 仅改额外项
     this.extraRoots = this.normalizeExtraRoots(extraAllowedPaths, 'allowedPaths');
     this.allowedRoots = [...this.baseRoots, ...this.extraRoots];
@@ -741,6 +748,25 @@ export class SecurityGuard {
       description,
       // 脚本执行确认判据：guest 或 confirmScripts（独立于写入确认）
       this.permission === 'guest' || this.confirmScripts,
+    );
+  }
+
+  /**
+   * 联网抓取确认（web_fetch 的执行闸，WEB-FETCH-SSRF-1）
+   *
+   * 判据与写入/脚本确认同构：guest 模式或 confirmWebFetch 需确认；未注入 confirmationHandler 时
+   * fail-closed 拒绝；owner + confirmWebFetch=false 自动批准（默认，审计仍记录）。
+   * target 为待抓取的 URL（宿主确认 UI 展示并供审计）；地址策略是另一道独立闸（在 provider 内）。
+   */
+  async requestWebFetchConfirmation(url: string, description?: string): Promise<boolean> {
+    return this.confirmGate(
+      url,
+      'web_fetch',
+      description,
+      // 联网抓取确认判据：guest 或 confirmWebFetch
+      this.permission === 'guest' || this.confirmWebFetch,
+      undefined,
+      'builtin',
     );
   }
 
