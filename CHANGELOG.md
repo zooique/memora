@@ -18,6 +18,8 @@
 
 - **关闭时后台摘要/命名迟到写库撞已关闭存储（`SHUTDOWN-LATE-WRITER-1` / 桌面 DSK-019）**：`Agent.close({ timeoutMs? })` 现在可配等待上限（缺省仍为 `AGENT_CONSTANTS.SHUTDOWN_ARCHIVE_TIMEOUT_MS` 5s），后台任务等待与 `history.awaitPendingArchives` 共用同一个截止时间（避免两次 5s 叠加）；等待窗口结束即调用 `RoundSummaryGenerator.close()` / `SessionNamer.close()`，在途 LLM 返回后直接丢弃、不再 upsert / updateSessionMeta / 触发回调，迟到异常也只记 debug 不再告警。**对消费者**：`close()` 不传参行为与旧版兼容（仍先等后台任务）；宿主可传 `{ timeoutMs }` 缩短或延长，超时后的摘要/命名可能丢一次但不再向已关存储写入。
 
+- **外部 abort 的 `reason` 被锁管理器吞掉（`ABORT-REASON-LOST-1` / 桌面 DSK-077）**：`ChatLockManager.attachExternalSignal` 把外部 signal 桥到内部 controller 时丢了 `externalSignal.reason`（原 `internalAbort.abort()` 无参），导致外部 `TimeoutError` 到循环层一律被误判为 `stopReason:'user'`。现改为 `internalAbort.abort(externalSignal.reason)`（已 aborted 分支同改）；无外部 signal 时行为不变，公开面零变化。
+
 ## [10.0.0] · 2026-12-24
 
 > **版本号判定：major**——依据（SEMVER-GATE 形态 2「合法输入语义反转」· B 类受众静默变化）：`9.0.0` 包内 MCP 桥接工具「注册即暴露」，同一份合法角色包 manifest 在 `10.0.0` 下变成「须把 server 挂载到该角色才对模型可见」。A 类受众（直接 import 的 TS 消费者）为纯增量（形态 4：新增 `resolveMounts` / `findDanglingMounts` / `NO_SKILL_MOUNT_REF` 导出，`registerTool` 第三参 `options.source` 可选），**B 成立即 major，即使 A 不成立**。区间（`v9.0.0..HEAD`）导出面零删。
