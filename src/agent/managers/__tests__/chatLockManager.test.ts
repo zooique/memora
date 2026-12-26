@@ -258,6 +258,33 @@ describe('ChatLockManager', () => {
       externalController.abort();
       expect(internalAbort.signal.aborted).toBe(false);
     });
+
+    it('外部 abort 的 reason 原样透传进内部 signal（超时理由不被吞成用户取消）', () => {
+      const { internalAbort } = manager.acquire(180_000);
+      const externalController = new AbortController();
+      const timeoutReason = new DOMException('托盘常驻兜底超时', 'TimeoutError');
+
+      const cleanup = manager.attachExternalSignal(externalController.signal, internalAbort);
+      externalController.abort(timeoutReason);
+
+      expect(internalAbort.signal.aborted).toBe(true);
+      expect(internalAbort.signal.reason).toBe(timeoutReason);
+      expect(internalAbort.signal.reason?.name).toBe('TimeoutError');
+      cleanup();
+    });
+
+    it('已 aborted 的外部 signal 同样透传 reason', () => {
+      const { internalAbort } = manager.acquire(180_000);
+      const externalController = new AbortController();
+      const timeoutReason = new DOMException('托盘常驻兜底超时', 'TimeoutError');
+      externalController.abort(timeoutReason);
+
+      const cleanup = manager.attachExternalSignal(externalController.signal, internalAbort);
+
+      expect(internalAbort.signal.aborted).toBe(true);
+      expect(internalAbort.signal.reason).toBe(timeoutReason);
+      cleanup();
+    });
   });
 
   // ─── dispose() ────────────────────────────────────────

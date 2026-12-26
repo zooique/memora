@@ -68,17 +68,17 @@ export class ChatLockManager {
     return { token, internalAbort };
   }
 
-  /** 合并外部 signal：外部 abort 时触发内部 abort；返回 cleanup。addEventListener 对已 aborted 的 signal 不触发，需手动检查。 */
+  /** 合并外部 signal：外部 abort 时触发内部 abort；`reason` 原样透传（内核 `isTimeoutAbortSignal` 靠它把超时中止判成 `stopReason:'timeout'`，丢了就谎报成用户取消）；返回 cleanup。addEventListener 对已 aborted 的 signal 不触发，需手动检查。 */
   attachExternalSignal(
     externalSignal: AbortSignal | undefined,
     internalAbort: AbortController,
   ): () => void {
     if (!externalSignal) return () => {};
-    const onExternalAbort = () => internalAbort.abort();
+    const onExternalAbort = () => internalAbort.abort(externalSignal.reason);
     externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     // 外部 signal 已 aborted 时不触发回调，手动触发一次，避免外部已取消请求仍进入主流程
     if (externalSignal.aborted) {
-      internalAbort.abort();
+      internalAbort.abort(externalSignal.reason);
     }
     return () => externalSignal.removeEventListener('abort', onExternalAbort);
   }
