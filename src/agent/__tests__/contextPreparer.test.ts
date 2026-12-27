@@ -28,6 +28,8 @@ function makePreparer(overrides: Partial<ContextPreparerDeps> = {}) {
     getMessages: () => [{ role: 'system', content: 'sys' }],
     estimateTokens: (msgs: Array<{ content: string }>) =>
       msgs.reduce((acc, m) => acc + m.content.length, 0),
+    // 固定开销（messages[0] + 激活工具 schema，loop 侧单点派生）——默认 = 'sys' 长度 3
+    getFixedOverheadTokens: (): number => 3,
     getRecentHistoryWithinBudget: vi.fn((): DialogueResult => ({
       history: [],
       recentRoundCount: 0,
@@ -159,6 +161,23 @@ describe('ContextPreparer · 预算可视化占用（各段互斥、free 非负�
       occ.outputReserveTokens;
     expect(occ.freeTokens).toBe(occ.totalTokens - used);
     expect(occ.freeTokens).toBeGreaterThanOrEqual(0);
+  });
+
+  it('固定开销单点（TOKEN-ESTIMATE-TOOLS-1）：预算 fixedOverhead 与占用 rolePackBaseTokens 同取 loop.getFixedOverheadTokens()', async () => {
+    const { preparer, loop } = makePreparer();
+    // 模拟 loop 给出的固定开销 = system 3 + 激活工具 schema 100：preparer 不自行重算（含工具 schema 的
+    // 估算只在 loop 里有一份）
+    loop.getFixedOverheadTokens = () => 103;
+
+    await preparer.assembleContext('正常问题');
+
+    const occ = vi.mocked(loop.recordOccupancy).mock.calls[0]![0];
+    expect(occ.rolePackBaseTokens).toBe(103);
+    // 预算同源：availableTokens = floor(120000 × 0.85) − fixedOverhead(103)
+    const budget = vi.mocked(loop.recordBudget).mock.calls[0]![0] as {
+      availableTokens: number;
+    };
+    expect(budget.availableTokens).toBe(Math.floor(120_000 * 0.85) - 103);
   });
 
   it('占用计量全量对话（loop.messages 全量 user/assistant）', async () => {

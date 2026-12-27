@@ -23,6 +23,7 @@ import { isSyntheticMessage } from '@/agent/types.js';
 import type { ITracer } from '@/agent/tracer.js';
 import { NOOP_TRACER, TRACE_SPANS } from '@/agent/tracer.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
+import { estimateToolsTokens } from '@/agent/contextManager.js';
 import type { LoopMetrics } from '@/agent/managers/loopMetrics.js';
 import { filterCallableToolCalls, auditToolCallPairing } from '@/agent/managers/toolCallHelpers.js';
 import { isAbortError, configError } from '@/utils/errors.js';
@@ -256,13 +257,18 @@ export class LlmCaller {
     // 多模型路由：按任务类型选 Provider（resolveProvider，含缓存）
     const effectiveProvider = this.resolveProvider(safeMessages);
 
+    // 工具 schema 也是本次请求的输入载荷（opts.tools 原样进请求体 `body.tools` / 文本化网关
+    // 拼进 system prompt）：估算输入必须含它，否则漂移比值与累计 token 系统性偏低
+    // （桌面 DSK-009 / 内核 TOKEN-ESTIMATE-TOOLS-1）。单点估算 = contextManager.estimateToolsTokens。
+    const toolsTokens = estimateToolsTokens(effectiveOpts.tools);
+
     // LLM 调用 Span（涵盖重试循环）
     const llmSpan = tracer.startSpan(TRACE_SPANS.LLM_CALL, {
       model: effectiveProvider.name,
       messageCount: safeMessages.length,
       iteration,
     });
-    llmSpan.setAttribute('inputTokens', contextManager.estimateTokens(safeMessages));
+    llmSpan.setAttribute('inputTokens', contextManager.estimateTokens(safeMessages) + toolsTokens);
 
     // 一级入口门禁（方案 §5.6 / R8-1）：读**路由后** provider 的 supportsVision（不是 opts.provider 快照）。
     // 含图片附件但路由到的模型未声明支持视觉 ⇒ fail-closed 阻断，避免图片静默发给不支持的模型导致裸 400 / 烧钱。
@@ -343,7 +349,7 @@ export class LlmCaller {
       try {
         attemptsMade++;
         metrics.llmCallCount++;
-        const estimatedInputTokens = contextManager.estimateTokens(safeMessages);
+        const estimatedInputTokens = contextManager.estimateTokens(safeMessages) + toolsTokens;
         metrics.totalInputTokens += estimatedInputTokens;
 
         // 截断型换策略（双轨，方案 T2）：①降推理深度已在下方 empty 分支随 truncatedRetry 置入

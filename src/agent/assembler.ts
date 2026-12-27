@@ -49,7 +49,6 @@ import { RoundSummaryGenerator } from '@/agent/managers/roundSummaryGenerator.js
 import { SessionManager } from '@/agent/managers/sessionManager.js';
 // 输入增强管线（角色/记忆/技能增强的叶子逻辑）
 import { ContextPreparer } from '@/agent/contextPreparer.js';
-import { estimateTokensMessages } from '@/agent/contextManager.js';
 // 工具幂等契约（接线下沉：onToolExecuted / preExecutionCheck 依赖幂等表 + 补偿判断）
 import { BUILTIN_TOOL_IDEMPOTENCY, shouldSkipForIdempotency } from '@/agent/builtinTools.js';
 // 任务表渲染（接线下沉：loop.getTaskTable 依赖）
@@ -1186,9 +1185,8 @@ async function createAgentLoopAndDeps(params: LoopAndDepsParams) {
     environmentContext,
     residentRulesContext,
   );
-  // 角色包底盘占用（system prompt 总体 token）= 装配此刻即确定的真值，早于 prepare；
-  // 冷启动 / 重启首屏即可显示真实占比。与运行时 prepare 用同一 estimateTokensMessages 估算器（口径一致）。
-  const rolePackBaseTokens = estimateTokensMessages([{ content: systemPromptPrefix }]);
+  // 底盘占用（固定开销 = messages[0] + 激活工具 schema）不再在此估算一份：单一真理源 =
+  // AgentLoop.getFixedOverheadTokens()（loop 构造后即可实时派生，冷启动 / 切包 / 工具定义刷新同源）。
 
   // 后台通道 Provider = 「显式后台 Provider + 前台失败升级」唯一解析点（SSOT：见 backgroundProvider.ts）。
   // 装配期三个后台消费者（归档 / 润色 / 摘要）共用本次解析结果，不在各自内部复制升级判据。
@@ -1238,7 +1236,6 @@ async function createAgentLoopAndDeps(params: LoopAndDepsParams) {
     toolExecutor: (name: string, args: string, emitOutcome, toolCallId, signal) =>
       toolExec.execute(name, args, undefined, emitOutcome, toolCallId, signal),
     systemPromptPrefix,
-    rolePackBaseTokens,
     toolDefinitions: toolExec.list,
     // 图片摄取端口：loop 的 resolveActiveTools 据此 + 路由后 provider 视觉位逐 step 裁剪 read_image
     imageReadPort,

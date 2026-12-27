@@ -34,7 +34,11 @@ import type {
 import type { ITracer, AgentMetrics } from '@/agent/tracer.js';
 import type { ContextBudget, ContextOccupancy } from '@/agent/budget.js';
 import { AGENT_CONSTANTS, LOOP_CONSTANTS } from '@/agent/constants.js';
-import { ContextManager, SOFT_LIMIT_SUMMARY_MARKER_COMPRESS } from '@/agent/contextManager.js';
+import {
+  ContextManager,
+  SOFT_LIMIT_SUMMARY_MARKER_COMPRESS,
+  estimateToolsTokens,
+} from '@/agent/contextManager.js';
 import { NOOP_TRACER, TRACE_SPANS } from '@/agent/tracer.js';
 import { isTimeoutAbortSignal } from '@/utils/errors.js';
 import { toError } from '@/utils/toError.js';
@@ -124,11 +128,6 @@ export interface AgentLoopOptions {
   ) => Promise<string>;
   /** 系统 prompt 前缀（角色包 prompt），注入到 bootstrap 记忆之前 */
   systemPromptPrefix?: string;
-  /**
-   * 当前激活角色包底盘占用（system prompt 总体 token），装配时即确定。
-   * 早于 prepare 写入，使冷启动 / 重启首屏即可显示真实占比；prepare 期以其实际值覆盖，口径一致。
-   */
-  rolePackBaseTokens?: number;
   /** 情感基调前缀，插在 systemPromptPrefix 与 bootstrapMemories 之间（injectAffect 设置，角色切换时保留） */
   affectPrefix?: string;
   /** 任务表触发覆盖钩子：宿主可覆写 needsPlanning 判定。
@@ -573,12 +572,6 @@ export class AgentLoop {
   private lastBudget: ContextBudget | undefined;
   /** 最近一次输入装配的上下文占用快照（预算可视化，真实用量） */
   private lastOccupancy: ContextOccupancy | undefined;
-  /**
-   * 当前激活角色包底盘占用（system prompt 总体 token）。
-   * 装配 / 切换角色包时经 setRolePackBaseTokens 写入（早于 prepare，冷启动即可用），
-   * prepare 期 recordOccupancy 也以其实际值覆盖，口径一致（同一 estimateTokensMessages 估算器）。
-   */
-  private rolePackBaseTokens: number | undefined;
   /** 最近一次 _prepareContext 是否发生截断重排（替换层据此跳过——截断提取 key messages 重插中间，roundId 尾部对齐失效） */
   private isLastContextTruncated = false;
   /**
@@ -770,10 +763,6 @@ export class AgentLoop {
     this.appendSystemMessage(prefix + this.buildSystemPrompt(opts.bootstrapMemories));
     // 记录初始暴露面签名（提示词刚按同一真源构建）：首次 prepare 不会多余重建一次
     this.activeToolsKey = this.activeToolsKeyOf();
-    // 角色包底盘占用（装配时即确定，早于 prepare）：取 opts 透传的装配真值
-    if (opts.rolePackBaseTokens !== undefined) {
-      this.rolePackBaseTokens = opts.rolePackBaseTokens;
-    }
 
     // 单工具执行器：注入 loop 稳定能力窄面，strategy 经闭包读最新（setStrategy 动态生效）
     this.toolRunner = new ToolRunner({
@@ -3379,6 +3368,27 @@ export class AgentLoop {
   }
 
   /**
+   * 本轮实际下发的工具 schema（OpenAI Function Calling 形态）——**单点派生**。
+   *
+   * 两个消费者共用：`buildChatOptions()`（出站载荷）与 `getFixedOverheadTokens()`（预算 /
+   * 占用 / 估算的固定开销）——后者要计的就是前者真正发出去的那份工具清单（含按 step 现算的
+   * 裁剪：搜索硬上限剔除 web_search、视觉能力位裁剪 read_image）。两处各写一份映射 = 第二
+   * 真理源，改一边漏一边会让估算与实际下发静默漂移（DSK-009 根因之一）。
+   * 无原生工具通道（provider 不支持工具调用）→ 空数组：出站不传 tools，固定开销也不计。
+   */
+  private activeToolSchemas(): NonNullable<ChatOptions['tools']> {
+    if (!this.toolCallingEnabled()) return [];
+    return this.resolveActiveTools().map((t) => ({
+      type: 'function' as const,
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters as Record<string, unknown>,
+      },
+    }));
+  }
+
+  /**
    * 构建 LLM 调用选项（工具通道由 provider 能力位确定性选择）。
    *
    * - 支持原生工具调用（supportsToolCalling）→ 走 tools 原生 FC 通道（唯一可执行通道）；
@@ -3390,7 +3400,7 @@ export class AgentLoop {
    * 不要把工具清单挪回 response_format。
    */
   private buildChatOptions(): ChatOptions {
-    const tools = this.resolveActiveTools();
+    const toolSchemas = this.activeToolSchemas();
     const baseOptions: ChatOptions = {};
 
     // per-LLM 输出预算默认值（T1 / EMPTY-RESP-1 根因修复）：推理模型 thinking 与正文共享
@@ -3400,16 +3410,8 @@ export class AgentLoop {
       baseOptions.maxTokens = this.opts.defaultMaxTokens;
     }
 
-    const supportsToolCalling = this.toolCallingEnabled();
-    if (tools.length > 0 && supportsToolCalling) {
-      baseOptions.tools = tools.map((t) => ({
-        type: 'function' as const,
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters as Record<string, unknown>,
-        },
-      }));
+    if (toolSchemas.length > 0) {
+      baseOptions.tools = toolSchemas;
     }
     // 无原生工具通道时**不传任何通道**（旧 response_format「工具清单回落」已删，理由见方法头注释）。
 
@@ -3548,6 +3550,9 @@ export class AgentLoop {
     };
     // 重建完成后同步签名：此后 syncToolListInSystemPrompt 只在暴露面**再次变化**时重建
     this.activeToolsKey = this.activeToolsKeyOf();
+    // messages[0] 已变 ⇒ 占用快照的固定开销段同步重算（切包 / 策略变 / 工具定义刷新都走这里，
+    // 不依赖下一次 prepare，避免「旧包底盘」残留到下一轮）
+    this.refreshOccupancyFromMessages();
   }
 
   /** 获取消息历史（用于持久化） */
@@ -3595,13 +3600,14 @@ export class AgentLoop {
   }
 
   /**
-   * 随工作记忆实时刷新占用快照中「由 messages 派生」的两段（预算可视化 · 输入区常驻指示器）。
+   * 随工作记忆实时刷新占用快照中「由 messages / 激活工具派生」的三段（预算可视化 · 输入区常驻指示器）。
    *
    * occupancy 主体在 prepare 期 record（见 contextPreparer），但 prepare 发生在 assistant
-   * 生成前，且动态 system 注入在 prepare 之后陆续发生，故两段须在写入口以最新 this.messages 重算：
+   * 生成前，且动态 system 注入在 prepare 之后陆续发生，故三段须在写入口以最新状态重算：
+   *   rolePackBase  = 固定开销（`messages[0]` + 激活工具 schema）——单一真理源 = getFixedOverheadTokens()
    *   dialogue      = 全量 user+assistant 估算（容量诚实统计问答闭环总和）
    *   dynamicSystem = `messages[0]` 之外的 system 消息估算（见 getDynamicSystemTokens）
-   * 其余段（rolePackBase/inputAnchor/outputReserve）沿用 prepare 快照，不重算
+   * 其余段（inputAnchor/outputReserve）沿用 prepare 快照，不重算
    * （守 SSOT：宿主只透传，内核单一真相源）。
    * 幂等：无快照时 no-op（如首轮 prepare 尚未发生）。
    */
@@ -3613,6 +3619,7 @@ export class AgentLoop {
     const dynamicSystemTokens = this.getDynamicSystemTokens();
     this.lastOccupancy = {
       ...this.lastOccupancy,
+      rolePackBaseTokens: this.getFixedOverheadTokens(),
       dialogueCount,
       dialogueTokens,
       dynamicSystemTokens,
@@ -3620,17 +3627,18 @@ export class AgentLoop {
   }
 
   /**
-   * 写入当前激活角色包底盘占用（system prompt 总体 token）。
-   * 装配 / 切换角色包时调用（早于 prepare），使冷启动 / 重启首屏即可显示真实占比；
-   * prepare 期 recordOccupancy 也以其实际注入值覆盖，口径一致（同一估算器）。
+   * 固定开销（上下文预算 / 占用 / 估算的**唯一**口径）：`messages[0]`（system prompt 全文）
+   * + 当前激活工具 schema（OpenAI Function Calling 下发形态，`activeToolSchemas` 单点派生）。
+   *
+   * 与 `estimateOccupancy` 的 `rolePackBaseTokens` 段、`computeContextBudget` 的 `fixedOverheadTokens`
+   * 被 `AgentMetrics.context.rolePackBaseTokens` 透出的都是这同一个量（此前三处各算各的，且
+   * `setRolePackBaseTokens` 只写 `systemPromptPrefix` 的估算 ⇒ 同名不同量 + 漏工具 schema，
+   * 桌面 DSK-009 / 内核 `TOKEN-ESTIMATE-TOOLS-1`）。
+   * 全量实时派生（不缓存）：冷启动 / 切包 / 工具定义刷新后立即反映，不存在「旧包底盘残留」窗口。
    */
-  setRolePackBaseTokens(tokens: number): void {
-    this.rolePackBaseTokens = tokens;
-  }
-
-  /** 读取当前激活角色包底盘占用（未确定时为 undefined，调用方降级处理） */
-  getRolePackBaseTokens(): number | undefined {
-    return this.rolePackBaseTokens;
+  getFixedOverheadTokens(): number {
+    const systemTokens = this.messages.length > 0 ? this.estimateTokens([this.messages[0]!]) : 0;
+    return systemTokens + estimateToolsTokens(this.activeToolSchemas());
   }
 
   /**
@@ -3664,9 +3672,7 @@ export class AgentLoop {
         estimatedTokens: this.contextManager.estimateTokens(this.messages),
         ...(this.lastBudget ? { budget: this.lastBudget } : {}),
         ...(this.lastOccupancy ? { occupancy: this.lastOccupancy } : {}),
-        ...(this.rolePackBaseTokens !== undefined
-          ? { rolePackBaseTokens: this.rolePackBaseTokens }
-          : {}),
+        ...(this.messages.length > 0 ? { rolePackBaseTokens: this.getFixedOverheadTokens() } : {}),
       },
       plan: {
         taskTableWriteCount: this.metrics.planTaskTableWriteCount,

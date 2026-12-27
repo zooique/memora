@@ -95,7 +95,12 @@ export interface ContextBudget {
 export interface ContextOccupancy {
   /** 窗口总容量（token）= maxContextTokens（SSOT 容量来源，见 resolveContextWindow） */
   readonly totalTokens: number;
-  /** 角色包/系统基础设定占用（system prompt：persona + rules + 技能 L1 + 工具 schema） */
+  /**
+   * 角色包/系统基础设定占用（= 固定开销：`messages[0]` 的 system prompt 全文 + 当前激活工具
+   * schema 的估算；单一真理源 = `AgentLoop.getFixedOverheadTokens()`，运行时与宿主重算同量）。
+   * 工具 schema 计的是实际下发载荷（`ChatOptions.tools`）的序列化估算——此前漏计，见
+   * `TOKEN-ESTIMATE-TOOLS-1`。
+   */
   readonly rolePackBaseTokens: number;
   /**
    * 动态注入占用（`messages[0]` 之外的 system 消息：最近对话块 / 情报区 / 任务表 /
@@ -120,7 +125,7 @@ export interface ContextOccupancy {
 export interface EstimateOccupancyInput {
   /** 窗口总容量（token） */
   readonly totalTokens: number;
-  /** 角色包/系统基础设定占用（system prompt 固定开销） */
+  /** 角色包/系统基础设定占用（固定开销 = system prompt 全文 + 激活工具 schema 估算，与 ContextOccupancy 同名同量） */
   readonly rolePackBaseTokens: number;
   /**
    * 动态注入占用（`messages[0]` 之外的 system 消息）。

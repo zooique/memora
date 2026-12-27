@@ -15,6 +15,7 @@ import {
   type LlmCallResult,
 } from '@/agent/managers/llmCaller.js';
 import { LoopMetrics } from '@/agent/managers/loopMetrics.js';
+import { estimateTokensText } from '@/agent/contextManager.js';
 import { NOOP_TRACER, type ITracer, type ISpan } from '@/agent/tracer.js';
 import type { LlmProvider, Message, ChatOptions } from '@/llm/provider.js';
 import type { TaskType } from '@/llm/types.js';
@@ -743,5 +744,42 @@ describe('LlmCaller 输入 token 估算偏差告警（P1-2：接通 actualInputT
     } as unknown as LlmProvider;
     await drain(new LlmCaller(makeDeps(provider, 100, tracer)));
     expect(attrs.get('inputTokenEstimateRatio')).toBe(1);
+  });
+
+  it('估算输入含工具 schema（TOKEN-ESTIMATE-TOOLS-1）：ratio / span / 累计输入按 messages + tools 计', async () => {
+    const { tracer, attrs } = makeCapturingTracer();
+    const tools: NonNullable<ChatOptions['tools']> = [
+      {
+        type: 'function',
+        function: {
+          name: 'demo_tool',
+          description: '演示工具',
+          parameters: { type: 'object', properties: {} },
+        },
+      },
+    ];
+    const toolsTokens = estimateTokensText(JSON.stringify(tools));
+    expect(toolsTokens).toBeGreaterThan(0);
+    const provider = {
+      name: 'p',
+      async *chat() {
+        // 实测 = messages(100) + tools：估算同口径时 ratio 恰为 1；漏计工具 schema 的旧口径会算成
+        // (100 + T) / 100 > 1（T 足够大即误报「估算显著低估」）
+        yield { content: 'ok', usage: { inputTokens: 100 + toolsTokens, outputTokens: 10 } };
+      },
+    } as unknown as LlmProvider;
+    const deps = makeDeps(provider, 100, tracer);
+    const gen = new LlmCaller(deps).callWithRetry(
+      [userMsg('hi')],
+      { tools } as ChatOptions,
+      undefined,
+      1,
+    );
+    let step = await gen.next();
+    while (!step.done) step = await gen.next();
+
+    expect(attrs.get('inputTokenEstimateRatio')).toBe(1);
+    expect(attrs.get('inputTokens')).toBe(100 + toolsTokens);
+    expect(deps.metrics.totalInputTokens).toBe(100 + toolsTokens);
   });
 });

@@ -16,6 +16,8 @@ import { blockedOutcome, type ToolOutcome } from '@/agent/managers/toolCallHelpe
 import type { AgentChunk } from '@/agent/types.js';
 import type { LlmProvider, Message } from '@/llm/provider.js';
 import type { AgentMetrics } from '@/agent/tracer.js';
+import { estimateTokensText } from '@/agent/contextManager.js';
+import type { ToolDefinition } from '@/agent/toolExecutor.js';
 
 // ═══════════════════════════════════════════════════════════════
 // Mock 工具
@@ -678,8 +680,11 @@ describe('AgentMetrics · 类型结构', () => {
     ).getConversationMessages();
     expect(occ.dialogueTokens).toBe(loop.estimateTokens(conv as never));
     expect(occ.dialogueTokens).toBeGreaterThan(0);
+    // rolePackBase 已随 messages[0] 同源重算（不再沿用快照占位 3_000）
+    expect(occ.rolePackBaseTokens).toBe(loop.getFixedOverheadTokens());
     // 其余段不被重算（守 SSOT，沿用快照）
-    expect(occ.rolePackBaseTokens).toBe(3_000);
+    expect(occ.inputAnchorTokens).toBe(0);
+    expect(occ.outputReserveTokens).toBe(18_000);
   });
 
   it('对话占用实时刷新：assistant 落盘后容量补含回答（残缺/中止回复如实计入容量）', () => {
@@ -713,20 +718,92 @@ describe('AgentMetrics · 类型结构', () => {
     expect(occ.dialogueTokens).toBeGreaterThan(beforeTokens); // 容量含 assistant 全文
   });
 
-  it('setRolePackBaseTokens 经构造/设值写入，getMetrics().context.rolePackBaseTokens 透出（装配即确定，冷启动可用）', () => {
+  it('固定开销单源（TOKEN-ESTIMATE-TOOLS-1）：rolePackBaseTokens = messages[0] 估算 + 激活工具 schema 估算，冷启动即得', () => {
+    const toolDef: ToolDefinition = {
+      name: 'demo_tool',
+      description: '演示工具',
+      parameters: { type: 'object', properties: {}, required: [] },
+    };
     const loop = new AgentLoop({
       provider: mockProvider([]),
       bootstrapMemories: [],
       toolExecutor: vi.fn(),
-      rolePackBaseTokens: 5_000,
     });
-    // 构造期注入（装配即确定，早于 prepare）
-    expect(loop.getMetrics().context.rolePackBaseTokens).toBe(5_000);
+    // 无工具定义：固定开销 = messages[0]（system prompt 全文）估算，未跑 prepare 也可得
+    const sysTokensBefore = loop.estimateTokens([loop.getMessages()[0]!]);
+    expect(sysTokensBefore).toBeGreaterThan(0);
+    expect(loop.getFixedOverheadTokens()).toBe(sysTokensBefore);
+    expect(loop.getMetrics().context.rolePackBaseTokens).toBe(sysTokensBefore);
 
-    // 切换角色包后实时更新（不依赖跑 prepare）
-    loop.setRolePackBaseTokens(9_000);
-    expect(loop.getRolePackBaseTokens()).toBe(9_000);
-    expect(loop.getMetrics().context.rolePackBaseTokens).toBe(9_000);
+    // 注入工具定义：加上的恰是实际下发形态（OpenAI FC type/function{name,description,parameters}）
+    // 的序列化估算——同一 estimateTokensText（CJK 分轨 + 一次 ceil）
+    loop.refreshToolDefinitions([toolDef]);
+    const sysTokensAfter = loop.estimateTokens([loop.getMessages()[0]!]);
+    const expectedToolTokens = estimateTokensText(
+      JSON.stringify([
+        {
+          type: 'function',
+          function: {
+            name: toolDef.name,
+            description: toolDef.description,
+            parameters: toolDef.parameters as Record<string, unknown>,
+          },
+        },
+      ]),
+    );
+    expect(expectedToolTokens).toBeGreaterThan(0);
+    expect(loop.getFixedOverheadTokens()).toBe(sysTokensAfter + expectedToolTokens);
+    expect(loop.getMetrics().context.rolePackBaseTokens).toBe(sysTokensAfter + expectedToolTokens);
+
+    // 工具通道关闭（provider 不支持原生工具调用）：出站不传 tools，固定开销也不计工具 schema
+    const noToolLoop = new AgentLoop({
+      provider: { ...mockProvider([]), supportsToolCalling: false } as LlmProvider,
+      bootstrapMemories: [],
+      toolExecutor: vi.fn(),
+      toolDefinitions: [toolDef],
+    });
+    expect(noToolLoop.getFixedOverheadTokens()).toBe(
+      noToolLoop.estimateTokens([noToolLoop.getMessages()[0]!]),
+    );
+  });
+
+  it('切角色包 / 刷新工具定义重建 messages[0] 后，占用快照固定开销同步重算（不残留旧底盘）', () => {
+    const loop = new AgentLoop({
+      provider: mockProvider([]),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn(),
+      systemPromptPrefix: '旧',
+    });
+    loop.recordOccupancy({
+      totalTokens: 120_000,
+      rolePackBaseTokens: 1, // 旧快照占位（模拟旧包底盘）
+      dynamicSystemTokens: 0,
+      dialogueTokens: 0,
+      dialogueCount: 0,
+      inputAnchorTokens: 0,
+      outputReserveTokens: 18_000,
+      freeTokens: 101_999,
+    });
+    expect(loop.getMetrics().context.occupancy!.rolePackBaseTokens).toBe(1);
+
+    // 切包等价路径（Agent.switchRolePack → refreshRolePackPrefix）：messages[0] 重建即刷新快照
+    loop.refreshRolePackPrefix('新角色包前缀'.repeat(30));
+    const occ = loop.getMetrics().context.occupancy!;
+    expect(occ.rolePackBaseTokens).toBe(loop.getFixedOverheadTokens());
+    expect(occ.rolePackBaseTokens).not.toBe(1);
+    expect(occ.rolePackBaseTokens).toBe(loop.getMetrics().context.rolePackBaseTokens);
+
+    // refreshToolDefinitions 同样经 rebuildSystemMessage 重建 messages[0] → 快照同步
+    loop.refreshToolDefinitions([
+      {
+        name: 'demo_tool',
+        description: '演示工具',
+        parameters: { type: 'object', properties: {}, required: [] },
+      },
+    ]);
+    expect(loop.getMetrics().context.occupancy!.rolePackBaseTokens).toBe(
+      loop.getFixedOverheadTokens(),
+    );
   });
 });
 

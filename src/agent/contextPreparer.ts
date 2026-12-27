@@ -91,11 +91,12 @@ export class ContextPreparer {
     // ── 上下文预算：动态预算装配（role-pack-spec §C） ──
     // 容量来源：windowTokens = deps.config.maxContextTokens —— 单一数字，已由宿主在构造内核 Agent 前
     // 经内核 resolveContextWindow(window) 解析（per-LLM 窗口为唯一真理源，缺失回退 = AGENT_CONSTANTS.DEFAULT_MAX_CONTEXT_TOKENS）后注入；内核预算路径只消费单一数字，不认 provider/用户双层来源。
-    // 固定开销取 system prompt；顶级锚点 = 本轮用户输入（独立划块，永不压缩）；完整对话层从最近往回塞到 ~90% 止
+    // 固定开销 = 单一真理源 loop.getFixedOverheadTokens()（messages[0] system prompt 全文 + 当前激活
+    // 工具 schema 估算）——与占用快照的 rolePackBaseTokens 段同量；漏计工具 schema 会让预算偏松、
+    // 占用偏低（桌面 DSK-009 / 内核 TOKEN-ESTIMATE-TOOLS-1），故不在此局部重算。
+    // 顶级锚点 = 本轮用户输入（独立划块，永不压缩）；完整对话层从最近往回塞到 ~90% 止
     const loop = deps.loop;
-    const loopMessages = loop.getMessages();
-    const fixedOverheadTokens =
-      loopMessages.length > 0 ? loop.estimateTokens([loopMessages[0]!]) : 0;
+    const fixedOverheadTokens = loop.getFixedOverheadTokens();
     const inputTokens = loop.estimateTokens([{ role: 'user', content: input }]);
     const budget = computeContextBudget({
       windowTokens: deps.config.maxContextTokens,
@@ -145,7 +146,8 @@ export class ContextPreparer {
     // ── 上下文占用快照（预算可视化）：记录各层实际用量，供输入区指示器展示 ──
     // 单一真理源 = 本 prepare 已算出的实际值；宿主历史会话与角色包切换场景复用内核
     // estimateOccupancy 重算（occupancyPost / panelSnapshots），不另写公式。
-    //   rolePackBase  = fixedOverheadTokens（system prompt：persona+rules+技能L1+工具schema）
+    //   rolePackBase  = fixedOverheadTokens = loop.getFixedOverheadTokens()（messages[0] system
+    //                   prompt 全文 + 当前激活工具 schema 的估算，与预算的固定开销同一真源）
     //   dynamicSystem = messages[0] 之外的 system 消息 token（最近对话块/情报区/任务表/提示等
     //                   运行时注入）——计入占用，否则 free 系统性偏大、指示器偏乐观（P1-1）
     //   dialogue      = 问答闭环完整对话 token（全量 user+assistant，与装配模式无关——容量诚实

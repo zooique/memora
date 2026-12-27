@@ -178,9 +178,11 @@ export interface AgentMetrics {
     /** 上下文占用快照（可选：prepare 期真实用量，供输入区指示器展示） */
     occupancy?: ContextOccupancy;
     /**
-     * 当前激活角色包底盘占用（system prompt 总体 token，persona+rules+技能 L1+工具 schema+全局技能+时间戳）。
-     * 与 occupancy.rolePackBaseTokens 同源但产生时机更早：装配 / 切换角色包时即确定（不依赖跑过 prepare），
-     * 冷启动 / 重启后首屏即可显示真实占比。prepare 期仍会以其实际注入值覆盖刷新（口径一致，同一估算器）。
+     * 固定开销（真源 = `AgentLoop.getFixedOverheadTokens()`）：`messages[0]` 的 system prompt
+     * 全文 + 当前激活工具 schema（OpenAI Function Calling 下发形态）的估算 token。
+     * 与 `occupancy.rolePackBaseTokens` 是**同一个量**（同一公式实时派生，不依赖跑过 prepare）：
+     * 冷启动 / 重启后首屏即可显示真实占比；切包 / 工具定义刷新后下一次读取即更新，
+     * 不存在「旧包底盘残留」窗口。未 prepare 时 occupancy 缺省，本字段仍可用。
      */
     rolePackBaseTokens?: number;
   };

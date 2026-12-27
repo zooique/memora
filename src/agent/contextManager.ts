@@ -246,6 +246,36 @@ export function estimateTokensText(text: string): number {
   );
 }
 
+/** 可估算 token 的工具定义形状（OpenAI Function Calling 下发形态 = `ChatOptions.tools` 的元素） */
+export interface EstimableToolSchema {
+  readonly type: string;
+  readonly function: {
+    readonly name: string;
+    readonly description: string;
+    readonly parameters: Record<string, unknown>;
+  };
+}
+
+/**
+ * 估算工具定义（OpenAI Function Calling 下发形态）的 token 数（CJK 感知，零状态纯函数）。
+ *
+ * 为什么必须计入：`opts.tools` 与 `messages` 同属一次请求的输入载荷（openaiCompatible 原样
+ * 放请求体 `body.tools`；文本化网关则把工具清单拼进 system prompt）——真实 `prompt_tokens`
+ * 含它。漏计 ⇒ 预算固定开销、占用快照底盘、「估算输入」三处系统性偏低（桌面 DSK-009 /
+ * 内核 `TOKEN-ESTIMATE-TOOLS-1`）。
+ *
+ * 口径：对下发形态整体 `JSON.stringify` 后走 `estimateTokensText`（与消息估算同一套
+ * CJK/其他字符分轨 + 一次 ceil）——字段名、引号、括号同样被真实 tokenizer 计费，故按序列化
+ * 全文计，不按字段名/描述分项求和（分项求和放大取整误差且漏结构字符）。
+ *
+ * @param tools 实际下发的工具定义数组（空 / 未传 → 0）
+ * @returns token 数
+ */
+export function estimateToolsTokens(tools: readonly EstimableToolSchema[] | undefined): number {
+  if (!tools || tools.length === 0) return 0;
+  return estimateTokensText(JSON.stringify(tools));
+}
+
 /**
  * 上下文窗口管理器
  *

@@ -1254,13 +1254,16 @@ const REACHABLE_MEMBERS: Record<string, { kind: string; members: string[] }> = {
       'getEffectiveContextWindow',
       'getEffectiveMaxTokens',
       'getExclusionRoundIds',
+      // 2026-12-27 TOKEN-ESTIMATE-TOOLS-1（桌面 DSK-009）：固定开销唯一口径（messages[0] + 激活工具
+      // schema 估算）的新增读取面；同批删除两个假口径成员 getRolePackBaseTokens / setRolePackBaseTokens
+      // （只存 systemPromptPrefix 估算、与 occupancy 同名不同量 ⇒ 语义说谎的僵尸成员）。
+      'getFixedOverheadTokens',
       'getLastBudget',
       'getMessages',
       'getMetrics',
       'getPendingInterjections',
       'getRecentHistoryWithinBudget',
       'getReplacedRoundIds',
-      'getRolePackBaseTokens',
       'getTaskTable',
       'getVisibleRoundIds',
       'hasContextCompaction',
@@ -1291,7 +1294,6 @@ const REACHABLE_MEMBERS: Record<string, { kind: string; members: string[] }> = {
       'setCurrentRoundId',
       'setDefaultMaxTokens',
       'setProvider',
-      'setRolePackBaseTokens',
       'setStrategy',
       'shutdownBackgroundTasks',
       'takeAnsweredAsk',

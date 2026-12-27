@@ -11,7 +11,7 @@
  * 私有方法 extractKeyMessages/messageImportance/generateContextSummary 通过公开 API 间接覆盖。
  */
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { ContextManager } from '@/agent/contextManager.js';
+import { ContextManager, estimateTokensText, estimateToolsTokens } from '@/agent/contextManager.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
 import { TRACE_SPANS, type ITracer, type ISpan } from '@/agent/tracer.js';
 import type { LlmProvider, Message } from '@/llm/provider.js';
@@ -1081,5 +1081,46 @@ describe('ContextManager.shouldInjectContextPressureHint（T3 预算预警前一
     ];
     expect(small.shouldInjectContextPressureHint(messages)).toBe(false);
     expect(small.shouldInjectSoftLimitWrapup(messages)).toBe(true);
+  });
+});
+
+// ─── 工具 schema token 估算（TOKEN-ESTIMATE-TOOLS-1 · 桌面 DSK-009） ───
+describe('estimateToolsTokens（工具定义下发形态的 token 估算 · 单源）', () => {
+  const tool = (
+    name: string,
+    description: string,
+    parameters: Record<string, unknown> = { type: 'object', properties: {}, required: [] },
+  ) => ({
+    type: 'function' as const,
+    function: { name, description, parameters },
+  });
+
+  it('未传 / 空数组 → 0（无工具通道不凭空计开销）', () => {
+    expect(estimateToolsTokens(undefined)).toBe(0);
+    expect(estimateToolsTokens([])).toBe(0);
+  });
+
+  it('口径 = 下发形态整体 JSON.stringify 后走 estimateTokensText（结构字符同样计费）', () => {
+    const tools = [tool('read_file', '读取文件内容'), tool('write_file', '写入文件内容')];
+    const expected = estimateTokensText(JSON.stringify(tools));
+    expect(estimateToolsTokens(tools)).toBe(expected);
+    // 结构字符（括号/引号/键名）真的计入：剥掉结构只留 name+description 的估算必然更小
+    expect(expected).toBeGreaterThan(
+      estimateTokensText('read_file读取文件内容write_file写入文件内容'),
+    );
+  });
+
+  it('CJK 描述按 CJK 密度计（同字符数中文比英文贵）且随 schema 膨胀增长', () => {
+    const zh = estimateToolsTokens([tool('t', '描述'.repeat(20))]);
+    const en = estimateToolsTokens([tool('t', 'ab'.repeat(20))]);
+    expect(zh).toBeGreaterThan(en);
+    const bigger = estimateToolsTokens([
+      tool('t', '描述'.repeat(20), {
+        type: 'object',
+        properties: { path: { type: 'string', description: '文件路径'.repeat(5) } },
+        required: ['path'],
+      }),
+    ]);
+    expect(bigger).toBeGreaterThan(zh);
   });
 });

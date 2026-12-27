@@ -56,7 +56,6 @@ import {
   buildWorkOrderContextBlock,
   buildDelegationRuleContextBlock,
 } from '@/agent/assembler.js';
-import { estimateTokensMessages } from '@/agent/contextManager.js';
 import { SeedOrchestrator } from '@/agent/seed/index.js';
 // 输入增强管线（角色/记忆/技能增强，Agent 只保留编排调用点）
 import type { ContextPreparer } from '@/agent/contextPreparer.js';
@@ -1391,7 +1390,7 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       // 工具 allow-only 集（工具面排他轴）：与 denyTools 同形态，从 #config 透传进装配器。
       // 与构造段成对——少任何一段，字段都到不了执行器（类型系统不会报，暴露面静默全开）。
       allowOnlyTools: this.#config.allowOnlyTools,
-      // 运行环境提供者：漏转发 ⇒ 装配期初始前缀缺「## 运行环境」段（rolePackBaseTokens 也随之偏小）；
+      // 运行环境提供者：漏转发 ⇒ 装配期初始前缀缺「## 运行环境」段（固定开销也随之偏小）；
       // 每轮 prepare 刷新会按 #config 重建前缀自愈，故只在首轮前可见，但装配期快照应与运行期同源。
       environmentProvider: this.#config.environmentProvider,
       // 脚本执行 node 路径（可选）：透传装配 → toolExecutor/assembler 脚本执行回调
@@ -1713,8 +1712,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       delegationRuleContext,
     );
     this.loop.refreshRolePackPrefix(newPrefix);
-    // 角色包底盘占用随切换实时更新（不依赖跑 prepare）：装配此刻即确定的真值
-    this.loop.setRolePackBaseTokens(estimateTokensMessages([{ content: newPrefix }]));
+    // 底盘占用无需另报：refreshRolePackPrefix 已重建 messages[0]，loop 侧固定开销/占用快照
+    // 从同一真源（getFixedOverheadTokens）实时派生（含工具 schema），不再有「切包后旧值残留」。
     // 同步注入角色包策略的 ChatOptions 覆盖项（temperature / outputLimit）
     // 键恒为 activePack：buildChatOptionsFromStrategy 读激活包策略，不随本轮装配视角变
     this.loop.setChatOptions(this.buildChatOptionsFromStrategy());
