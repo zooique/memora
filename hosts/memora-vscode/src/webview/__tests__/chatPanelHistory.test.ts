@@ -1709,7 +1709,7 @@ describe('chatPanel 会话管理（2026-08-17 重构：标题条按钮 + 历史�
       getCheckpoint: () => null,
       getMetrics: () => ({
         context: {
-          // 角色包切换后的底盘占用（内核已在切换时 setRolePackBaseTokens 重算）
+          // 角色包切换后的底盘占用（内核已在切换时按 getFixedOverheadTokens 重算）
           occupancy: { rolePackBaseTokens: 9000 } as never,
           rolePackBaseTokens: 9000,
         },

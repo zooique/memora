@@ -281,7 +281,7 @@ export class PanelSnapshots {
     const ctx = agent.getMetrics().context;
     const occ = ctx.occupancy;
     if (!occ) return;
-    // 角色包底盘占用可能已在切换时由内核刷新（setRolePackBaseTokens），早于下一轮 prepare；
+    // 角色包底盘占用可能已在切换时由内核刷新（loop.getFixedOverheadTokens 实时派生），早于下一轮 prepare；
     // 用最新底盘值覆盖快照中的旧值，使圆环在角色包切换即时反映，无需等到下一轮。
     const freshRolePack = ctx.rolePackBaseTokens;
     if (freshRolePack !== undefined && freshRolePack !== occ.rolePackBaseTokens) {

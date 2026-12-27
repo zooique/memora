@@ -305,7 +305,7 @@ export function createChatNoticeOps(deps: ChatNoticeOpsDeps): ChatNoticeOps {
       deps.postCapabilityBadge();
       // 角色切换后「启用角色包」技能源变化 → 刷新技能清单（composer 动态下拉与设置面板同步，SSOT）
       deps.pushSkillList();
-      // 角色包底盘占用随切换实时反映到输入区圆环（内核已在切换时重算 setRolePackBaseTokens，
+      // 角色包底盘占用随切换实时反映到输入区圆环（内核已在切换时重建 messages[0] 并重算固定开销，
       // 此处直接推当前占用快照即可，不重算、不依赖跑 prepare——切角色包即刷新占用）
       deps.postContextOccupancy();
     },

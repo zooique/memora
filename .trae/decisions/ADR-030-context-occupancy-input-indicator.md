@@ -6,6 +6,7 @@ description: 输入区上下文占用指示器——单一真理源 = 内核 pre
 # ADR-030 · 输入区上下文占用指示器（内核算、宿主传、webview 渲）
 
 > **状态**：✅ 已接受
+> **订正（2026-12-27）**：下文「装配期真值前移」段所述 `AgentLoopOptions.rolePackBaseTokens` 注入与 `setRolePackBaseTokens` 写入链已于 `TOKEN-ESTIMATE-TOOLS-1` 退役删除（该口径只算前缀估算、与 `occupancy.rolePackBaseTokens` 同名不同量且漏工具 schema）。现行唯一真源 = `AgentLoop.getFixedOverheadTokens()`（`messages[0]` 全文 + 当前激活工具 schema 估算），`AgentMetrics.context.rolePackBaseTokens` 与 `occupancy.rolePackBaseTokens` 实时同源派生；宿主 `postOccupancy` 的「不一致时用 `estimateOccupancy` 重算」分支保留作兜底。下文旧接线描述保留作历史记录。
 > **日期**：2026-08-30
 > **依赖**：[ADR-029](./ADR-029-context-window-resolution-host-injection.md)（上下文窗口解析归宿主注入）、④ 预算可视化（`contextPreparer.recordBudget` / `loop.getMetrics().context.budget` 已规划）
 > **来源**：用户对齐阿里 Qoder / 腾讯 WorkBuddy 输入区上下文占用比例条体验
