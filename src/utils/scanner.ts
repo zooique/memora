@@ -7,7 +7,7 @@
  * 使用异步 I/O（与 ToolExecutor 保持一致）。
  */
 
-import { readFile, readdir, access, lstat, stat } from 'node:fs/promises';
+import { readFile, readdir, lstat, stat } from 'node:fs/promises';
 import { resolve, join, basename, sep } from 'node:path';
 import { parseFrontmatter } from '@/utils/frontmatter.js';
 import { getLogger } from '@/utils/loggerHolder.js';
@@ -116,18 +116,18 @@ export function extractDisplayName(body: string): string | undefined {
  * @returns 解析后的条目列表
  */
 export async function scanMarkdownDir(dir: string): Promise<ScannedMarkdownEntry[]> {
-  try {
-    await access(dir);
-  } catch {
-    getLogger().debug({ dir }, '扫描目录不存在，跳过');
-    return [];
-  }
-
   let items: string[];
   try {
     items = await readdir(dir);
-  } catch {
-    getLogger().warn({ dir }, '扫描目录失败');
+  } catch (err) {
+    // 不先 `access(dir)` 探测：Electron 的 asar fs patch 对**目录**的 access 恒报 ENOENT（文件正常），
+    // 打包态会把「目录存在且可读」误判成不存在，整份内置资产静默变成空（DSK-169 首打实测）。
+    // readdir 对 asar 目录可用，且它自己就承担存在性判断——按错误码分档即可。
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      getLogger().debug({ dir }, '扫描目录不存在，跳过');
+    } else {
+      getLogger().warn({ dir, err }, '扫描目录失败');
+    }
     return [];
   }
 
@@ -322,7 +322,7 @@ export async function discoverLayer3(skillDir: string): Promise<DiscoveredLayer3
   const scriptsDir = join(skillDir, SCRIPTS_SUBDIR);
   let scripts: DiscoveredLayer3['scripts'] = [];
   try {
-    await access(scriptsDir);
+    // 同 scanMarkdownDir：不用 access(目录) 做前置（asar 目录恒 ENOENT），直接读
     scripts = await readScriptFiles(scriptsDir);
   } catch {
     // scripts/ 目录不存在，跳过
@@ -344,7 +344,7 @@ async function scanResourceSubdir(
 ): Promise<Array<{ path: string; size: number; subdir: ResourceSubdir }>> {
   const dir = join(skillDir, subdir);
   try {
-    await access(dir);
+    // 不用 access(目录) 做前置：Electron asar 下目录级 access 恒 ENOENT（见 scanMarkdownDir 注释）
     return await readResourceFiles(dir, '', subdir);
   } catch {
     // 目录不存在，跳过

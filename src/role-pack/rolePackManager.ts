@@ -4,7 +4,7 @@
  * 注意：基类**不含关键词匹配**（角色包为手动切换，keywords/trigger 无消费方、无自动匹配链）。
  * manifest.json 为唯一核心控制文件，内容文件独立按路径注册装载。
  */
-import { readFile, readdir, access, stat, realpath } from 'node:fs/promises';
+import { readFile, readdir, stat, realpath } from 'node:fs/promises';
 import { join, dirname, relative, isAbsolute, extname } from 'node:path';
 import { logger } from '@/logging/logger.js';
 import { getLogger } from '@/utils/loggerHolder.js';
@@ -858,7 +858,8 @@ export class RolePackManager extends ConfigResourceManager<RolePack> {
   private async buildFromDir(dir: string): Promise<(RolePack & { packageRoot: string })[]> {
     let entries: string[];
     try {
-      await access(dir);
+      // 不先 `access(dir)` 探测：Electron 的 asar fs patch 对**目录**的 access 恒报 ENOENT
+      // （文件正常），打包态会把存在的内置角色包目录判成不存在、静默扫到 0 个包（DSK-169 首打实测）。
       // 按字典序排序，保证扫描顺序确定性（避免文件系统依赖）
       entries = (await readdir(dir))
         .filter((f) => !f.startsWith('.') && !f.startsWith('_') && !EXCLUDED_FILES.has(f))
