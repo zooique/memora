@@ -63,6 +63,13 @@ export interface ProviderEntryConfig {
   temperature?: number;
   /** 上下文窗口（token），未配置时回退到 memory.maxContextTokens */
   contextWindow?: number;
+  /** 界面展示名（可选；由宿主界面消费，内核不参与路由或日志身份；缺省由宿主回落别名 / model） */
+  displayName?: string;
+  /**
+   * 输出预算（token，可选）：作为 Agent 每轮请求的默认 max_tokens（与角色包 outputLimit 取小）。
+   * 缺省不传 max_tokens（回服务端默认）；内核不对上限做区间裁决，超模型能力由 API 可见报错。
+   */
+  maxTokens?: number;
   /**
    * 是否支持原生工具调用（OpenAI Function Calling tools 协议）。
    * 本地运行时（Ollama/LM Studio 等）是否支持原生 FC 无法从 baseUrl 推断，搬到配置显式声明。

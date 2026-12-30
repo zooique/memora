@@ -492,6 +492,59 @@ describe('config/loader · 多 Provider 与高级配置', () => {
       expect(config.llm.providers!.junk!.supportsVision).toBeUndefined();
     });
 
+    it('displayName 去首尾空白后保真透传；空白串 / 非字符串按未配置处理', async () => {
+      const configPath = writeConfigFile({
+        llm: {
+          providers: {
+            named: { provider: 'openai', model: 'gpt-4o', displayName: '  主力视觉  ' },
+            blank: { provider: 'openai', model: 'gpt-4o', displayName: '   ' },
+            junk: { provider: 'openai', model: 'gpt-4o', displayName: 123 },
+          },
+          active: 'named',
+        },
+      });
+
+      const config = await loadConfig(configPath);
+
+      expect(config.llm.providers!.named!.displayName).toBe('主力视觉');
+      expect(config.llm.providers!.blank!.displayName).toBeUndefined();
+      expect(config.llm.providers!.junk!.displayName).toBeUndefined();
+      expect(Object.hasOwn(config.llm.providers!.blank!, 'displayName')).toBe(true);
+    });
+
+    it('maxTokens 正整数保真并向下取整；0 / 负数 / 非有限数 / 字符串按未配置处理', async () => {
+      const configPath = writeConfigFile({
+        llm: {
+          providers: {
+            good: { provider: 'openai', model: 'gpt-4o', maxTokens: 4096 },
+            frac: { provider: 'openai', model: 'gpt-4o', maxTokens: 1.9 },
+            zero: { provider: 'openai', model: 'gpt-4o', maxTokens: 0 },
+            neg: { provider: 'openai', model: 'gpt-4o', maxTokens: -8 },
+            str: { provider: 'openai', model: 'gpt-4o', maxTokens: '4096' },
+          },
+          active: 'good',
+        },
+      });
+
+      const config = await loadConfig(configPath);
+
+      expect(config.llm.providers!.good!.maxTokens).toBe(4096);
+      expect(config.llm.providers!.frac!.maxTokens).toBe(1);
+      expect(config.llm.providers!.zero!.maxTokens).toBeUndefined();
+      expect(config.llm.providers!.neg!.maxTokens).toBeUndefined();
+      expect(config.llm.providers!.str!.maxTokens).toBeUndefined();
+    });
+
+    it('displayName / maxTokens 未配置时保持 undefined（不注入默认值）', async () => {
+      const configPath = writeConfigFile();
+
+      const config = await loadConfig(configPath);
+
+      const provider = config.llm.providers!.deepseek!;
+      expect(provider.displayName).toBeUndefined();
+      expect(provider.maxTokens).toBeUndefined();
+    });
+
     it('旧配置残留已删除的能力位：加载成功、不报错、不透传（未知键静默忽略）', async () => {
       // 判据：已删除的能力位不得让旧配置加载失败；加载器只挑已知键 ⇒ 未知键静默忽略
       const configPath = writeConfigFile({

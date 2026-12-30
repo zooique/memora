@@ -258,6 +258,12 @@ function validateContextWindow(value: unknown): number | undefined {
   return value;
 }
 
+function validateMaxTokens(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  if (value < 1) return undefined;
+  return Math.floor(value);
+}
+
 function validatePermission(value: unknown): 'owner' | 'guest' {
   if (value === undefined || value === null) {
     return DEFAULT_CONFIG.security.permission;
@@ -330,6 +336,11 @@ function parseProviders(value: unknown): Record<string, ProviderEntryConfig> | u
       apiKey: typeof p.apiKey === 'string' && p.apiKey ? p.apiKey : undefined,
       temperature: p.temperature !== undefined ? validateTemperature(p.temperature, 0) : undefined,
       contextWindow: validateContextWindow(p.contextWindow),
+      displayName:
+        typeof p.displayName === 'string' && p.displayName.trim()
+          ? p.displayName.trim()
+          : undefined,
+      maxTokens: validateMaxTokens(p.maxTokens),
       // 能力位：三态保真透传——显式 true/false 如实保留，
       // 仅未配置（undefined）才由下游 Provider 内回落默认（toolCalling 默认 true、vision 默认 false）。
       supportsToolCalling:
