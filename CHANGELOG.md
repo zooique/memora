@@ -12,6 +12,8 @@
 
 ### Added（内核）
 
+- **LLM `ProviderEntryConfig` 新增 `supportsVision` 三态能力位解析（`PROVIDER-VISION-SCHEMA-1` / 桌面 DSK-311 跨仓根因）**：`ProviderEntryConfig`（`src/llm/types.ts`）新增可选 `supportsVision?: boolean`，`loader.parseProviders`（`src/config/loader.ts`）对 `llm.providers.<别名>.supportsVision` 按三态解析——布尔原样保留（`true` / `false`），缺失或非布尔一律 `undefined`（与 `supportsToolCalling` 同口径，不把字符串 `"true"` 当 true）。此前内核 `ProviderConfig` / `createProviderFromConfig` / `OpenAICompatibleProvider` 早已消费 `supportsVision`（缺省 `false`），但配置装载层不解析导致配置文件里写的能力位被静默丢弃、每个条目都被当成不支持视觉。**对消费者**：仅新增一个可选配置字段（纯增量），不读它的宿主行为不变；读了并以 `ProviderConfig.supportsVision` 传入的宿主，配置里的 `true` 首次真正生效。**已知边界**：只补配置装载层的解析与三态口径，`dist` 需重新构建后宿主才能拿到新字段；`supportsToolCalling` / `contextWindow` 本已解析，未改动。验证见台账 `PROVIDER-VISION-SCHEMA-1`。
+
 - **web_fetch 联网安全收口（`WEB-FETCH-SSRF-1`）**：① 默认 `FetchWebFetchProvider` 新增目标地址策略（`src/web-fetch/fetchAddressPolicy.ts`）：本机/私网/链路本地/保留/CGNAT/文档/组播等地址段一律拒绝，IP 字面量直接判定、域名解析到任一屏蔽地址即拒，重定向改为手动逐跳复核（最多 5 跳、整链共用 10s deadline），地址策略**始终生效**、不受确认开关影响；拒绝时 `safeFetch` 如实返回「不在允许抓取范围」而不回「请稍后重试/检查网络连接」。② `AgentOptions.confirmWebFetch`（缺省 `false`）与 `SecurityGuard.requestWebFetchConfirmation(url, description?)`（走既有 `confirmGate`，`tool='web_fetch'`、`source='builtin'`、`hasDiff=false`；guest 或开关开启时弹确认，未注入 handler fail-closed）；`web_fetch` 拒绝时返回 `[ERR:WEB_FETCH_DECLINE]` 并 emit `blocked / permission_denied`、不调用抓取器。**对消费者**：不设 `confirmWebFetch` 的宿主行为保持不变（仅多出始终生效的内网地址拦截，若原本故意抓本机/内网地址会被拒）；公开面仅增 `AgentOptions.confirmWebFetch` 与 `SecurityGuard` 的 `confirmWebFetch` / `requestWebFetchConfirmation` 三处成员，零删除、零导出变更。**已知边界**：出站前 DNS 预检与 `fetch` 内部解析之间的极小 DNS rebinding 窗口未完全封死（需要替换传输层才能根除），台账如实登记。
 
 ### Fixed（内核）
