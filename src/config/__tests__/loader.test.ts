@@ -432,6 +432,64 @@ describe('config/loader · 多 Provider 与高级配置', () => {
 
       const provider = config.llm.providers!.deepseek!;
       expect(provider.supportsToolCalling).toBeUndefined();
+      expect(provider.supportsVision).toBeUndefined();
+    });
+
+    it('supportsVision 显式 true 应保真透传（按条目声明视觉能力）', async () => {
+      const configPath = writeConfigFile({
+        llm: {
+          providers: {
+            vision: {
+              provider: 'openai',
+              model: 'gpt-4o',
+              supportsVision: true,
+            },
+          },
+          active: 'vision',
+        },
+      });
+
+      const config = await loadConfig(configPath);
+
+      expect(config.llm.providers!.vision!.supportsVision).toBe(true);
+    });
+
+    it('supportsVision 显式 false 应保真透传（不得被剥成 undefined 后静默回退）', async () => {
+      const configPath = writeConfigFile({
+        llm: {
+          providers: {
+            textOnly: {
+              provider: 'deepseek',
+              model: 'deepseek-chat',
+              supportsVision: false,
+            },
+          },
+          active: 'textOnly',
+        },
+      });
+
+      const config = await loadConfig(configPath);
+
+      expect(config.llm.providers!.textOnly!.supportsVision).toBe(false);
+    });
+
+    it('supportsVision 非布尔值应按未配置处理（undefined），不把字符串当真值', async () => {
+      const configPath = writeConfigFile({
+        llm: {
+          providers: {
+            junk: {
+              provider: 'deepseek',
+              model: 'deepseek-chat',
+              supportsVision: 'true',
+            },
+          },
+          active: 'junk',
+        },
+      });
+
+      const config = await loadConfig(configPath);
+
+      expect(config.llm.providers!.junk!.supportsVision).toBeUndefined();
     });
 
     it('旧配置残留已删除的能力位：加载成功、不报错、不透传（未知键静默忽略）', async () => {

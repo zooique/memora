@@ -68,6 +68,11 @@ export interface ProviderEntryConfig {
    * 本地运行时（Ollama/LM Studio 等）是否支持原生 FC 无法从 baseUrl 推断，搬到配置显式声明。
    */
   supportsToolCalling?: boolean;
+  /**
+   * 是否支持图片输入（视觉）。缺省由下游 Provider 回落默认（false，fail-closed）；
+   * 显式 true/false 如实保真透传——按条目声明，不靠全局开关推断。
+   */
+  supportsVision?: boolean;
 }
 
 /** LLM 任务类型：按任务复杂度路由到不同 Provider/模型（simple/reasoning/code/summary） */
