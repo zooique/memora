@@ -47,6 +47,8 @@ import type {
   ResidentRulesManager,
   ResidentSegmentReport,
 } from '@/agent/managers/residentRules.js';
+import type { ProjectRulesManager } from '@/agent/managers/projectRules.js';
+import { combineRuleSegments } from '@/agent/managers/projectRules.js';
 import type { MemoryInspector } from '@/agent/managers/memoryInspector.js';
 import { createDefaultGCService, type GCService, type GCResult } from '@/memory/gcService.js';
 import {
@@ -160,6 +162,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
    * getter 只读消费本轮求值快照（失效徽标）。
    */
   private residentRules: ResidentRulesManager | null = null;
+  /** ProjectRulesManager（固定目录 `.memora/rules` 项目规则层，文件头字段驱动生效） */
+  private projectRules: ProjectRulesManager | null = null;
 
   // ─── 纯内部组件聚合（无宿主 getter 契约，init 后填充、close 统一清空） ───
   /**
@@ -290,8 +294,9 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       // 挂载清单（S1a）：透传装配（undefined 原样保留——技能侧 undefined = 默认全挂，不得归一成 []）
       toolMounts: opts.toolMounts,
       skillMounts: opts.skillMounts,
-      // 工作区信任态（宿主 vscode.workspace.isTrusted 的现读快照）：唯一消费面 = 常驻规则层
+      // 工作区信任态（宿主 vscode.workspace.isTrusted 的现读快照）：唯一消费面 = 旧作品投影常驻规则层
       // fail-closed 闸（判据见 residentRules.isResidentLayerEnabled）；非 true 一律按未信任。
+      // 固定目录 .memora/rules 项目规则层不受它约束（只看文件头字段）。
       // 无默认值归一（保持 undefined 原样）——「缺省」必须与「false」同一结论，不得在配置层补 true。
       workspaceTrusted: opts.workspaceTrusted,
       // 宿主审批/审计/参数改写通道，透传供装配阶段与内部幂等检查组合为一处执行前检查点
@@ -565,8 +570,9 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       refreshRolePackPrefixForRound: (roundRole) => this.refreshRolePackPrefixForRound(roundRole),
       // 常驻规则刷新：turn 入口（prepare.run / runResume）await 本回调读盘，
       // 随后同一条链里的 refreshRolePackPrefixForRound 同步读缓存注入段（顺序由 refreshTurnAssembly 固定）
-      refreshResidentRulesContext: async () => {
+      refreshResidentRulesContext: async (turnInput) => {
         await this.residentRules?.refresh();
+        await this.projectRules?.refresh(turnInput);
       },
       consumeExecutionStream: (source, signal) => this.consumeExecutionStream(source, signal),
       getBackgroundProvider: () => this.#backgroundProvider,
@@ -1400,7 +1406,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       // 挂载清单（S1a）：透传装配 → ToolExecutor.setToolMounts / SkillManager.setMountedSkills
       toolMounts: this.#config.toolMounts,
       skillMounts: this.#config.skillMounts,
-      // 工作区信任态：透传装配 → ResidentRulesManager 的 fail-closed 闸（非 true = 整层不装配）
+      // 工作区信任态：透传装配 → 旧 ResidentRulesManager 的 fail-closed 闸（非 true = 旧层不装配）；
+      // 固定目录 .memora/rules 的 ProjectRulesManager 不消费此值
       workspaceTrusted: this.#config.workspaceTrusted,
       existingSkillManager: this.skillManager,
       // 策略覆盖不经组装器：AssembleInput 零消费，真实消费链 = 本类
@@ -1457,6 +1464,7 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
     this.memoryInspector = result.memoryInspector;
     this.workProjection = result.workProjection;
     this.residentRules = result.residentRules;
+    this.projectRules = result.projectRules;
     this.internals.sessionArchiver = result.sessionArchiver;
     this.textPolisher = result.textPolisher;
     this.internals.roundSummaryGenerator = result.roundSummaryGenerator;
@@ -1677,9 +1685,12 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
     const globalSkillList = this.skillManager?.buildSkillList() ?? '';
     // 作品投影装配块：缓存于 manager（装配时刷新 + register_work 更新），同步读取即可
     const workProjectionContext = this.workProjection?.contextBlock() ?? '';
-    // 项目规则段：同步读缓存（本轮入口已 await refresh；未信任 / 无条目时为空串）。
+    // 项目规则段：同步读缓存（本轮入口已 await refresh；`.memora/rules` 空段与旧常驻段空段自动跳过）。
     // 禁止在此做 IO —— 本函数是同步 void 刷新链，读盘必须在 turn 入口（refreshTurnAssembly）。
-    const residentRulesContext = this.residentRules?.contextBlock() ?? '';
+    const residentRulesContext = combineRuleSegments(
+      this.projectRules?.contextBlock(),
+      this.residentRules?.contextBlock(),
+    );
     // 运行环境事实段（命令执行能力方案 §10.4-②）：同步取宿主快照并格式化（未注入 → 空串不注入）。
     // getEnvironment 为同步接口，刷新路径（本函数为同步 void）可无等待拉取最新快照；
     // 环境事实是低频变化数据，宿主可自行缓存，内核每次重建前缀即拉最新。
@@ -2342,6 +2353,7 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
     this.memoryInspector = null;
     this.workProjection = null;
     this.residentRules = null;
+    this.projectRules = null;
     this.textPolisher = null;
     this._sessionManager = null;
     this.projectManager = null;

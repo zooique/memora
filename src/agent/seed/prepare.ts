@@ -79,7 +79,7 @@ export class SeedPrepare {
 
     // turn 入口统一装配刷新：先 await 常驻规则读盘，再按 active 任务项同步刷新前缀
     // （唯一组合函数，与 runResume 共用；active 谓词只在组合函数里出现一次）
-    await refreshTurnAssembly(this.deps);
+    await refreshTurnAssembly(this.deps, input);
 
     // 会议机制实施前提②：组/成员清单暴露给 LLM（防编造角色名）——仅当 activePack 是某组组长时注入
     const teamContext = rolePackManager?.buildTeamContextBlock() ?? '';
@@ -168,9 +168,9 @@ export class SeedPrepare {
  *
  * @param deps 种子依赖（常驻规则刷新门面 + 刷新前缀能力）
  */
-export async function refreshTurnAssembly(deps: SeedDeps): Promise<void> {
+export async function refreshTurnAssembly(deps: SeedDeps, turnInput?: string): Promise<void> {
   try {
-    await deps.refreshResidentRulesContext?.();
+    await deps.refreshResidentRulesContext?.(turnInput);
   } catch (err) {
     // 防御位：本轮不注入项目规则，继续本轮（不中断 turn；措辞与内层降级一致，便于排障时区分来源）
     logger.warn({ err }, '注入边界：项目规则刷新抛错，已忽略（本轮不注入，不中断 turn）');

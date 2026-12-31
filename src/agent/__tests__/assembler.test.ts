@@ -154,11 +154,11 @@ describe('assembleComponents', () => {
   // ─── 组装成功 + 返回值完整性 ────────────────────────────
 
   describe('组装成功 + 返回值完整性', () => {
-    it('返回 AssembleOutput 包含全部 14 个字段', async () => {
+    it('返回 AssembleOutput 包含全部 15 个字段', async () => {
       const output = await assembleComponents(createPctx(), createInput());
 
-      // 14 个字段全部存在（history/loop/toolExec/backgroundTasks/
-      // workProjection/residentRules/skillManager/memoryInspector/roundSummaryGenerator/
+      // 15 个字段全部存在（history/loop/toolExec/backgroundTasks/
+      // workProjection/residentRules/projectRules/skillManager/memoryInspector/roundSummaryGenerator/
       // sessionArchiver/textPolisher/rolePackManager/
       // sessionManager——由组装器创建，先于 loop/
       // contextPreparer）
@@ -169,6 +169,7 @@ describe('assembleComponents', () => {
         'backgroundTasks',
         'workProjection',
         'residentRules',
+        'projectRules',
         'skillManager',
         'memoryInspector',
         'roundSummaryGenerator',
@@ -189,6 +190,7 @@ describe('assembleComponents', () => {
       expect(output.toolExec).toBeDefined();
       expect(output.workProjection).toBeDefined();
       expect(output.residentRules).toBeDefined();
+      expect(output.projectRules).toBeDefined();
       expect(output.skillManager).toBeDefined();
       expect(output.memoryInspector).toBeDefined();
       expect(output.rolePackManager).toBeDefined();
@@ -234,6 +236,26 @@ describe('assembleComponents', () => {
       expect(output.residentRules.contextBlock()).toContain('本仓库文档一律用中文');
       // §4.4：项目规则条目不留索引块（否则同一对象两种描述 + 诱导二次 read_file）
       expect(output.workProjection.contextBlock()).toBe('');
+    });
+
+    it('固定目录 `.memora/rules` 不依赖 workspaceTrusted：文件头 alwaysApply: true 即注入正文', async () => {
+      mkdirSync(join(projectPath, '.memora', 'rules', 'sub'), { recursive: true });
+      writeFileSync(
+        join(projectPath, '.memora', 'rules', 'always.md'),
+        '---\nalwaysApply: true\ndescription: 固定目录规则\n---\n固定目录规则正文\n',
+        'utf-8',
+      );
+      writeFileSync(
+        join(projectPath, '.memora', 'rules', 'sub', 'smart.md'),
+        '---\nalwaysApply: false\ndescription: 数据库迁移规则\n---\n智能规则正文\n',
+        'utf-8',
+      );
+      const output = await assembleComponents(createPctx(), createInput());
+      const segment = output.projectRules.contextBlock();
+      expect(segment).toContain('固定目录规则正文');
+      expect(segment).not.toContain('智能规则正文');
+      expect(segment).toContain('数据库迁移规则');
+      expect(output.projectRules.report?.rules.map((r) => r.mode)).toEqual(['always', 'smart']);
     });
   });
 

@@ -42,6 +42,7 @@ import type { ProjectContext } from '@/memory/projectManager.js';
 import { SkillManager } from '@/skill/skillManager.js';
 import { WorkProjectionManager } from '@/agent/managers/workProjection.js';
 import { ResidentRulesManager } from '@/agent/managers/residentRules.js';
+import { ProjectRulesManager, combineRuleSegments } from '@/agent/managers/projectRules.js';
 import { SessionArchiver } from '@/agent/managers/sessionArchiver.js';
 import { MemoryInspector } from '@/agent/managers/memoryInspector.js';
 import { TextPolishManager } from '@/agent/managers/textPolishManager.js';
@@ -948,6 +949,8 @@ export interface AssembleOutput {
   workProjection: WorkProjectionManager;
   /** 项目规则管理器（每轮 refresh 缓存，同步 contextBlock 供 system prompt 注入） */
   residentRules: ResidentRulesManager;
+  /** 项目规则管理器（固定目录 `.memora/rules`，文件头字段驱动生效，不依赖信任确认） */
+  projectRules: ProjectRulesManager;
   skillManager: SkillManager;
   memoryInspector: MemoryInspector;
   /** 会话归档器（负责生成/更新 SessionMeta） */
@@ -1419,6 +1422,10 @@ export async function assembleComponents(
     isListMalformed: () => workProjection.isFileMalformed,
   });
 
+  // 项目规则层（对齐主流）：固定目录 `<project>/.memora/rules` + 文件头字段驱动；
+  // 不受 workspaceTrusted 约束——用户已确认规则开启只看文件开头字段。
+  const projectRules = new ProjectRulesManager({ projectDir: projectPath });
+
   const toolExec = new ToolExecutor(
     projectPath,
     pctx.security,
@@ -1691,6 +1698,11 @@ export async function assembleComponents(
   // 否则 setResident / 单测单独使用 residentRules 时会读到陈旧清单。
   // 读盘失败一律降级（不抛错），装配不因常驻段失败而中断。
   await residentRules.refresh();
+  await projectRules.refresh();
+  const residentRulesContext = combineRuleSegments(
+    projectRules.contextBlock(),
+    residentRules.contextBlock(),
+  );
 
   // 运行环境事实段（命令执行能力方案 §10.4-②）：从宿主环境提供者同步取快照并格式化。
   // getEnvironment 同步返回（探测节奏宿主自理，内核零等待）；未注入/返回 null → 空串不注入。
@@ -1719,8 +1731,8 @@ export async function assembleComponents(
       imageReadPort: input.imageReadPort,
       workProjectionContext,
       environmentContext,
-      // 项目规则段：同步读上一步 refresh 得到的段（未信任 / 无条目 / 读失败时为空串，不注入）
-      residentRulesContext: residentRules.contextBlock(),
+      // 项目规则段：同步读上一步 refresh 得到的段（`.memora/rules` 与旧常驻段合并，空串不注入）
+      residentRulesContext,
     });
   loopRef = loop;
 
@@ -1749,7 +1761,7 @@ export async function assembleComponents(
     skillManager,
     workProjectionContext,
     environmentContext,
-    residentRulesContext: residentRules.contextBlock(),
+    residentRulesContext,
     locale,
   };
   // 在途子会话计数：只用于并发闸，不参与深度判定（深度由「子装配不注入端口」结构性保证）
@@ -1815,6 +1827,7 @@ export async function assembleComponents(
     backgroundTasks,
     workProjection,
     residentRules,
+    projectRules,
     skillManager,
     memoryInspector,
     sessionArchiver,

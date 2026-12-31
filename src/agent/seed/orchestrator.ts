@@ -137,7 +137,7 @@ export class SeedOrchestrator {
     // 不刷新会以组长前缀回答组员任务项（loop 迭代内经 getTaskTable→applyActivePlanItemAssembly 的刷新
     // 晚于 buildChatOptions，首迭代仍有一轮窗口）；常驻规则同理必须在本轮读盘后注入，不许沿用旧缓存。
     // active 任务项谓词只在组合函数里出现一次——入口再抄一份 = 双份判据漂移且无测试会红。
-    await refreshTurnAssembly(this.deps);
+    await refreshTurnAssembly(this.deps, input);
 
     // 交互输入归属当前 turn 节点（SSOT：roundId 唯一锚点=prepare appendUser 的 head roundId，
     // 不重新 alloc——turn 不在交互输入处分裂）。空 roundId 时 fallback alloc。

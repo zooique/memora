@@ -165,6 +165,8 @@ const OUT_OF_SCOPE_TAGS: Readonly<Record<string, readonly string[]>> = {
   // 做出「纳入扫描面还是明确排除」的判断——此处排除的理由写在上面一句。
   'llm/openaiCompatible.ts': ['DONE', '图片不可用 ${att.sha256.slice(0, 8)}'],
   'logging/logger.ts': ['${targetLevel.toUpperCase()}', 'REDACTED'],
+  // 同属「提取器边界产物」：glob → RegExp 的字符类模板片段，非工具结果 / 系统提示文案。
+  'agent/managers/projectRules.ts': ['${safeCls}'],
 };
 
 /**
@@ -211,6 +213,9 @@ const GRAMMAR_BLIND_TAGS: Readonly<Record<string, readonly string[]>> = {
   'agent/toolResultOffload.ts': ['工具结果已卸载至磁盘'],
   // ── 提取器已知边界产物（非真实标签）──
   'web-search/fetchWebSearchProvider.ts': ['^>'],
+  // glob → RegExp 源码片段（`'[^/]*'` / `'[^/]'` / `'['` / `` `[${safeCls}]` ``）：首字符 `[` 被扫描器当成标签开头；
+  // 实际是路径匹配规则的一段正则字符类，不进入任何 tool_result / 通道正文（只拼进内部 RegExp）。
+  'agent/managers/projectRules.ts': ['', '^/'],
 };
 
 /**

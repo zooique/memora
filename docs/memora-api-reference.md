@@ -59,6 +59,14 @@ configDir/
 ```
 
 > **skills 两种形式（两级技能共用统一格式）**：全局技能池（`configDir/skills/`）与角色包内嵌技能（`role-packs/<名>/skills/`）采用**同一套**技能格式，仅激活条件不同（全局始终激活，角色包技能随角色激活）。每个技能为单文件 `*.md` **或** 文件夹 `SKILL.md` 两种形式之一；`references/` / `assets/` 属于**技能内部**的资源目录（文件夹形式的组成部分），非 configDir 或角色包顶层目录。渐进披露：L1 元数据常驻 / L2 `read_skill` 按需读正文 / L3 `read_resource` + `run_skill_script`。
+
+**项目规则（`<projectPath>/.memora/rules/` · 固定目录真源）**：
+
+- 规则是项目仓库内的 Markdown 文件，**不通过信任确认或开关启用**；是否生效只看文件开头 frontmatter 字段（`alwaysApply` / `globs` / `description`）。
+- 目录支持最多 **3 层子文件夹递归**（`rules/` 根为第 0 层，第 1–3 层可读；第 4 层起不进入）；只读 `.md` 文件，忽略 `.` 开头隐藏项，按相对路径排序。
+- 生效方式四档：`alwaysApply: true` → 恒注入正文；`globs`（逗号分隔，支持 `*` / `**` / `?` / `[class]`，无斜杠时也匹配 basename）→ 当前轮输入提及匹配路径时注入正文；`description` → 仅列出 `- <description>（来源：<source>）` 提示按需读取；`manual`（无 `alwaysApply` / `globs` / `description`）→ 仅在用户输入 `@<规则名>` 时注入正文。
+- 单项目规则总正文预算 **32 KB**（超限文件跳过并记入报告，后续较小文件仍可装入）；无闭合 frontmatter / 非法 `alwaysApply` / 空正文 / 二进制等按失败跳过，单条规则坏不影响其它规则或本轮对话。
+- 每轮对话开始时重新扫描（改文件后下一轮即生效）；规则正文与元数据只由内核读取并注入 system prompt，宿主无需也不应自行解析 `.memora/rules`。
 ```
 
 **config.json 大模型列表**（不是独立目录，是配置文件中的映射表）：
@@ -229,7 +237,7 @@ new Agent({
 | `allowOnlyTools` | `readonly string[]` | ❌ | 工具 allow-only 排他集（工具面第三根轴 · 默认 `undefined` ⇒ 未启用，现有消费者逐字不变）：与 `denyTools` 的「全集减名单」相反，这是「全集即名单」——未列入的工具既不出现在提示词工具清单 / `chatOpts.tools`，执行闸（唯一判定点 `ToolExecutor.isToolExposed` 的 allow-only 分支；组面前置否决更前且只挡不放行）也拒绝硬点名调用，且 `customTools`（含 MCP 桥接）与 `DEFAULT_EXPOSED_TOOLS` 常驻集**不再豁免**。空数组 `[]` 是「一个都不给」的显式形态而非默认值。与 `denyTools` 语义互斥，两者同时给出时装配期抛错（fail-closed，避免同一工具两处裁决） |
 | `environmentProvider` | `IEnvironmentProvider` | ❌ | 宿主环境提供者（不配则 system prompt 不注入环境段）：宿主上报运行环境事实（OS / shell / 可用运行时），内核零解释转发。快照另带**可选** `responseLanguageDirective`（宿主自定的一行指令，如回答语言）——同为原样转发，内核不解析、不判定、不追加引导语 |
 | `delegationRuleProvider` | `() => string` | ❌ | 宿主提供「越界交回规则」固定文本（可选）：内核仅在**本会话存在职责边界 `workOrder`** 时，把该文本作为独立系统段零解释投影给 Worker；缺省 `undefined` ⇒ 不注入，既有会话提示词逐字不变。`[HAND_BACK]` 的格式、解析与消费全在宿主，内核只做「有边界才投影」的结构判定，不解析、不裁决协议内容 |
-| `workspaceTrusted` | `boolean` | ❌ | 工作区是否已受信任（宿主作为**新入参**传入的内核事实快照）：内核侧无 `isTrusted` 态，装配期无法现读。**只认严格 `=== true`** 才启用项目规则层；未传 / `false` / 任何非 `true` 值一律按**未信任**处理（fail-closed：不给项目规则正文，不静默扩权）。判据唯一实现 = `src/agent/managers/residentRules.ts` 的 `isResidentLayerEnabled`，消费点禁止各自写 `if (trusted)` |
+| `workspaceTrusted` | `boolean` | ❌ | 工作区是否已受信任（兼容旧宿主的快照入参）：**只作用于旧 `workProjections.json` 中 `resident: true` 的常驻规则层**（只认严格 `=== true` 才启用，否则整层不装配；判据唯一实现 = `src/agent/managers/residentRules.ts` 的 `isResidentLayerEnabled`）。固定目录 `<project>/.memora/rules/` 项目规则层**不受它约束**，开启只看文件头字段 |
 | `scriptNodePath` | `string` | ❌ | node 可执行文件路径：宿主注入真实 node 路径给 L3 脚本执行器（`run_skill_script` / `run_project_script` 的 node 分支）；缺省走 `'node'`（PATH 查找），宿主机无独立 node 时注入可避免 ENOENT |
 | `disabledSkills` | `string[]` | ❌ | 禁用的技能名清单：命中的技能从 L1 清单消失、L2/L3 访问不可用（对 LLM 语义 = 技能不存在，宿主 UI 据同名设置标「已禁用」徽章）。与 `skillMounts` 互不覆盖、取交集（全局禁用优先） |
 | `toolMounts` | `string[]` | ❌ | 工具挂载展开集（S1a）：该角色挂载的池内工具名。装配期可经本选项给初始值；宿主实际在装配期 / 角色包激活态变更 / 挂载表变更时，用当前激活角色包解析挂载表后经 `ToolExecutor.setToolMounts` 注入与更新（MCP 连接后工具名才可知，`server → 工具名` 展开在宿主逐 server 调用点单点完成）。只对 `source: 'mcp'` 的 MCP 桥接工具生效——未命中即对 LLM 不可见、执行闸同拒；`toolWhitelist === null` 不构成对 MCP 的放行。缺省 / 空数组 = 全部 MCP 工具未挂载 |

@@ -265,10 +265,11 @@ describe('refreshTurnAssembly（两个 turn 入口的唯一共用点）', () => 
     expect(mocks.refreshRolePackPrefixForRound).toHaveBeenCalled();
   });
 
-  it('prepare.run 走组合函数（常驻规则刷新恰好一次）', async () => {
+  it('prepare.run 走组合函数（常驻规则刷新恰好一次）并透传本轮输入', async () => {
     const { mocks, deps } = createHarness();
-    await collectGen(new SeedPrepare(deps).run('输入', new AbortController().signal));
+    await collectGen(new SeedPrepare(deps).run('检查 src/foo.ts', new AbortController().signal));
     expect(mocks.refreshResidentRulesContext).toHaveBeenCalledTimes(1);
+    expect(mocks.refreshResidentRulesContext).toHaveBeenCalledWith('检查 src/foo.ts');
   });
 
   it('结构守卫：两个入口都调 refreshTurnAssembly；active 谓词只落一处（禁入口各抄一份）', () => {

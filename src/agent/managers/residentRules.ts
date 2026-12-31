@@ -1,5 +1,9 @@
 /**
- * 项目规则层 — 内核侧唯一判据与渲染（读盘判据 + 两道上限 + 段渲染）
+ * 项目规则层（旧作品投影兼容） — 内核侧唯一判据与渲染（读盘判据 + 两道上限 + 段渲染）
+ *
+ * 兼容说明：本模块只服务旧插件宿主「`workProjections.json` 里 `resident === true` 条目 +
+ * `workspaceTrusted` 闸」兼容层；对齐主流的固定目录项目规则（`<project>/.memora/rules`，
+ * 不消费 `workspaceTrusted`、只看文件头字段）由 `projectRules.ts` 的 `ProjectRulesManager` 实现。
  *
  * 定位：把「作品投影清单里 `resident === true` 的条目」的正文，渲染成系统提示词里的一段
  * 「项目规则」。本模块是这段规则的**单一真理源**——读盘判据、字符上限、段文案、
@@ -93,13 +97,15 @@ export function isNonBooleanResident(entry: Pick<WorkProjectionEntry, 'resident'
 }
 
 /**
- * 项目规则层是否启用（唯一实现）：只有 `workspaceTrusted === true` 才启用。
+ * 旧作品投影常驻规则层是否启用（唯一实现）：只有 `workspaceTrusted === true` 才启用。
+ * 仅作用于 `workProjections.json` 的 `resident` 层；固定目录 `.memora/rules` 的
+ * `ProjectRulesManager` 不调用本函数、不受信任态约束。
  *
  * `undefined`（宿主没传）/ `false` / 其他任何值一律按未信任处理——核内侧没有 `isTrusted` 态，
- * 装配期无法现读，只能由宿主传入事实快照；宁可不给项目规则正文，不静默扩权。
+ * 装配期无法现读，只能由宿主传入事实快照；宁可不给旧常驻规则正文，不静默扩权。
  *
  * @param workspaceTrusted 宿主传入的信任态快照
- * @returns true = 允许读盘并装配项目规则段
+ * @returns true = 允许读盘并装配旧常驻规则段
  */
 export function isResidentLayerEnabled(workspaceTrusted: boolean | undefined): boolean {
   return workspaceTrusted === true;
@@ -126,6 +132,8 @@ export interface ResidentSourceReadOk {
   ok: true;
   /** 源文件正文（原样，不裁切） */
   text: string;
+  /** 原始文件字节数（未解码 / 未剥 BOM / 未净化，供 32KB 预算等按字节计量场景使用） */
+  byteLength: number;
   /** 该条渲染块（`### 来源文件：<source>` + 正文）；单条上限按**本块**计量 */
   block: string;
 }
@@ -259,7 +267,7 @@ export async function readResidentSource(
   // 规则段要的是「可读规则」，两者目标不同。
   const text = stripControlChars(withoutBom);
 
-  return { ok: true, text, block: renderResidentBlock(source, text) };
+  return { ok: true, text, byteLength: buf.length, block: renderResidentBlock(source, text) };
 }
 
 /**

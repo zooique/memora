@@ -67,7 +67,7 @@
 |------|------|------|
 | `AgentOptions.configDir` | 配置根目录（role-packs / skills） | 嵌入宿主程序 |
 | `AgentOptions.dataDir` | 项目运行时数据目录（**必填**；锁 `.lock`、输出卸载 `outputs/`、作品投影落此；记忆库形态由宿主的 `storage` 实现决定） | 宿主自定 |
-| `projectPath/.memora/` | 项目级配置（rules/skills） | 跟作品走 |
+| `projectPath/.memora/` | 项目级配置（rules/skills）；`rules/*.md` 为项目规则固定目录，最多 3 层子目录，文件头 `alwaysApply` / `globs` / `description` 决定生效方式 | 跟作品走 |
 
 **小说生成器推荐布局：**
 ```
@@ -698,7 +698,7 @@ for (const chapter of chapters) {
 
 1. **必填三项：`projectPath` / `provider` / `dataDir`** — 三者均无缺省值，缺一即无法构造（`AgentOptions` 中这三个字段**不带 `?`**，其余全部可选）。`projectPath` 决定项目级配置（`<projectPath>/.memora`）的锚点，`provider` 是前台 LLM 调用入口，`dataDir` 是项目运行时数据目录（锁、输出卸载、作品投影随它落位）。**`storage` 缺省为内置内存实现**（对话与记忆闭环照常，仅不持久化）⇒ 想落盘直接用 `createNodeSqliteStorage`，**无需自实现存储接口**。
 2. **configDir** 指向 Agent 级配置目录，所有项目共享
-3. **项目级 `.memora/`** 只放项目级配置（`rules/`、`skills/`）；运行时数据（锁 `.lock`、输出卸载、作品投影、会话 / 记忆库）落宿主传入的 `dataDir`——第一宿主 memora-vscode 把它放在用户目录 `projects/<项目键>/`
+3. **项目级 `.memora/`** 只放项目级配置（`rules/`、`skills/`）；其中 `.memora/rules/` 是项目规则固定目录（最多 3 层子目录，`.md` 文件头 `alwaysApply` / `globs` / `description` 决定恒注入 / 路径命中 / 仅列描述 / `@` 手动触发，不需要工作区信任确认）；运行时数据（锁 `.lock`、输出卸载、作品投影、会话 / 记忆库）落宿主传入的 `dataDir`——第一宿主 memora-vscode 把它放在用户目录 `projects/<项目键>/`
 4. **角色包只能手动切换**（`agent.switchRolePack(name)` / `agent.rolePack.activate(name)`）——无输入自动匹配、无粘性锁存、无互斥触发；已激活的角色包在当前会话内保持固定（v0.13 已移除自动匹配全链）
 5. **对话历史随 Agent 持久化** — `sessionStore` 是实例级注入的，**切会话不换存储**；未注入则仅内存保存
 6. **Manager 访问器在 `init()` 前返回 `null`** — 所有 `agent.rolePack.xxx()` / `agent.memory.xxx()` 等调用必须在 `init()` 之后

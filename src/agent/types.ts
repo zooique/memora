@@ -817,13 +817,12 @@ export interface AgentOptions {
    */
   delegationRuleProvider?: () => string;
   /**
-   * 工作区是否已受信任（可选）：宿主作为**新入参**传入内核的事实快照。
+   * 工作区是否已受信任（可选，兼容旧宿主作品投影常驻规则层的 fail-closed 闸）。
    *
-   * 为什么必须由宿主传：内核侧没有 `isTrusted` 态（信任是 VS Code 宿主的事实），
-   * 装配期现读在物理上做不到；未传 / `false` / 任何非 `true` 值一律按**未信任**处理
-   * （fail-closed：宁可不给常驻正文，不静默扩权）。判据唯一实现在
-   * `agent/managers/residentRules.ts`，消费面只调用它，禁止各点各写一遍 `if (trusted)`。
-   * 设计锚：`hosts/memora-vscode/docs/resident-layer-design.md` §12.2。
+   * 只作用于 `workProjections.json` 里 `resident: true` 的旧常驻规则层；
+   * 固定目录 `<project>/.memora/rules/*.md` 项目规则层**不受它约束**，开启与否只看文件头字段。
+   * 未传 / `false` / 任何非 `true` 值一律按**未信任**处理；判据唯一实现在
+   * `agent/managers/residentRules.ts` 的 `isResidentLayerEnabled`。
    */
   workspaceTrusted?: boolean;
   /**

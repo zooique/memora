@@ -99,7 +99,7 @@ export interface SeedDeps {
    * **不缓存、不沿用上次内容**）。
    * 缺省 no-op（纯工厂单测）。
    */
-  refreshResidentRulesContext?(): Promise<void>;
+  refreshResidentRulesContext?(turnInput?: string): Promise<void>;
   /** 门面能力：统一流收口协议（消费 loop 执行流 → AgentChunk；物理实现在 Agent）。
    *  signal 透传：consumeExecutionStream 据此区分「宿主/插话真取消」（signal.aborted）
    *  与「provider/网络内部中断」（signal 未 abort 却抛 AbortError）——避免连接中断谎报为用户取消 */

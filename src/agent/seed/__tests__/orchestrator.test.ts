@@ -232,6 +232,15 @@ describe('SeedOrchestrator 最小 turn', () => {
     expect(mocks.refreshRolePackPrefixForRound).toHaveBeenCalledWith('成员A');
   });
 
+  it('runResume 透传续跑输入给常驻规则刷新（用于 @规则 / globs 生效判定）', async () => {
+    const { mocks, deps } = createHarness();
+    stubContinue(mocks, '续跑回复');
+    await collectGen(
+      new SeedOrchestrator(deps).runResume('继续看 src/foo.ts', new AbortController().signal),
+    );
+    expect(mocks.refreshResidentRulesContext).toHaveBeenCalledWith('继续看 src/foo.ts');
+  });
+
   it('摘要排队后才执行：仍使用调度时的 roundId/sessionName，不挂到后续轮或会话', async () => {
     const scheduler = new BackgroundTaskScheduler();
     const releaseSlots: Array<() => void> = [];
