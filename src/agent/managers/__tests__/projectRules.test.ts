@@ -146,6 +146,19 @@ describe('ProjectRulesManager（固定目录 .memora/rules）', () => {
     expect(manager.contextBlock()).toContain('智能正文');
   });
 
+  it('@Rule <名> 语法只触发指定规则，不误触发名为 rule 的规则', async () => {
+    await writeRule('rule.md', '---\nalwaysApply: false\n---\n名为 rule 的规则正文\n');
+    await writeRule(
+      'smart.md',
+      '---\nalwaysApply: false\ndescription: "智能规则描述"\n---\n智能规则正文\n',
+    );
+
+    await manager.refresh('请按 @Rule smart 处理');
+    expect(manager.contextBlock()).toContain('智能规则正文');
+    expect(manager.contextBlock()).not.toContain('名为 rule 的规则正文');
+    expect(manager.report!.rules.find((r) => r.name === 'rule')).toMatchObject({ applied: false });
+  });
+
   it('manual 模式：默认不注入、不列出；被 @ 提及时注入', async () => {
     await writeRule('manual.md', '---\nalwaysApply: false\n---\n手动正文\n');
 
@@ -209,6 +222,22 @@ describe('ProjectRulesManager（固定目录 .memora/rules）', () => {
     expect(report.rules.map((r) => r.name)).toEqual(['plain']);
     expect(report.rules[0]).toMatchObject({ mode: 'manual', applied: false });
     expect(manager.contextBlock()).toBe('');
+  });
+
+  it('非法 globs 模式只判该条规则失败，不阻断其它规则', async () => {
+    await writeRule('badglob.md', '---\nalwaysApply: false\nglobs: "[z-a]"\n---\n坏 Glob 正文\n');
+    await writeRule('ok.md', '---\nalwaysApply: true\n---\n正常规则正文\n');
+
+    await manager.refresh('检查 src/foo.ts');
+    expect(manager.report!.failures).toEqual([
+      expect.objectContaining({
+        source: '.memora/rules/badglob.md',
+        reason: 'invalid-frontmatter',
+      }),
+    ]);
+    expect(manager.report!.rules.map((r) => r.name)).toEqual(['ok']);
+    expect(manager.contextBlock()).toContain('正常规则正文');
+    expect(manager.contextBlock()).not.toContain('坏 Glob 正文');
   });
 
   it('二进制 / 非文本 md 文件进 failures，不阻断其它规则', async () => {

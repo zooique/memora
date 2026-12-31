@@ -64,8 +64,8 @@ configDir/
 
 - 规则是项目仓库内的 Markdown 文件，**不通过信任确认或开关启用**；是否生效只看文件开头 frontmatter 字段（`alwaysApply` / `globs` / `description`）。
 - 目录支持最多 **3 层子文件夹递归**（`rules/` 根为第 0 层，第 1–3 层可读；第 4 层起不进入）；只读 `.md` 文件，忽略 `.` 开头隐藏项，按相对路径排序。
-- 生效方式四档：`alwaysApply: true` → 恒注入正文；`globs`（逗号分隔，支持 `*` / `**` / `?` / `[class]`，无斜杠时也匹配 basename）→ 当前轮输入提及匹配路径时注入正文；`description` → 仅列出 `- <description>（来源：<source>）` 提示按需读取；`manual`（无 `alwaysApply` / `globs` / `description`）→ 仅在用户输入 `@<规则名>` 时注入正文。
-- 单项目规则总正文预算 **32 KB**（超限文件跳过并记入报告，后续较小文件仍可装入）；无闭合 frontmatter / 非法 `alwaysApply` / 空正文 / 二进制等按失败跳过，单条规则坏不影响其它规则或本轮对话。
+- 生效方式四档：`alwaysApply: true` → 恒注入正文；`globs`（逗号分隔，支持 `*` / `**` / `?` / `[class]`，无斜杠时也匹配 basename）→ 当前轮输入提及匹配路径时注入正文；`description` → 仅列出 `- <description>（来源：<source>）` 提示按需读取；`manual`（无 `alwaysApply` / `globs` / `description`）→ 仅在用户输入 `@<规则名>` / `@Rule <规则名>` / `@Rule: <规则名>` 时注入正文。
+- 单项目规则总文件字节预算 **32 KB**（按原始文件字节累计，含 frontmatter；超限文件跳过并记入报告，后续较小文件仍可装入）；无闭合 frontmatter / 非法 `alwaysApply` / 非法 `globs` / 空正文 / 二进制等按失败跳过，单条规则坏不影响其它规则或本轮对话。
 - 每轮对话开始时重新扫描（改文件后下一轮即生效）；规则正文与元数据只由内核读取并注入 system prompt，宿主无需也不应自行解析 `.memora/rules`。
 ```
 

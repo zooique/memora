@@ -108,8 +108,11 @@ const EMPTY_REPORT = (): ProjectRulesReport => ({
   limitBytes: MAX_PROJECT_RULES_TOTAL_BYTES,
 });
 
+const PROJECT_RULES_PARTS = PROJECT_RULES_DIR.split('/');
+const PROJECT_RULES_LEAF = PROJECT_RULES_PARTS[PROJECT_RULES_PARTS.length - 1] ?? '';
+
 function sourceOf(segments: readonly string[]): string {
-  return ['.memora', 'rules', ...segments].join('/');
+  return [...PROJECT_RULES_PARTS, ...segments].join('/');
 }
 
 function stripQuotes(value: string): string {
@@ -180,6 +183,18 @@ function parseRuleBody(
   else if (description.length > 0) mode = 'smart';
   else mode = 'manual';
 
+  // globs 是用户可编辑字段：先做正则编译验证，坏模式按该条规则失败跳过，不拖垮整层规则。
+  if (mode === 'glob') {
+    const badGlob = globs.find((pattern) => globToRegExp(pattern) === null);
+    if (badGlob !== undefined) {
+      return {
+        source,
+        reason: 'invalid-frontmatter',
+        message: `规则文件头 globs 含非法通配模式（${badGlob}）：${source}`,
+      };
+    }
+  }
+
   return {
     source,
     name: basename(source, '.md'),
@@ -191,8 +206,8 @@ function parseRuleBody(
   };
 }
 
-/** 把 glob 模式转换为正则（支持 `*`、`**`、`?`、简单字符类） */
-function globToRegExp(pattern: string): RegExp {
+/** 把 glob 模式转换为正则（支持 `*`、`**`、`?`、简单字符类）；非法模式返回 null，不向外抛 */
+function globToRegExp(pattern: string): RegExp | null {
   const normalized = pattern
     .replace(/\\/g, '/')
     .replace(/^\.\/+/, '')
@@ -231,7 +246,11 @@ function globToRegExp(pattern: string): RegExp {
     }
   }
   out += '$';
-  return new RegExp(out, 'i');
+  try {
+    return new RegExp(out, 'i');
+  } catch {
+    return null;
+  }
 }
 
 function matchGlob(pattern: string, candidate: string): boolean {
@@ -244,6 +263,7 @@ function matchGlob(pattern: string, candidate: string): boolean {
     .replace(/^\.\/+/, '')
     .replace(/^\/+/, '');
   const re = globToRegExp(normalizedPattern);
+  if (!re) return false;
   if (re.test(normalizedCandidate)) return true;
   if (!normalizedPattern.includes('/')) {
     const base = normalizedCandidate.slice(normalizedCandidate.lastIndexOf('/') + 1);
@@ -290,11 +310,14 @@ function extractRuleMentions(input: string | undefined): Set<string> {
       .replace(/^\.\/+/, '')
       .replace(/^\/+/, '')
       .toLowerCase();
-  for (const match of input.matchAll(/@([^\s@，。；;,.!?()\[\]{}"'`<>]+)/g)) {
+  const explicitRuleRe = /@Rule[:：\s]+([^\s@，。；;,.!?()\[\]{}"'`<>]+)/gi;
+  for (const match of input.matchAll(explicitRuleRe)) {
     const token = match[1];
     if (token) out.add(normalizeMention(token));
   }
-  for (const match of input.matchAll(/@Rule[:：\s]+([^\s@，。；;,.!?()\[\]{}"'`<>]+)/gi)) {
+  // `@Rule <名>` 语法里的 `@Rule` 本身不是规则名：先从通用 @ 提及扫描中剥掉，避免误触发名为 rule 的规则
+  const stripped = input.replace(explicitRuleRe, ' ');
+  for (const match of stripped.matchAll(/@([^\s@，。；;,.!?()\[\]{}"'`<>]+)/g)) {
     const token = match[1];
     if (token) out.add(normalizeMention(token));
   }
@@ -303,15 +326,15 @@ function extractRuleMentions(input: string | undefined): Set<string> {
 
 function isRuleMentioned(mentioned: ReadonlySet<string>, rule: ParsedRule): boolean {
   if (mentioned.size === 0) return false;
-  const relNoExt = rule.source
-    .replace(/^\.memora\/rules\//, '')
+  const prefix = `${PROJECT_RULES_DIR}/`;
+  const relNoExt = (rule.source.startsWith(prefix) ? rule.source.slice(prefix.length) : rule.source)
     .replace(/\.md$/i, '')
     .toLowerCase();
   const aliases = [
     rule.name.toLowerCase(),
     relNoExt,
-    `.memora/rules/${relNoExt}`,
-    `rules/${relNoExt}`,
+    `${prefix}${relNoExt}`,
+    `${PROJECT_RULES_LEAF}/${relNoExt}`,
   ];
   return aliases.some((alias) => mentioned.has(alias));
 }
