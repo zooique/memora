@@ -12,7 +12,7 @@
  */
 
 import type { AgentChunk } from '@/agent/types.js';
-import { isAbortError, isTimeoutError } from '@/utils/errors.js';
+import { isAbortError, isSignalAbortError, isTimeoutError } from '@/utils/errors.js';
 import { abortReasonText, abortStopReasonOf } from '@/agent/abortReason.js';
 import { logger } from '@/logging/logger.js';
 
@@ -127,21 +127,22 @@ export function classifyExecutionStreamError(
   err: unknown,
   signal: AbortSignal | undefined,
 ): ExecutionStreamErrorClassification {
+  if (signal?.aborted && isSignalAbortError(err, signal)) {
+    const stopReason = abortStopReasonOf(signal);
+    return {
+      chunk: {
+        type: 'aborted',
+        reason: abortReasonText(stopReason),
+        stopReason,
+      },
+      aborted: true,
+      failed: false,
+      kind: 'external-abort',
+    };
+  }
   if (isAbortError(err)) {
-    if (signal?.aborted) {
-      const stopReason = abortStopReasonOf(signal);
-      return {
-        chunk: {
-          type: 'aborted',
-          reason: abortReasonText(stopReason),
-          stopReason,
-        },
-        aborted: true,
-        failed: false,
-        kind: 'external-abort',
-      };
-    }
-    // signal 未 abort 却抛 AbortError → 连接被抽断/代理异常，不得谎报为用户取消
+    // 能走到这里说明 signal 未 abort（signal 已 abort 的 AbortError 已由上一分支按外部中止收口）
+    // → 连接被抽断/代理异常，不得谎报为用户取消
     return {
       chunk: {
         type: 'error',

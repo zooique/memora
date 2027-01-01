@@ -198,6 +198,28 @@ export function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
+/**
+ * 中止错误是否由外部 signal 引起（真机 fetch/SSE 取消的统一判据）：
+ * - 标准 AbortError 且 signal 已中止；
+ * - 自定义 signal.reason（shutdown / timeout 等 DOMException）被 fetch 流读取原样抛出时，
+ *   `err.name` 等于 `signal.reason.name`（或就是同一个 reason 对象）。
+ *
+ * 仅看 `isAbortError` 会把 HostShutdownError / TimeoutError 误分类成「失败」而非「中断」，
+ * 真机退出实测走的是 reader.read() 拒绝时抛 signal.reason 的路径（DSK-253）。
+ */
+export function isSignalAbortError(err: unknown, signal: AbortSignal | undefined): boolean {
+  if (signal?.aborted !== true) return false;
+  if (isAbortError(err)) return true;
+  const reason: unknown = signal.reason;
+  if (reason === undefined) return false;
+  if (err === reason) return true;
+  if (typeof err !== 'object' || err === null) return false;
+  if (typeof reason !== 'object' || reason === null) return false;
+  const errName = (err as { name?: unknown }).name;
+  const reasonName = (reason as { name?: unknown }).name;
+  return typeof errName === 'string' && errName === reasonName;
+}
+
 /** 判断 AbortSignal 是否为「超时中断」（chat 锁超时 / LLM 无响应超时统一以 TimeoutError reason 标识）。
  *  与用户取消（abort() 无 reason / AbortError reason）区分——锁超时中断不能谎报成用户取消。 */
 export function isTimeoutAbortSignal(signal: AbortSignal | undefined): boolean {

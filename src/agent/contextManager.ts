@@ -22,7 +22,7 @@ import type { ProviderRouter } from '@/llm/types.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
 import { logger } from '@/logging/logger.js';
 import { NOOP_TRACER, TRACE_SPANS, type ITracer } from '@/agent/tracer.js';
-import { isAbortError } from '@/utils/errors.js';
+import { isAbortError, isSignalAbortError } from '@/utils/errors.js';
 
 /** 软上限摘要化判定标记：第一级替换产物文案前缀（compaction.ts ReplaceRoundsStrategy） */
 export const SOFT_LIMIT_SUMMARY_MARKER_ROUND = 'Round summary · roundId:';
@@ -775,8 +775,8 @@ export class ContextManager {
       logger.info({ summaryLength: summary.length }, '上下文摘要已生成');
       return `[Context summary of earlier conversation]\n${summary}`;
     } catch (err) {
-      // AbortError 是用户主动取消，降级为无摘要而非错误
-      if (isAbortError(err)) {
+      // 外部 signal 中止（含 shutdown / timeout 自定义 reason）是正常取消，降级为无摘要而非错误
+      if (isAbortError(err) || isSignalAbortError(err, signal)) {
         summarySpan.setAttribute('aborted', true);
         logger.debug('上下文摘要生成被中断，降级为无摘要');
         return '';

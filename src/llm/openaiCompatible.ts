@@ -11,6 +11,7 @@ import {
   networkError,
   configError,
   isAbortError,
+  isSignalAbortError,
   isTimeoutError,
 } from '@/utils/errors.js';
 import { toError } from '@/utils/toError.js';
@@ -156,8 +157,16 @@ export class OpenAICompatibleProvider extends LlmProvider {
       // 用户主动中断（外部 signal 已 abort、非超时）必须先于超时分支判掉：
       // 两者同为 AbortError，共用「请求超时」会被读成模型/网络故障——实测（2026-12-20 探针）
       // 点停止后界面上报「LLM 请求超时」，把人的操作归因给了 provider。
-      if (isAbortError(e) && opts.signal?.aborted) {
-        throw networkError('LLM 请求已停止', '本次请求由用户中断', [], e);
+      // 自定义 reason（HostShutdownError / TimeoutError 等）被 fetch 原样抛出时同样属于外部中止；
+      // 抛出保留 reason.name 的 DOMException，上游按同一 name 识别中断触因（DSK-253 真机实测）。
+      if (opts.signal?.aborted && (isAbortError(e) || isSignalAbortError(e, opts.signal))) {
+        const reasonName =
+          typeof opts.signal.reason === 'object' &&
+          opts.signal.reason !== null &&
+          typeof (opts.signal.reason as { name?: unknown }).name === 'string'
+            ? (opts.signal.reason as { name: string }).name
+            : 'AbortError';
+        throw new DOMException('LLM 请求已停止', reasonName);
       }
       // 区分超时错误和网络错误（复用 errors.ts 探测器 SSOT，避免手写 name 判断双源漂移）
       if (isAbortError(e) || isTimeoutError(e)) {

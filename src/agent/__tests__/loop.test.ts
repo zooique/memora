@@ -2868,6 +2868,45 @@ describe('AgentLoop · 宿主退出中止归因（DSK-253）', () => {
     expect((aborted[0] as { reason?: string }).reason).toBe('应用退出，本轮已中止');
     expect(chunks[chunks.length - 1]!.type).toBe('aborted');
   });
+
+  it('LLM 流读取中途宿主退出（fetch 同款：抛 signal.reason 的 HostShutdownError）→ 仍按 shutdown 中断收口，不落失败', async () => {
+    // 真机回归（DSK-253）：fetch/SSE reader 在 abort 时抛的是 signal.reason 本身（name=HostShutdownError），
+    // 不是标准 AbortError；旧分类只认 AbortError，会把退出误判成失败轮（appendFailed）。
+    const provider = {
+      name: 'shutdown-reason-provider',
+      async *chat(_messages: Message[], opts?: ChatOptions) {
+        yield { content: '半截正文' };
+        await new Promise<never>((_resolve, reject) => {
+          const signal = opts?.signal;
+          if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          signal?.addEventListener('abort', () => reject(signal?.reason), { once: true });
+        });
+      },
+    } as unknown as LlmProvider;
+    const loop = new AgentLoop({
+      provider,
+      bootstrapMemories: [],
+      toolExecutor: vi.fn(),
+      messages: { abortedByShutdown: '页面关闭或应用退出，本轮已中止' },
+    });
+
+    const ac = new AbortController();
+    const chunks: AgentChunk[] = [];
+    for await (const chunk of loop.processUserInput('测试', ac.signal)) {
+      chunks.push(chunk);
+      if (chunk.type === 'text') ac.abort(createHostShutdownAbortReason('宿主退出'));
+    }
+
+    expect(chunks.filter((c) => c.type === 'error')).toHaveLength(0);
+    const aborted = chunks.filter((c) => c.type === 'aborted');
+    expect(aborted).toHaveLength(1);
+    expect((aborted[0] as { stopReason?: string }).stopReason).toBe('shutdown');
+    expect((aborted[0] as { reason?: string }).reason).toBe('页面关闭或应用退出，本轮已中止');
+    expect(chunks[chunks.length - 1]!.type).toBe('aborted');
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════

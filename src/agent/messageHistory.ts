@@ -800,7 +800,7 @@ export class MessageHistory {
         { roundId, sessionId, status, hasAssistant: content.length > 0 },
         status === 'error'
           ? 'appendFailed: 运行失败轮收场为 error'
-          : 'appendInterrupted: 崩溃残留轮升级为正常 stop turn',
+          : 'appendInterrupted: 未完成轮收场为 interrupted',
       );
     } catch (err) {
       logger.warn({ err, roundId, status }, `${caller}: 非完成轮收场失败`);

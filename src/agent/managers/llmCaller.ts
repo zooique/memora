@@ -26,7 +26,7 @@ import { LOOP_CONSTANTS } from '@/agent/constants.js';
 import { estimateToolsTokens } from '@/agent/contextManager.js';
 import type { LoopMetrics } from '@/agent/managers/loopMetrics.js';
 import { filterCallableToolCalls, auditToolCallPairing } from '@/agent/managers/toolCallHelpers.js';
-import { isAbortError, configError } from '@/utils/errors.js';
+import { isAbortError, isSignalAbortError, configError } from '@/utils/errors.js';
 import { toError } from '@/utils/toError.js';
 import { sha256Fingerprint } from '@/utils/hash.js';
 import { safeSetTimeout } from '@/utils/safeTimer.js';
@@ -487,7 +487,7 @@ export class LlmCaller {
         //  - signal（宿主 / 插话控制器合并信号）已被 abort → 真实用户取消/插话，不重试直接退出
         //  - signal 未被 abort 却捕获 AbortError → provider/网络层内部中断（连接被抽断/代理异常），
         //    并非用户取消；抛出以示「连接中断」，避免内核谎报为「用户取消了对话」。
-        if (isAbortError(err)) {
+        if (isAbortError(err) || isSignalAbortError(err, signal)) {
           if (signal?.aborted) {
             aborted = true;
             break;

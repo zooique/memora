@@ -851,6 +851,27 @@ describe('OpenAICompatibleProvider · 超时机制', () => {
     }).rejects.toThrow('LLM 请求已停止');
   });
 
+  it('自定义 signal.reason（宿主退出）在 fetch 阶段中止：仍报「已停止」且保留 reason.name 供上层判 shutdown', async () => {
+    const controller = new AbortController();
+    controller.abort(new DOMException('宿主退出', 'HostShutdownError'));
+    const provider = makeProvider();
+    const err = await (async () => {
+      try {
+        for await (const chunk of provider.chat([{ role: 'user', content: 'hi' }], {
+          signal: controller.signal,
+        })) {
+          void chunk;
+        }
+      } catch (e) {
+        return e;
+      }
+      return null;
+    })();
+    expect(err).toBeInstanceOf(DOMException);
+    expect((err as DOMException).name).toBe('HostShutdownError');
+    expect((err as DOMException).message).toBe('LLM 请求已停止');
+  });
+
   it('SSE 阶段停摆超时必须抛真超时（不得被 reader.cancel 伪造成流正常结束）', async () => {
     // 回归靶点（真机实证，round-1789462982489）：上游 reasoning
     // 结束后流式停摆 305s 零事件，用户只能手动取消。实测口径（Node 22 / undici，与 WHATWG 一致）：

@@ -84,4 +84,31 @@ describe('classifyExecutionStreamError · 宿主退出归因', () => {
     );
     expect(classified.chunk).toMatchObject({ type: 'aborted', stopReason: 'timeout' });
   });
+
+  it('真机 fetch 载体：抛出 signal.reason 本身（HostShutdownError）仍判外部中断 shutdown，不误判失败', () => {
+    const reason = createHostShutdownAbortReason('宿主退出或发起者断开，中止在途轮（DSK-253）');
+    const signal = abortedSignal(reason);
+    const classified = classifyExecutionStreamError(reason, signal);
+    expect(classified.aborted).toBe(true);
+    expect(classified.failed).toBe(false);
+    expect(classified.kind).toBe('external-abort');
+    expect(classified.chunk).toMatchObject({ type: 'aborted', stopReason: 'shutdown' });
+  });
+
+  it('超时 reason 被原样抛出也按外部中断收口（stopReason:timeout）', () => {
+    const reason = new DOMException('托盘常驻兜底超时', 'TimeoutError');
+    const signal = abortedSignal(reason);
+    const classified = classifyExecutionStreamError(reason, signal);
+    expect(classified.aborted).toBe(true);
+    expect(classified.failed).toBe(false);
+    expect(classified.chunk).toMatchObject({ type: 'aborted', stopReason: 'timeout' });
+  });
+
+  it('signal 已中止但抛出无关错误（name 不匹配）仍按失败收口，不冒充中断', () => {
+    const signal = abortedSignal(createHostShutdownAbortReason());
+    const classified = classifyExecutionStreamError(new Error('无关故障'), signal);
+    expect(classified.aborted).toBe(false);
+    expect(classified.failed).toBe(true);
+    expect(classified.kind).toBe('error');
+  });
 });

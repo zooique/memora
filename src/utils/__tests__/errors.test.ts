@@ -14,6 +14,7 @@ import {
   ToolErrorCode,
   isRetryableErrorCode,
   isAbortError,
+  isSignalAbortError,
   isTimeoutAbortSignal,
   isTimeoutError,
 } from '@/utils/errors.js';
@@ -258,6 +259,33 @@ describe('isAbortError · AbortError 统一判定', () => {
   it('Error 子类（如 TypeError）不应识别', () => {
     expect(isAbortError(new TypeError('type error'))).toBe(false);
     expect(isAbortError(new RangeError('range error'))).toBe(false);
+  });
+});
+
+// ─── isSignalAbortError 外部 signal 自定义 reason 判定（DSK-253 真机回归） ───
+
+describe('isSignalAbortError · 外部 signal 中止判定', () => {
+  it('signal 已中止且 err 就是 signal.reason（如 fetch reader 原样抛 HostShutdownError）应识别', () => {
+    const ac = new AbortController();
+    const reason = new DOMException('宿主退出', 'HostShutdownError');
+    ac.abort(reason);
+    expect(isSignalAbortError(reason, ac.signal)).toBe(true);
+    // 同 name 的另一个 DOMException 也识别（跨 realm/包装后的载体）
+    expect(isSignalAbortError(new DOMException('包装', 'HostShutdownError'), ac.signal)).toBe(true);
+    // 标准 AbortError 且 signal 已中止仍识别
+    expect(isSignalAbortError(new DOMException('停止', 'AbortError'), ac.signal)).toBe(true);
+  });
+
+  it('signal 未中止、reason 名不匹配、或普通错误不误判为外部中止', () => {
+    const ac = new AbortController();
+    expect(isSignalAbortError(new DOMException('宿主退出', 'HostShutdownError'), ac.signal)).toBe(
+      false,
+    );
+    ac.abort(new DOMException('宿主退出', 'HostShutdownError'));
+    expect(isSignalAbortError(new Error('普通失败'), ac.signal)).toBe(false);
+    expect(isSignalAbortError(new TypeError('type'), ac.signal)).toBe(false);
+    expect(isSignalAbortError(undefined, ac.signal)).toBe(false);
+    expect(isSignalAbortError(undefined, undefined)).toBe(false);
   });
 });
 
