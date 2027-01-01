@@ -131,6 +131,21 @@ describe('projectSessionStatus — 主四档与边缘事实', () => {
     // 没有可判定原因：如实 unavailable，不回落「用户停止」
     expect(interrupted([])).toEqual({ kind: 'stopped', stop: { kind: 'unavailable' } });
   });
+
+  it('error 终态 → stopped（已收场失败，不当 unsettled）', () => {
+    // isRoundSettled 纳入 error 后，工作台/主控状态判据把失败轮当已收场，
+    // 不再走「未收场」那档（变动前 error 会落 unsettled）。原因仍取盘上 error 事件。
+    const status = projectSessionStatus(
+      ports({
+        readRoundIds: () => ['r1'],
+        readRoundStatus: () => 'error',
+        readRound: () =>
+          round('error', [{ type: 'error', seq: 1, ts: TS, payload: { message: 'LLM 4xx' } }]),
+      }),
+      's1',
+    );
+    expect(status).toEqual({ kind: 'stopped', stop: { kind: 'error', message: 'LLM 4xx' } });
+  });
 });
 
 describe('projectSessionStatus — 读不到不等于空闲', () => {
