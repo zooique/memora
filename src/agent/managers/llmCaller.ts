@@ -483,10 +483,11 @@ export class LlmCaller {
         const e = toError(err);
         lastError = e;
 
-        // AbortError 语义分裂（假中断守卫）：
-        //  - signal（宿主 / 插话控制器合并信号）已被 abort → 真实用户取消/插话，不重试直接退出
-        //  - signal 未被 abort 却捕获 AbortError → provider/网络层内部中断（连接被抽断/代理异常），
-        //    并非用户取消；抛出以示「连接中断」，避免内核谎报为「用户取消了对话」。
+        // 中止错误语义分裂（假中断守卫）：
+        //  - signal（宿主 / 插话控制器合并信号）已被 abort → 外部中止（用户停 / 超时 / 宿主退出），
+        //    触因由 abortStopReasonOf 单点判定，不重试直接退出；
+        //  - signal 未被 abort 却捕获中止错误 → provider/网络层内部中断（连接被抽断/代理异常），
+        //    并非外部中止；抛出以示「连接中断」，避免内核谎报为「用户取消了对话」。
         if (isAbortError(err) || isSignalAbortError(err, signal)) {
           if (signal?.aborted) {
             aborted = true;
@@ -494,7 +495,7 @@ export class LlmCaller {
           }
           logger.warn(
             { err: e },
-            'LLM 请求被非用户消原因 AbortError 中断（host signal 未 abort），判为连接中断',
+            'LLM 请求被非用户取消原因中止（host signal 未 abort），判为连接中断',
           );
           llmSpan.recordException(e);
           llmSpan.end();
