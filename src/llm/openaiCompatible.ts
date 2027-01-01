@@ -154,8 +154,8 @@ export class OpenAICompatibleProvider extends LlmProvider {
     } catch (err) {
       abort.dispose();
       const e = toError(err);
-      // 用户主动中断（外部 signal 已 abort、非超时）必须先于超时分支判掉：
-      // 两者同为 AbortError，共用「请求超时」会被读成模型/网络故障——实测（2026-12-20 探针）
+      // 外部中止（signal 已 abort）必须先于 provider 超时分支判掉：
+      // 停止 / 超时 / 宿主退出同为中止，不先判会被读成模型/网络故障——实测（2026-12-20 探针）
       // 点停止后界面上报「LLM 请求超时」，把人的操作归因给了 provider。
       // 自定义 reason（HostShutdownError / TimeoutError 等）被 fetch 原样抛出时同样属于外部中止；
       // 抛出保留 reason.name 的 DOMException，上游按同一 name 识别中断触因（DSK-253 真机实测）。

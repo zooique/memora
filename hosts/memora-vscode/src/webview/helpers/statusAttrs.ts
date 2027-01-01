@@ -44,21 +44,17 @@ const CURSOR_STATUS_LABEL: Record<CursorStatus, string> = {
  * 定格（complete → 已完成；显式非 complete 且已定义 → 异常中断；缺省按已完成处理，兼容回放）；
  * 中断轮与重放中断轮由 `appendInterruptedRow` 调 `decideTerminus` 定格。中断档位依据 =
  * 该轮 processEvents：有 `error` 事件优先判 `error-interrupted`，无则看 `aborted`
- * （`stopReason === 'user'` → 用户中断，`'interrupted'` → 崩溃恢复，其余 → 异常中断）。
+ * （`stopReason === 'user'` → 用户中断，`'interrupted'` → 崩溃恢复，`'shutdown'` → 应用退出，其余 → 异常中断）。
  * `error` **协议消息**分支本身不写终态：原因句走平铺错误行，终态归随后的 `done`。
  *
- * 语义极限（如实登记，非缺陷）：盘面 `RoundStatus.interrupted` 合并了「用户停」与「内核失败」
- * 两种事实，二者靠过程事件（aborted / error）区分。**崩溃打捞轮也可分**：死掉的进程写不了，
- * 但重启后的宿主打捞时**知道**自己在收场一个没跑完的轮，会补写 `aborted(stopReason:'interrupted')`
- * （见 `extension/host/interruptedSalvage.ts`）。历史遗留的无标记中断轮仍按定案显「用户中断」。
- *
- * 若将来还要细分「失败 / 用户停」，边界须先分清（否则会把「补写点」错做成「拆档位」）：
- *   - **运行期失败**可分——前提是内核**补 `error` 写入点**（当前 `error` 档零生产者，运行时失败
- *     并轨 `interrupted`），而不是改 `interrupted` 的语义；
- *   - **无标记的中断轮**（本机制上线前的历史轮）**不可分**——信息从未落盘，展示层只能按定案显
- *     「用户中断」；不为它们做回溯补写（那会把「展示猜测」写成「事实」）。
- * 且**拆 `RoundStatus` 档位本身是破坏式变更**：`isRoundSettled` 把 `interrupted` 当「定案正常收场」
- * 的落脚点会随之消失，历史轮也无法回溯重标 ⇒ 不可作为「想显示得更准」的手段。
+ * 语义极限（如实登记，非缺陷）：
+ *   - 新轮运行期失败已由内核写 `RoundStatus.error` 并有 `error` 过程事件（`ROUND-FAILED-STATE-1`），
+ *     与「用户停 / 超时 / 宿主退出」分开；旧盘的 `interrupted` 轮仍可能混着早期并轨的运行失败，
+ *     二者只能靠过程事件（aborted / error）区分。
+ *   - **崩溃打捞轮可区分**：死掉的进程写不了，但重启后的宿主打捞时**知道**自己在收场一个没跑完的轮，
+ *     会补写 `aborted(stopReason:'interrupted')`（见 `extension/host/interruptedSalvage.ts`）。
+ *   - **历史遗留的无标记中断轮仍按定案显「用户中断」**——信息从未落盘，不为它们做回溯补写
+ *     （那会把「展示猜测」写成「事实」），也不改写历史 `interrupted` 的语义；新增终态档位走显式状态枚举。
  */
 export type TerminusInterruptKind =
   | 'user-interrupted' // 终态：用户主动停止（载体 = 中断轮宿主块，底栏文字标签）
@@ -70,7 +66,7 @@ export type TerminusKind =
   | 'completed' // 终态：底栏 time 之后淡勾（正文尾不再显示）
   | TerminusInterruptKind;
 
-/** 终态四档 → 展示文案（英文源键 = l10n 键面；同上，调用时才解析） */
+/** 终态五档 → 展示文案（英文源键 = l10n 键面；同上，调用时才解析） */
 // @nls-keys
 const TERMINUS_LABEL: Record<TerminusKind, string> = {
   completed: 'Completed',
