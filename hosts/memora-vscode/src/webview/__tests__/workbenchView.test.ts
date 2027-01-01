@@ -442,6 +442,7 @@ describe('workbenchView — 状态显示纪律', () => {
         jobs: [
           job('s-user', { kind: 'stopped', stop: { kind: 'user' } }),
           job('s-timeout', { kind: 'stopped', stop: { kind: 'timeout' } }),
+          job('s-shutdown', { kind: 'stopped', stop: { kind: 'shutdown' } }),
           job('s-error', { kind: 'stopped', stop: { kind: 'error', message: 'upstream 502' } }),
           job('s-unknown-reason', { kind: 'stopped', stop: { kind: 'unavailable' } }),
           job('s-recovered', { kind: 'stopped', stop: { kind: 'recovered' } }),
@@ -454,6 +455,7 @@ describe('workbenchView — 状态显示纪律', () => {
     expect(details).toEqual([
       'Stopped by you',
       'Request timed out',
+      'The app exited',
       'Ended by an error: upstream 502',
       'Reason unavailable',
       'Recovered after an unexpected exit',
@@ -474,6 +476,7 @@ describe('workbenchView — 状态显示纪律', () => {
       'unreadable',
       'user',
       'timeout',
+      'shutdown',
       'error',
       'unavailable',
       'recovered',

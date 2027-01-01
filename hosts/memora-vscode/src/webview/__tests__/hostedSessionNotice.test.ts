@@ -477,6 +477,29 @@ describe('HostedSessionNotifier', () => {
     expect(text).not.toContain('异常终止');
   });
 
+  it('宿主退出收场（aborted/shutdown）→ 结论归中断并说明应用退出，不冒充用户停或失败', () => {
+    const h = harness();
+    h.metas.set(CHILD, meta(CHILD, 'hosted', '抓取任务'));
+    h.rounds.set(
+      'r-shutdown',
+      round('r-shutdown', 'interrupted', [
+        {
+          type: 'aborted',
+          seq: 1,
+          ts: TS,
+          payload: { reason: 'Host is shutting down', stopReason: 'shutdown' },
+        },
+      ]),
+    );
+    h.notifier.remember(CHILD, CREATOR);
+
+    expect(h.notifier.noteSettledFlow(CHILD, 'r-shutdown', false, false)).toBe(true);
+    const text = h.creatorQueue.mock.calls[0][0] as string;
+    expect(text).toContain('应用退出');
+    expect(text).not.toContain('用户主动停止');
+    expect(text).not.toContain('异常终止');
+  });
+
   it('暂停不是终态 / 创建者已非托管 → 都不通知', () => {
     const h = harness();
     h.metas.set(CHILD, meta(CHILD, 'hosted', '抓取任务'));

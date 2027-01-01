@@ -187,6 +187,7 @@ describe('stopReasonLabel / decideTerminus', () => {
     expect(stopReasonLabel({ reason: 'r', stopReason: 'timeout' })).toBe(
       'The conversation timed out, please try again later',
     );
+    expect(stopReasonLabel({ reason: 'r', stopReason: 'shutdown' })).toBe('The app exited');
     expect(stopReasonLabel({ reason: '原始原因' })).toBe('原始原因');
   });
 
@@ -196,13 +197,19 @@ describe('stopReasonLabel / decideTerminus', () => {
     expect(v.reason.length).toBeGreaterThan(0);
   });
 
-  it('aborted + stopReason=user = 用户中断；interrupted = 崩溃恢复；其余 = 异常中断', () => {
+  it('aborted + stopReason=user = 用户中断；shutdown = 应用退出中断；interrupted = 崩溃恢复；其余 = 异常中断', () => {
     expect(decideTerminus([event('aborted', 1, { reason: 'x', stopReason: 'user' })]).kind).toBe(
       'user-interrupted',
     );
     expect(decideTerminus([event('aborted', 2, { reason: 'x', stopReason: 'timeout' })]).kind).toBe(
       'error-interrupted',
     );
+    // 宿主退出收场（DSK-253）：单列一档，不冒充用户停、也不冒充错误
+    const shutdown = decideTerminus([
+      event('aborted', 4, { reason: 'Host is shutting down', stopReason: 'shutdown' }),
+    ]);
+    expect(shutdown.kind).toBe('shutdown-interrupted');
+    expect(shutdown.reason).toBe('The app exited');
     // 崩溃打捞轮补写的标记：单列一档，既不冒充用户停，也不冒充错误
     expect(
       decideTerminus([

@@ -37,9 +37,9 @@ const CURSOR_STATUS_LABEL: Record<CursorStatus, string> = {
 };
 
 /**
- * 终态四档（data-terminus 输出域，与运行态 data-status 通道严格分离，2026-10-19）。
+ * 终态五档（data-terminus 输出域，与运行态 data-status 通道严格分离，2026-10-19）。
  * 渲染位点（TERMINUS-SSOT-1，2026-10-31 收口）：各档终态均由 round-group 底栏 :has 消费
- * （已完成=淡勾 / 用户中断=中性文字 / 异常中断=红字 / 崩溃恢复=中性文字）；无容器兜底轮由载体尾自足承接
+ * （已完成=淡勾 / 用户中断=中性文字 / 异常中断=红字 / 崩溃恢复=中性文字 / 应用退出=中性文字）；无容器兜底轮由载体尾自足承接
  * （见 chatStyles 载体尾规则）。写入时机 = 收场消息与重放：`done` 按盘面 `roundStatus`
  * 定格（complete → 已完成；显式非 complete 且已定义 → 异常中断；缺省按已完成处理，兼容回放）；
  * 中断轮与重放中断轮由 `appendInterruptedRow` 调 `decideTerminus` 定格。中断档位依据 =
@@ -63,19 +63,21 @@ const CURSOR_STATUS_LABEL: Record<CursorStatus, string> = {
 export type TerminusInterruptKind =
   | 'user-interrupted' // 终态：用户主动停止（载体 = 中断轮宿主块，底栏文字标签）
   | 'error-interrupted'
-  | 'recovered-interrupted'; // 终态：进程异常退出后由宿主打捞恢复（用户没按停，也不是错误）
+  | 'recovered-interrupted' // 终态：进程异常退出后由宿主打捞恢复（用户没按停，也不是错误）
+  | 'shutdown-interrupted'; // 终态：宿主退出收场中止在途轮（DSK-253；用户没按停，也不是错误）
 
 export type TerminusKind =
   | 'completed' // 终态：底栏 time 之后淡勾（正文尾不再显示）
   | TerminusInterruptKind;
 
-/** 终态三档 → 展示文案（英文源键 = l10n 键面；同上，调用时才解析） */
+/** 终态四档 → 展示文案（英文源键 = l10n 键面；同上，调用时才解析） */
 // @nls-keys
 const TERMINUS_LABEL: Record<TerminusKind, string> = {
   completed: 'Completed',
   'user-interrupted': 'Stopped by user',
   'error-interrupted': 'Interrupted by error',
   'recovered-interrupted': 'Interrupted after an unexpected exit',
+  'shutdown-interrupted': 'Interrupted because the app exited',
 };
 
 /**

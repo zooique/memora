@@ -9,6 +9,9 @@
 
 // ─── 库导出：供宿主项目 import 接入 ──────────────────────
 export { Agent } from '@/agent/agent.js';
+// 宿主退出中止信号理由工厂（DSK-253）：宿主下线中止在途轮时构造 AbortSignal.reason，
+// 内核据此把 stopReason 判为 'shutdown'（区别于用户停止）；宿主不手写 reason 名称。
+export { createHostShutdownAbortReason } from '@/agent/abortReason.js';
 // 插话受理三态（`queued` / `queued-unpersisted` / `rejected-limit`）：宿主据此分别
 // 「静默上屏」「提示已生效但未写入历史」「提示达上限未送出」，折叠成 boolean 必误导用户重发。
 export type { InterjectOutcome } from '@/agent/agent.js';

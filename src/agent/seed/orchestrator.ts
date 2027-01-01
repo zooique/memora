@@ -16,7 +16,7 @@ import type { InteractiveInputKind, Round } from '@/memory/roundStore.js';
 import type { ImageRef } from '@/llm/provider.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
 import { logger } from '@/logging/logger.js';
-import { isTimeoutAbortSignal } from '@/utils/errors.js';
+import { abortReasonText, abortStopReasonOf } from '@/agent/abortReason.js';
 import { resolveActiveStrategy } from '@/role-pack/strategyResolver.js';
 import { type StreamConsumeResult, type SeedDeps, type SeedParts } from './types.js';
 import { SeedPrepare, refreshTurnAssembly } from './prepare.js';
@@ -85,12 +85,11 @@ export class SeedOrchestrator {
     // 回答前：装配上下文 + 召回记忆
     const prepared = yield* this.prepare.run(input, signal, attachments, opts);
     if (prepared.aborted) {
+      const stopReason = abortStopReasonOf(signal);
       yield {
         type: 'aborted',
-        reason: isTimeoutAbortSignal(signal)
-          ? 'LLM request timed out (no response)'
-          : this.abortedReasonByUser(),
-        stopReason: isTimeoutAbortSignal(signal) ? 'timeout' : 'user',
+        reason: abortReasonText(stopReason, this.deps.messages),
+        stopReason,
       };
       return;
     }
@@ -400,13 +399,5 @@ export class SeedOrchestrator {
     } finally {
       span.end();
     }
-  }
-
-  /**
-   * 用户中断原因文案（SSOT：优先宿主注入，回退内置默认）
-   * @returns 中断原因文案
-   */
-  private abortedReasonByUser(): string {
-    return this.deps.messages?.abortedByUser ?? 'User cancelled the conversation';
   }
 }

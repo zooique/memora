@@ -10668,10 +10668,11 @@ describe('chatView 写入审批卡（H0，2026-09-19 补全）', () => {
     expect(tokenSrc).toMatch(/--dim-lg:\s*160px/);
   });
 
-  it('🔴 源码级守卫：终态标签收口底栏（四档 :has 规则 + 正文尾压制 + 宿主尾兜底 + 键面/文案分离）', () => {
+  it('🔴 源码级守卫：终态标签收口底栏（五档 :has 规则 + 正文尾压制 + 宿主尾兜底 + 键面/文案分离）', () => {
     // 形态定案（2026-10-13 终态标签收口底栏，布局返修同日）：completed/user-interrupted/
-    // error-interrupted/recovered-interrupted 四态标签挂 round-group 底栏 ::after（time 之后），
-    // 正文尾回归光标纯度。recovered 档 = 崩溃恢复（打捞补写的 aborted，见 interruptedSalvage）。
+    // error-interrupted/recovered-interrupted/shutdown-interrupted 五态标签挂 round-group 底栏 ::after（time 之后），
+    // 正文尾回归光标纯度。recovered 档 = 崩溃恢复（打捞补写的 aborted，见 interruptedSalvage）；
+    // shutdown 档 = 宿主退出收场中止在途轮（DSK-253，既不冒充用户停也不冒充错误）。
     // B9-A 起属性值与文案分离：选择器用语言无关键（data-terminus）、可见文案走
     // data-terminus-label / --terminus-label（见 statusAttrs）——本守卫同时锁这两条通道。
     // jsdom 不算计算样式，读生产样式表源码断言（与活动限高守卫同范式）——删任一档规则即红。
@@ -10685,6 +10686,7 @@ describe('chatView 写入审批卡（H0，2026-09-19 补全）', () => {
       'user-interrupted',
       'error-interrupted',
       'recovered-interrupted',
+      'shutdown-interrupted',
     ]) {
       expect(styleSrc).toContain(`:has([data-terminus='${term}']) .round-group__footer::after`);
     }
@@ -10728,7 +10730,12 @@ describe('chatView 写入审批卡（H0，2026-09-19 补全）', () => {
     expect(errSuppress?.[1] ?? '').toMatch(/content:\s*none/);
     // 中断终态「容器外」兜底（宿主块尾）：用户中断/异常中断各一条内容规则 + 容器内压制规则
     // ——无 roundId 的中断轮容器缺席，宿主体尾是唯一展示位（与上文 body 兜底同一相位机制）
-    for (const term of ['user-interrupted', 'error-interrupted', 'recovered-interrupted']) {
+    for (const term of [
+      'user-interrupted',
+      'error-interrupted',
+      'recovered-interrupted',
+      'shutdown-interrupted',
+    ]) {
       const hostTail = styleSrc.match(
         new RegExp(`\\.msg\\.assistant\\[data-terminus='${term}'\\]::after\\s*\\{([^}]*)\\}`),
       );

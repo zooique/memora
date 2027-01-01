@@ -7,6 +7,7 @@ import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentLoop } from '@/agent/loop.js';
+import { createHostShutdownAbortReason } from '@/agent/abortReason.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
 import { ResultReplacementStrategy } from '@/agent/compaction.js';
 import type { AgentChunk } from '@/agent/types.js';
@@ -2816,6 +2817,56 @@ describe('AgentLoop · P1-01 超时-abort 与暂停竞态路由', () => {
     expect(paused, '超时无暂停 不应路由 paused').toHaveLength(0);
     expect(aborted, '超时无暂停 应路由 aborted').toHaveLength(1);
     expect(chunks[chunks.length - 1]!.type, 'aborted 应为末块').toBe('aborted');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// 测试：宿主退出收场（shutdown）归因（DSK-253）
+// 覆盖：step 边界旧实现一律写 'user' 的失实（signal.reason 是超时/退出时必须如实归因）；
+//       LLM 调用中途宿主退出 → stopReason:'shutdown' 且文案走宿主注入的 abortedByShutdown。
+// ═══════════════════════════════════════════════════════════════
+
+describe('AgentLoop · 宿主退出中止归因（DSK-253）', () => {
+  it('step 边界已 aborted：shutdown signal 判 shutdown、timeout signal 判 timeout（不再一律 user）', async () => {
+    for (const [cause, expected] of [
+      [createHostShutdownAbortReason(), 'shutdown'],
+      [new DOMException('LLM request timed out', 'TimeoutError'), 'timeout'],
+    ] as const) {
+      const loop = new AgentLoop({
+        provider: mockRetryProvider([{ chunks: [{ content: '不应到达' }] }]),
+        bootstrapMemories: [],
+        toolExecutor: vi.fn(),
+      });
+      const ac = new AbortController();
+      ac.abort(cause);
+      const chunks: AgentChunk[] = [];
+      for await (const chunk of loop.processUserInput('测试', ac.signal)) chunks.push(chunk);
+      const aborted = chunks.filter((c) => c.type === 'aborted');
+      expect(aborted, `${expected} 应产出 aborted`).toHaveLength(1);
+      expect((aborted[0] as { stopReason?: string }).stopReason).toBe(expected);
+    }
+  });
+
+  it('LLM 调用中途宿主退出 → stopReason:shutdown，文案取 abortedByShutdown（不冒充用户停止）', async () => {
+    const loop = new AgentLoop({
+      provider: mockRetryProvider([{ chunks: [{ content: '不应到达' }] }]),
+      bootstrapMemories: [],
+      toolExecutor: vi.fn(),
+      messages: { abortedByShutdown: '应用退出，本轮已中止' },
+    });
+
+    const ac = new AbortController();
+    const chunks: AgentChunk[] = [];
+    for await (const chunk of loop.processUserInput('测试', ac.signal)) {
+      chunks.push(chunk);
+      if (chunk.type === 'thinking') ac.abort(createHostShutdownAbortReason('应用退出'));
+    }
+
+    const aborted = chunks.filter((c) => c.type === 'aborted');
+    expect(aborted).toHaveLength(1);
+    expect((aborted[0] as { stopReason?: string }).stopReason).toBe('shutdown');
+    expect((aborted[0] as { reason?: string }).reason).toBe('应用退出，本轮已中止');
+    expect(chunks[chunks.length - 1]!.type).toBe('aborted');
   });
 });
 

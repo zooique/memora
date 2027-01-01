@@ -1337,6 +1337,10 @@ export type { WorkProjectionEntry, RegisterWorkResult } from '@zooique/memora';
 
 // 轮收场判据（status 面与证据面分离；8.0.0 起「complete」不再等价「交付完整」）
 export { isRoundSettled, isRoundSuccessful, judgeRoundDelivery, isRoundDeliveryComplete } from '@zooique/memora';
+// 宿主退出中止信号理由（2027-01-01）：宿主正常退出或服务关闭中止在途轮时用它构造中止信号的理由值，
+// 内核据此把中止归因为宿主退出档，不再与用户主动停止混报；
+// 宿主不得手写理由名（名称是跨层契约，唯一构造点在本函数）。
+export { createHostShutdownAbortReason } from '@zooique/memora';
 export type { RoundDeliveryVerdict } from '@zooique/memora';
 // `isRoundSettled`：能否当后续上下文（complete ∪ interrupted ∪ error）
 // `isRoundSuccessful`：只判 `status === 'complete'`（流程面）；**不是**交付完整性判据

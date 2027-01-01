@@ -41,6 +41,7 @@ import {
 } from '@/agent/contextManager.js';
 import { NOOP_TRACER, TRACE_SPANS } from '@/agent/tracer.js';
 import { isTimeoutAbortSignal } from '@/utils/errors.js';
+import { abortReasonText, abortStopReasonOf } from '@/agent/abortReason.js';
 import { toError } from '@/utils/toError.js';
 import { roundTo } from '@/utils/math.js';
 import { sha256Fingerprint } from '@/utils/hash.js';
@@ -659,6 +660,7 @@ export class AgentLoop {
     this.ui = {
       abortedByUser: opts.messages?.abortedByUser ?? 'User cancelled the conversation',
       abortedByTimeout: opts.messages?.abortedByTimeout ?? 'LLM request timed out (no response)',
+      abortedByShutdown: opts.messages?.abortedByShutdown ?? 'Host is shutting down',
       maxIterationsReached:
         opts.messages?.maxIterationsReached ?? LOOP_CONSTANTS.DEFAULT_MAX_ITERATIONS_REACHED_MARK,
       // 流式中断标记：含断点摘要，让 LLM 明确"以上已输出，请继续不重复"（SSOT：默认文案下沉 LOOP_CONSTANTS）
@@ -1496,9 +1498,11 @@ export class AgentLoop {
       return 'paused';
     }
 
-    // ③ 硬中止检查：外部 signal（宿主取消/超时）。插话不经独立 controller（单一模式）
+    // ③ 硬中止检查：外部 signal（宿主取消/超时/退出）。插话不经独立 controller（单一模式）
+    // 触因判据唯一来源 abortStopReasonOf（step 边界也可能由超时/退出触发，不再一律写 'user'）
     if (signal?.aborted) {
-      yield { type: 'aborted', reason: this.ui.abortedByUser, stopReason: 'user' };
+      const stopReason = abortStopReasonOf(signal);
+      yield { type: 'aborted', reason: abortReasonText(stopReason, this.ui), stopReason };
       return 'aborted';
     }
     return signal;
@@ -1572,12 +1576,11 @@ export class AgentLoop {
         yield pausedChunk;
         return 'paused';
       }
+      const stopReason = abortStopReasonOf(effectiveSignal);
       yield {
         type: 'aborted',
-        reason: isTimeoutAbortSignal(effectiveSignal)
-          ? this.ui.abortedByTimeout
-          : this.ui.abortedByUser,
-        stopReason: isTimeoutAbortSignal(effectiveSignal) ? 'timeout' : 'user',
+        reason: abortReasonText(stopReason, this.ui),
+        stopReason,
       };
       return 'aborted';
     }
@@ -1995,10 +1998,11 @@ export class AgentLoop {
         yield pausedChunk;
         return 'paused';
       }
+      const stopReason = abortStopReasonOf(signal);
       yield {
         type: 'aborted',
-        reason: isTimeoutAbortSignal(signal) ? this.ui.abortedByTimeout : this.ui.abortedByUser,
-        stopReason: isTimeoutAbortSignal(signal) ? 'timeout' : 'user',
+        reason: abortReasonText(stopReason, this.ui),
+        stopReason,
       };
       return 'aborted';
     }

@@ -386,6 +386,7 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'accumulateStream',
   'buildSearchEndpoints',
   'buildSessionId',
+  'createHostShutdownAbortReason',
   'createNodeSqliteStorage',
   'createProviderFromConfig',
   'describeStrategyKeys',

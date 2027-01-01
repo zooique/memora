@@ -12,7 +12,8 @@
  */
 
 import type { AgentChunk } from '@/agent/types.js';
-import { isAbortError, isTimeoutAbortSignal, isTimeoutError } from '@/utils/errors.js';
+import { isAbortError, isTimeoutError } from '@/utils/errors.js';
+import { abortReasonText, abortStopReasonOf } from '@/agent/abortReason.js';
 import { logger } from '@/logging/logger.js';
 
 /**
@@ -96,7 +97,7 @@ export function observeExecutionChunk(state: ExecutionStreamState, chunk: AgentC
 }
 
 /** 执行流异常的三种去向（决定终态与要给宿主/子会话看的 chunk） */
-export type ExecutionStreamErrorKind = 'user-abort' | 'internal-abort' | 'error';
+export type ExecutionStreamErrorKind = 'external-abort' | 'internal-abort' | 'error';
 
 /** 异常分类结果：待回放的 chunk + 终态 + 分类标签（供调用方决定是否记日志） */
 export interface ExecutionStreamErrorClassification {
@@ -114,8 +115,8 @@ export interface ExecutionStreamErrorClassification {
  * 把执行流抛出的异常归类为 chunk + 终态（父会话 catch 分支的唯一真源）
  *
  * 三种去向（与重构前 Agent.consumeExecutionStream 的 catch 逐字同源）：
- *   1. `AbortError` 且外部 signal 已 abort → 真用户取消（非失败），产出 aborted chunk；
- *      其中 signal.reason 是超时 → stopReason='timeout'；
+ *   1. `AbortError` 且外部 signal 已 abort → 真外部中止（非失败），产出 aborted chunk；
+ *      stopReason 由 abortStopReasonOf 判定：timeout（超时）/ shutdown（宿主退出）/ user（用户停止）；
  *   2. `AbortError` 但 signal 未 abort → provider/网络内部中断，按连接中断的 error 收口；
  *   3. 其余异常（含 TimeoutError 看门狗）→ error 收口，超时补 category。
  *
@@ -128,17 +129,16 @@ export function classifyExecutionStreamError(
 ): ExecutionStreamErrorClassification {
   if (isAbortError(err)) {
     if (signal?.aborted) {
+      const stopReason = abortStopReasonOf(signal);
       return {
         chunk: {
           type: 'aborted',
-          reason: isTimeoutAbortSignal(signal)
-            ? 'LLM request timed out (no response)'
-            : 'User cancelled the conversation',
-          stopReason: isTimeoutAbortSignal(signal) ? 'timeout' : 'user',
+          reason: abortReasonText(stopReason),
+          stopReason,
         },
         aborted: true,
         failed: false,
-        kind: 'user-abort',
+        kind: 'external-abort',
       };
     }
     // signal 未 abort 却抛 AbortError → 连接被抽断/代理异常，不得谎报为用户取消

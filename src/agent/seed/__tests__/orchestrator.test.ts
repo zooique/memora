@@ -12,6 +12,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { BackgroundTaskScheduler } from '@/utils/backgroundTask.js';
 import { SeedOrchestrator } from '@/agent/seed/index.js';
+import { createHostShutdownAbortReason } from '@/agent/abortReason.js';
 import { ASK_TIMEOUT_NOTICE } from '@/agent/seed/orchestrator.js';
 import { LOOP_CONSTANTS } from '@/agent/constants.js';
 import {
@@ -109,6 +110,26 @@ describe('SeedOrchestrator 最小 turn', () => {
     expect(mocks.loop.setCurrentRoundId).toHaveBeenCalledWith(expect.any(String));
     expect(mocks.history.appendUser).toHaveBeenCalledTimes(1);
     expect(mocks.history.appendInterrupted).toHaveBeenCalledTimes(1);
+    expect(mocks.history.appendAssistant).not.toHaveBeenCalled();
+  });
+
+  it('runChat 回答前宿主退出（shutdown）：yield aborted 带 stopReason:shutdown，不冒充 user', async () => {
+    const ac = new AbortController();
+    ac.abort(createHostShutdownAbortReason());
+    const { mocks, deps } = createHarness();
+
+    const { chunks } = await collectGen(new SeedOrchestrator(deps).runChat('输入', ac.signal));
+
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: 'aborted',
+        reason: 'Host is shutting down',
+        stopReason: 'shutdown',
+      }),
+    );
+    // 归因仍是中断收场（不是失败轮），且不进入回答或摘要。
+    expect(mocks.history.appendInterrupted).toHaveBeenCalledTimes(1);
+    expect(mocks.history.appendFailed).not.toHaveBeenCalled();
     expect(mocks.history.appendAssistant).not.toHaveBeenCalled();
   });
 

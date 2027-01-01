@@ -459,6 +459,7 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
   UIMessages: {
     kind: 'interface',
     members: [
+      'abortedByShutdown',
       'abortedByTimeout',
       'abortedByUser',
       'assistantLabel',

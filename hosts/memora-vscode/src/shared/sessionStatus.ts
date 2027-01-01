@@ -273,6 +273,9 @@ export function toStopReason(derived: InterruptReason): WorkbenchStopReason {
       return { kind: 'user' };
     case 'timeout':
       return { kind: 'timeout' };
+    case 'shutdown':
+      // 宿主退出收场中止在途轮（DSK-253）：单列一档，不冒充用户停止
+      return { kind: 'shutdown' };
     case 'error':
       return {
         kind: 'error',

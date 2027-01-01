@@ -203,6 +203,9 @@ function describeStopper(derived: ReturnType<typeof deriveInterruptReason>): str
       return '用户主动停止';
     case 'timeout':
       return '请求超时';
+    case 'shutdown':
+      // 宿主退出收场中止在途轮（DSK-253）：不是用户停
+      return '应用退出';
     case 'error':
       // error 分支必有 error 事件；无文本时如实说「未提供」，不编造原因
       return `异常终止：${derived.source?.type === 'error' ? derived.source.payload.message : '未提供错误信息'}`;
@@ -221,7 +224,7 @@ function describeStopper(derived: ReturnType<typeof deriveInterruptReason>): str
  * 判据全部走内核单点（`isRoundSuccessful` / `isRoundSettled`），宿主不自己比较状态字面量：
  *   - 成功 = `complete`；
  *   - 失败 = `interrupted` 且现场有 `error` 事件（`deriveInterruptReason` 的 `error` 档）；
- *   - 其余 `interrupted` = 中断（用户停 / 超时 / 原因不可知）。
+ *   - 其余 `interrupted` = 中断（用户停 / 超时 / 应用退出 / 原因不可知）。
  *
  * 失败与中断刻意分开：主控汇报时「跑挂了」和「被叫停」是两种结论，不能混成一句「已停止」。
  * 返回的 `verdict` 同时供派活账本核销（同一份判定，不另写一套）。
@@ -236,7 +239,7 @@ function deriveSettlement(
 ): { verdict: SettlementVerdict; text: string } {
   if (isRoundSuccessful(round.status)) return { verdict: 'success', text: '成功' };
   const derived = deriveInterruptReason(round.processEvents ?? [], { hostAborted });
-  // error 事件 = 跑挂了；其余（user / timeout / unavailable）都算中断，不冒充失败
+  // error 事件 = 跑挂了；其余（user / timeout / shutdown / unavailable）都算中断，不冒充失败
   const verdict: SettlementVerdict = derived.stopper === 'error' ? 'failed' : 'interrupted';
   const reason = describeStopper(derived);
   return {

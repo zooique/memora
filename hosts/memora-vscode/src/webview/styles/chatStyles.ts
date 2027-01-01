@@ -1164,7 +1164,8 @@ export const chatStyles = `
   .round-group:has([data-terminus='completed']) .round-group__footer::after,
   .round-group:has([data-terminus='user-interrupted']) .round-group__footer::after,
   .round-group:has([data-terminus='error-interrupted']) .round-group__footer::after,
-  .round-group:has([data-terminus='recovered-interrupted']) .round-group__footer::after {
+  .round-group:has([data-terminus='recovered-interrupted']) .round-group__footer::after,
+  .round-group:has([data-terminus='shutdown-interrupted']) .round-group__footer::after {
     font-size: var(--font-xs, 10px);
     line-height: 1;
   }
@@ -1186,6 +1187,11 @@ export const chatStyles = `
   }
   /* 「崩溃恢复」→ 中性文字标签（进程异常退出后由宿主收场：既非用户停、也非错误） */
   .round-group:has([data-terminus='recovered-interrupted']) .round-group__footer::after {
+    content: var(--terminus-label, '');
+    color: var(--text-secondary, #9aa0a6);
+  }
+  /* 「应用退出」→ 中性文字标签（宿主退出收场中止在途轮，DSK-253：既非用户停、也非错误） */
+  .round-group:has([data-terminus='shutdown-interrupted']) .round-group__footer::after {
     content: var(--terminus-label, '');
     color: var(--text-secondary, #9aa0a6);
   }
@@ -1214,6 +1220,12 @@ export const chatStyles = `
     font-size: var(--font-xs, 10px); line-height: 1;
     color: var(--text-secondary, #9aa0a6);
   }
+  .msg.assistant[data-terminus='shutdown-interrupted']::after {
+    content: attr(data-terminus-label);
+    margin-left: var(--sp-2, 6px);
+    font-size: var(--font-xs, 10px); line-height: 1;
+    color: var(--text-secondary, #9aa0a6);
+  }
   .msg.assistant[data-terminus='error-interrupted']::after {
     content: attr(data-terminus-label);
     margin-left: var(--sp-2, 6px);
@@ -1222,6 +1234,7 @@ export const chatStyles = `
   }
   .round-group .msg.assistant[data-terminus='user-interrupted']::after,
   .round-group .msg.assistant[data-terminus='recovered-interrupted']::after,
+  .round-group .msg.assistant[data-terminus='shutdown-interrupted']::after,
   .round-group .msg.assistant[data-terminus='error-interrupted']::after {
     content: none;
   }

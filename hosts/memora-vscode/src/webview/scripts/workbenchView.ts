@@ -386,6 +386,9 @@ function describeStop(stop: WorkbenchStopReason): string {
       return l10n.t('Stopped by you');
     case 'timeout':
       return l10n.t('Request timed out');
+    case 'shutdown':
+      // 宿主退出收场中止在途轮（DSK-253）：不冒充「你停的」
+      return l10n.t('The app exited');
     case 'error':
       // 原始错误文本由宿主透传，界面只套词形（不吞细节）
       return stop.message

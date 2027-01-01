@@ -1,7 +1,7 @@
 /**
  * 中断原因投影单测（`shared/interruptReason.ts`）
  *
- * 钉住「原因只写真实可测的」：用户停 / 超时 / 异常 / 崩溃恢复 / 取不到 五档，以及
+ * 钉住「原因只写真实可测的」：用户停 / 超时 / 宿主退出 / 异常 / 崩溃恢复 / 取不到 六档，以及
  * 「无事件 ≠ 用户停」这条与 `decideTerminus` 展示兜底刻意分家的边界。
  */
 import { describe, expect, it } from 'vitest';
@@ -17,7 +17,7 @@ const TS = '2026-11-14T10:00:00.000Z';
  * @param reason 自由文本原因
  */
 function aborted(
-  stopReason?: 'user' | 'timeout' | 'interrupted' | 'connection',
+  stopReason?: 'user' | 'timeout' | 'shutdown' | 'interrupted' | 'connection',
   reason = '原始原因',
 ): ProcessEvent {
   return {
@@ -51,6 +51,12 @@ describe('deriveInterruptReason', () => {
   it("aborted + stopReason='interrupted' → 崩溃恢复（不冒充用户停、也不算异常）", () => {
     const r = deriveInterruptReason([aborted('interrupted')]);
     expect(r.stopper).toBe('recovered');
+    expect(r.source?.type).toBe('aborted');
+  });
+
+  it("aborted + stopReason='shutdown' → 宿主退出单列一档（不冒充用户停，DSK-253）", () => {
+    const r = deriveInterruptReason([aborted('shutdown')]);
+    expect(r.stopper).toBe('shutdown');
     expect(r.source?.type).toBe('aborted');
   });
 

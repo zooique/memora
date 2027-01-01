@@ -150,9 +150,9 @@ export function groupThoughtBuckets(events: ProcessEvent[]): {
  * TS-12b：aborted 中断语义 → 展示文案（单一映射，与 error category 词典同构）。
  *
  * 值域（`AbortStopReason`）：'user' → 用户停止；'timeout' → 超时（chat 锁超时 / LLM 无响应）；
- * 'interrupted' → 中断。'connection' 类型允许，但当前无**携带 `connection` 的** aborted
- * 生产者（内核标注为预留语义），故不做分支——连接中断由 error chunk category 承载
- * （TS-10b chatPanel 映射），避免文案双源。
+ * 'shutdown' → 宿主退出收场（DSK-253，不冒充用户停止）；'interrupted' → 中断。'connection'
+ * 类型允许，但当前无**携带 `connection` 的** aborted 生产者（内核标注为预留语义），故不做分支——
+ * 连接中断由 error chunk category 承载（TS-10b chatPanel 映射），避免文案双源。
  * 无 stopReason（旧数据/直接构造） → 回退 reason 原文（调试可追溯，不丢原始细节）。
  */
 export function stopReasonLabel(payload: { reason: string; stopReason?: string }): string {
@@ -161,6 +161,7 @@ export function stopReasonLabel(payload: { reason: string; stopReason?: string }
   const map: Record<string, string> = {
     user: 'User stopped the conversation',
     timeout: 'The conversation timed out, please try again later',
+    shutdown: 'The app exited',
     interrupted: 'The conversation was interrupted',
   };
   // 无 stopReason → 回退 reason 原文（调试可追溯，不丢原始细节）
@@ -410,6 +411,8 @@ export function decideTerminus(events: ProcessEvent[]): {
     const reason = stopReasonLabel(derived.source.payload);
     // 崩溃恢复单列一档：既不是用户停，也不是错误（打捞补写的 aborted 事件，stopReason='interrupted'）
     if (derived.stopper === 'recovered') return { kind: 'recovered-interrupted', reason };
+    // 宿主退出收场单列一档：不是用户停（DSK-253），也不是错误
+    if (derived.stopper === 'shutdown') return { kind: 'shutdown-interrupted', reason };
     return derived.stopper === 'user'
       ? { kind: 'user-interrupted', reason }
       : { kind: 'error-interrupted', reason };

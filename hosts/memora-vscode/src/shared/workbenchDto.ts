@@ -31,8 +31,10 @@ export type WorkbenchJobKind =
  *
  * `unavailable` = 本轮确实以中断收场，但没有任何可判定的原因（如实标，不伪造）。
  * `recovered` = 进程异常退出后由宿主打捞恢复（用户没按停止，也不是错误）。
+ * `shutdown` = 宿主退出收场中止在途轮（DSK-253；不是用户按停止）。
  */
-export type WorkbenchStopKind = 'user' | 'timeout' | 'error' | 'recovered' | 'unavailable';
+export type WorkbenchStopKind =
+  'user' | 'timeout' | 'shutdown' | 'error' | 'recovered' | 'unavailable';
 
 /** 被中止的原因（只有 `kind === 'stopped'` 携带） */
 export interface WorkbenchStopReason {
