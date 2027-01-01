@@ -1,9 +1,12 @@
 /**
- * 启动期残留轮清扫 — 把「被会话引用、但没有任何进程在写」的 `pending` / `error` 轮收场为 `interrupted`
+ * 启动期残留轮清扫 — 把「被会话引用、但没有任何进程在写」的 `pending` 轮收场为 `interrupted`
  *
  * 存在理由：进程被强杀 / 崩溃后，`rounds/index.json` 里会留下永远 `pending` 的轮。
  * 打开会话时的打捞（`interruptedSalvage`）只覆盖本次加载窗口内的轮，旧会话里那些
  * 轮没人再看、也没人收场——于是面板上会一直挂着「执行中」。
+ *
+ * 只打捞 `pending`：`complete` / `interrupted` / `error` 都是已收场终态，不再进入清扫面
+ * （失败轮由 `appendFailed` 收为 `error`，不是崩溃残留）。
  *
  * 三条边界（缺一条就是误杀或双写）：
  *   ① **只碰被会话引用的轮**：孤儿轮的归属是 GC（`sweepOrphans`），不是收场；
@@ -69,7 +72,7 @@ export interface PendingRoundSweepResult {
 
 /** 按状态取轮（`listByStatus` 在接口上是可选的） */
 function collectUnsettled(store: IRoundStore): Round[] {
-  const statuses: RoundStatus[] = ['pending', 'error'];
+  const statuses: RoundStatus[] = ['pending'];
   if (typeof store.listByStatus === 'function') {
     return statuses.flatMap((status) => store.listByStatus?.(status) ?? []);
   }

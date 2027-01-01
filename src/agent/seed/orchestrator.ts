@@ -270,29 +270,34 @@ export class SeedOrchestrator {
     const streamResult = yield* this.deps.consumeExecutionStream(produce(), signal);
 
     // ── 非正常收场统一收口（SSOT）────────────────────────────────────────
-    // 中断（用户取消/超时）与失败（LLM/网络错误）同属「本轮未正常完成」，共用同一收尾原语
-    // appendInterrupted。裁决见 `memory/roundStore.ts` 的 RoundStatus 文档：运行时失败
-    // **不翻 Round 状态机**，与中断并轨为「interrupted」收场（appendInterrupted →
-    // status:'interrupted'，不伪 complete），因为「中断」对用户可理解而「区分出错语义」
-    // 当前无产品需求。中断轮保留 processEvents 原始现场、状态诚实区分（防「假性 complete 吞现场」）。
+    // 中断（用户取消/超时）与失败（LLM/网络错误、交付失败）都属「本轮未正常完成」，但终态
+    // 不再并轨：`aborted` → `appendInterrupted` 落 `status:'interrupted'`；`failed`（且非
+    // aborted）→ `appendFailed` 落 `status:'error'`。裁决见 `memory/roundStore.ts` 的
+    // RoundStatus 文档：中断是「被叫停」，失败是「运行出错」，宿主据此分别显示已停止/失败。
+    // 两者均保留 processEvents 原始现场、状态诚实区分（防「假性 complete 吞现场」）。
     //
     // 无产出分支也必须走本原语收场：failed 直接 return 或 aborted 仅有产出才写史，都会在
     // 无产出时留下未收场的 pending 孤儿轮——运行期无人收尾，只能等宿主重启由
     // chatPanel.upgradeInterruptedRounds 打捞升级（真实故障：LLM 4xx 中断的长任务轮）。
-    // appendInterrupted 同时覆盖两种形态：有产出 → 写 assistantMessage + 标记；无产出 →
-    // 不写 assistantMessage，仍按 stop 语义收场（该原语的存在理由即此）。
+    // 两种收场都覆盖有产出 / 无产出：有产出 → 写 assistantMessage + 标记；无产出 →
+    // 不写 assistantMessage，仍按终态收场。
     if (streamResult.aborted || streamResult.failed) {
       const parts = this.deps.getParts();
-      // 中断标记默认文案与 loop 统一走 LOOP_CONSTANTS（SSOT），避免宿主未注入 messages 时两处降级不一致
-      const interruptedMark =
-        this.deps.messages?.interrupted ?? LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK;
+      const roundId = parts.loop.getCurrentRoundId();
       try {
-        await parts.history.appendInterrupted(parts.loop.getCurrentRoundId(), {
-          content: streamResult.content,
-          interruptedMark,
-        });
+        if (streamResult.aborted) {
+          // 中断标记默认文案与 loop 统一走 LOOP_CONSTANTS（SSOT），避免宿主未注入 messages 时两处降级不一致
+          const interruptedMark =
+            this.deps.messages?.interrupted ?? LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK;
+          await parts.history.appendInterrupted(roundId, {
+            content: streamResult.content,
+            interruptedMark,
+          });
+        } else {
+          await parts.history.appendFailed(roundId, { content: streamResult.content });
+        }
       } catch (err) {
-        logger.warn({ err }, '非正常收场轮历史写入失败');
+        logger.warn({ err, aborted: streamResult.aborted }, '非正常收场轮历史写入失败');
       }
       return {
         content: streamResult.content,

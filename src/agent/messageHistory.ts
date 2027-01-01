@@ -60,7 +60,7 @@ interface InteractiveInputDraft {
 /**
  * 整组交互输入 → 逐题 RoundInteractiveInput（ASK-MULTI-Q-1 单点装配）：
  * id 公式 / role / timestamp / question-options 摊开条件**只在此一处**。
- * appendUser 交互分支（作答/超时整组）与 appendInterrupted 收场转化（unanswered 整组）
+ * appendUser 交互分支（作答/超时整组）与 appendInterrupted / appendFailed 收场转化（unanswered 整组）
  * 共用同一装配，两条消费路径从源头同宽。
  */
 function buildInteractiveInputs(
@@ -390,7 +390,7 @@ export class MessageHistory {
             );
             // 作答/超时记录落盘的**同一次 save 内**原子清 pendingAsk（生命周期不变量的清除点，
             // 见 RoundPendingAsk 注释）：提问已被消费（回答回填或超时收场），残留即脏数据——
-            // 若留到收场才清，「已答 + 未答」双记录窗口会打开（appendInterrupted 会把残留
+            // 若留到收场才清，「已答 + 未答」双记录窗口会打开（appendInterrupted / appendFailed 会把残留
             // pendingAsk 再转化成重复的 unanswered 条目）。supplement 与提问无关，不动该字段。
             // 判据含 unanswered（ASK-MULTI-Q-1）：批次内全跳过（逐题均 unanswered）同样代表
             // 快照已被 takeAnsweredAsk 消费——不清则收场转化二次记账。
@@ -496,7 +496,7 @@ export class MessageHistory {
    * 追加裁决证据到在途 Round（悬案取证轨；持久化失败不抛出，不阻塞对话）。
    *
    * 挂载模式与 interactiveInputs 逐字同构：不新建/不覆盖轮，按序追加到该轮 `evidence`。
-   * **必须同步 pendingRounds**——否则收场 appendAssistant/appendInterrupted 以旧缓存对象
+   * **必须同步 pendingRounds**——否则收场 appendAssistant/appendInterrupted/appendFailed 以旧缓存对象
    * 覆盖落盘，证据被静默丢弃（突变点：漏 set 即丢证据）。
    * 轮缺失（异常兜底）：warn 后丢弃——证据缺失不伪造第二轨道补写。
    *
@@ -635,7 +635,7 @@ export class MessageHistory {
         // 🔴 ADR-044：归属已在**建轮**时登记（appendUser），收场只改状态——不再登记、不加任何引用状态。
         // 旧档轮（含历史上「未被引用」的半截轮）**不判不改不回写**（引用真源 = 会话 roundIds）。
         // 由此 `isRoundSettled` 不承担「防重复登记」职责（收场已不登记），但保留给
-        // appendInterrupted 的「已收场即跳过」幂等判据——两处语义不同，勿合并。
+        // 非完成收场的「已收场即跳过」幂等判据——两处语义不同，勿合并。
         this.roundStore.save(completed);
         logger.debug({ roundId }, 'appendAssistant: Round-based Round completed');
       } else {
@@ -653,7 +653,7 @@ export class MessageHistory {
   }
 
   /**
-   * 中断轮收场：把「未正常完成」的轮升级为正常 stop turn 并入会话。
+   * 中断轮收场：把「被叫停 / 崩溃残留」的轮升级为正常 stop turn 并入会话。
    *
    * 语义定案（step-atomic-persistence.md §一·五）：崩溃残留轮 = 等同于用户点「停止」的正常 turn
    * ——可删、入会话 roundIds、作后续上下文，**不是**半成品草稿/孤儿。
@@ -661,12 +661,10 @@ export class MessageHistory {
    * 宿主经 `IRoundStore.listInterruptedRecent` 打捞后再调本方法完成收场，恢复为普通 turn
    * 渲染无需特殊草稿卡。
    *
-   * **两个调用时机**：
+   * **调用时机**（只承载「非失败」的中断）：
    * 1. 崩溃/断电后重启——宿主 `chatPanel.upgradeInterruptedRounds` 打捞后调用；
-   * 2. **运行期非正常收场**——`seed/orchestrator.act()` 在中断（用户取消/超时）与失败
-   *    （LLM/网络错误）两条路径上就地调用（SSOT 收口，见该处注释）。运行期即收尾可避免
-   *    留下 pending 孤儿轮、须等下次重启才打捞（LLM 4xx 中断的长任务轮即此类）。
-   *    依据 = `memory/roundStore.ts` RoundStatus 文档「运行时失败不翻状态机，一律按中断处理」。
+   * 2. **运行期中断收场**——`seed/orchestrator.act()` 在用户取消 / 超时（`streamResult.aborted`）
+   *    路径上调用；运行期失败走 `appendFailed` 落 `error`，不再与中断并轨。
    *
    * 收场约定与 appendAssistant 同一真理源（status interrupted + completedAt；「已收场即跳过」
    * 用 `isRoundSettled`），Round schema / 存储格式不变；
@@ -676,7 +674,7 @@ export class MessageHistory {
    * - 中断标记统一追加默认文案（LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK），与运行期两条
    *   中断收场路径（loop 流式中断 / orchestrator 历史写入）的默认降级同源（SSOT）。
    *
-   * 幂等：已收场（complete / interrupted 终态）的轮再调直接返回（宿主打捞与运行期收尾可能对同一轮各触发一次）。
+   * 幂等：已收场（complete / interrupted / error 终态）的轮再调直接返回（宿主打捞与运行期收尾可能对同一轮各触发一次）。
    *
    * @param roundId 待收场轮 ID（须已存在于 RoundStore 或本实例 pendingRounds；缺失仅记日志不抛错，防御性降级）
    * @param opts.content 已产出的助手文本（运行期由 consumeExecutionStream 累积；宿主打捞时
@@ -690,26 +688,65 @@ export class MessageHistory {
     roundId: string,
     opts?: { content?: string; interruptedMark?: string; requireUnsettled?: boolean },
   ): Promise<void> {
+    await this.settleIncompleteRound(
+      roundId,
+      'interrupted',
+      opts?.interruptedMark ?? LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK,
+      opts?.content,
+      opts?.requireUnsettled,
+    );
+  }
+
+  /**
+   * 失败轮收场：把运行期失败（LLM / 网络异常、交付失败）的轮落为 `error` 终态并入会话。
+   *
+   * 与 `appendInterrupted` 共用同一收场尾（pendingAsk 转化、store-first 读回、幂等跳过、completedAt、
+   * requireUnsettled 闸）；唯一差异是终态 `error` 与默认失败标记 `DEFAULT_FAILED_MARK`。失败轮与中断轮
+   * 同样可作后续上下文（见 `isRoundSettled`），但不再冒充「已停止」。
+   *
+   * @param roundId 待收场轮 ID（缺失仅记日志不抛错）
+   * @param opts.content 失败前已产出的助手文本；缺省/空则不写 assistantMessage
+   * @param opts.requireUnsettled 盘上已终态即拒写（幂等闸）
+   */
+  async appendFailed(
+    roundId: string,
+    opts?: { content?: string; requireUnsettled?: boolean },
+  ): Promise<void> {
+    await this.settleIncompleteRound(
+      roundId,
+      'error',
+      LOOP_CONSTANTS.DEFAULT_FAILED_MARK,
+      opts?.content,
+      opts?.requireUnsettled,
+    );
+  }
+
+  /** `appendInterrupted` / `appendFailed` 共用的非完成收场尾（不对外暴露，避免两套收场漂移） */
+  private async settleIncompleteRound(
+    roundId: string,
+    status: 'interrupted' | 'error',
+    mark: string,
+    contentOpt: string | undefined,
+    requireUnsettled: boolean | undefined,
+  ): Promise<void> {
     if (!roundId || !this.roundStore) return;
+    const caller = status === 'error' ? 'appendFailed' : 'appendInterrupted';
     try {
       // 统一取现有轮：优先 RoundStore（SSOT——含宿主 step 检查点已落盘的 processEvents），
       // pending 缓存仅作 fallback。与 appendAssistant 同源（store-first），防 stale 快照覆盖
       const existing = this.roundStore.getById(roundId) ?? this.pendingRounds.get(roundId) ?? null;
       if (!existing) {
-        logger.warn({ roundId }, 'appendInterrupted: Round 未找到，跳过升级');
+        logger.warn({ roundId }, `${caller}: Round 未找到，跳过收场`);
         return;
       }
-      // 已收场（幂等重跑 / 防御）：complete / interrupted 均为终态（正常完成 或 中断收场），
+      // 已收场（幂等重跑 / 防御）：complete / interrupted / error 均为终态，
       // 不再二次处理（判据 SSOT = isRoundSettled）
       if (isRoundSettled(existing.status)) {
-        logger.debug(
-          { roundId, status: existing.status },
-          'appendInterrupted: 轮已收场，跳过重复升级',
-        );
+        logger.debug({ roundId, status: existing.status }, `${caller}: 轮已收场，跳过重复收场`);
         return;
       }
       // 有恢复文本才写 assistantMessage（§一·五：无 assistantMessage 总结也按 stop 语义收场）
-      const content = opts?.content?.trim() ?? '';
+      const content = contentOpt?.trim() ?? '';
       // 在途提问收场转化（E2E-ASK-LOSS-1）：轮上残留 pendingAsk = 「问了但未答且作答记录
       // 未落盘」的窗口仍开着——收场即窗口关闭，转化成 kind:'unanswered' 交互输入并清字段，
       // 问题文本与候选选项从「进程内存」归位到「盘上重放面」（重放渲染复用 timeout 同型「未回答」行）。
@@ -740,8 +777,7 @@ export class MessageHistory {
               assistantMessage: {
                 id: `msg-${roundId}-assistant`,
                 role: 'assistant',
-                content:
-                  content + (opts?.interruptedMark ?? LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK),
+                content: content + mark,
                 timestamp: nowIso(),
               } as RoundMessage,
             }
@@ -751,21 +787,23 @@ export class MessageHistory {
               interactiveInputs: [...(existing.interactiveInputs ?? []), ...unansweredInputs],
             }
           : {}),
-        status: 'interrupted',
+        status,
         completedAt: nowIso(),
         // 生命周期不变量收口：转化后清字段（终态轮不残留 pendingAsk）
         pendingAsk: undefined,
       };
       this.pendingRounds.delete(roundId);
       // 🔴 ADR-044：归属已在建轮时登记，收场只改状态；旧档引用字段不判不改不回写。
-      this.roundStore.save(completed, { requireUnsettled: opts?.requireUnsettled === true });
+      this.roundStore.save(completed, { requireUnsettled: requireUnsettled === true });
       const sessionId = this.currentSessionName;
       logger.info(
-        { roundId, sessionId, hasAssistant: content.length > 0 },
-        'appendInterrupted: 崩溃残留轮升级为正常 stop turn',
+        { roundId, sessionId, status, hasAssistant: content.length > 0 },
+        status === 'error'
+          ? 'appendFailed: 运行失败轮收场为 error'
+          : 'appendInterrupted: 崩溃残留轮升级为正常 stop turn',
       );
     } catch (err) {
-      logger.warn({ err, roundId }, 'appendInterrupted: 中断轮升级失败');
+      logger.warn({ err, roundId, status }, `${caller}: 非完成轮收场失败`);
     }
   }
 

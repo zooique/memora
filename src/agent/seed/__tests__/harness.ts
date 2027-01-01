@@ -54,6 +54,7 @@ export interface SeedMocks {
     appendAssistant: ReturnType<typeof vi.fn>;
     // 非正常收场统一收口：orchestrator.act 对 aborted/failed 共用本原语
     appendInterrupted: ReturnType<typeof vi.fn>;
+    appendFailed: ReturnType<typeof vi.fn>;
     registerPendingArchive: ReturnType<typeof vi.fn>;
   };
   sessionManager: {
@@ -191,6 +192,7 @@ export function createHarness(overrides: Partial<SeedDeps> = {}) {
       appendUser: vi.fn(async () => {}),
       appendAssistant: vi.fn(async () => {}),
       appendInterrupted: vi.fn(async () => {}),
+      appendFailed: vi.fn(async () => {}),
       registerPendingArchive: vi.fn(),
     },
     sessionManager: {

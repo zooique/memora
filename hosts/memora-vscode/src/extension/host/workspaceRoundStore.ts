@@ -776,7 +776,7 @@ export class WorkspaceRoundStore implements IRoundStore {
   }
 
   /**
-   * 列出指定日期最近未完成（pending/error）的崩溃残留轮（step 原子落盘）。
+   * 列出指定日期未收场（pending）的崩溃残留轮（step 原子落盘）。
    *
    * 崩溃发生在 appendAssistant 完成前：该轮已建轮但尚未收场，会话列表按 roundIds
    * 仍能看到它；其过程可能已由 step 原子检查点落盘到 pending Round——重启后经此只读口
@@ -794,16 +794,11 @@ export class WorkspaceRoundStore implements IRoundStore {
    * @returns 中断残留 Round 数组（倒序）
    */
   listInterruptedRecent(date: string, limit?: number): Round[] {
-    // 崩溃残留轮 = **未收场**（pending/error），按本地日区间过滤；先索引判型避免全量读盘
-    //
-    // ⚠️ `'error'` 是**预留态**（明示收起，与内核
-    // `inMemoryRoundStore.listInterruptedRecent` 同款语义）——全仓零写点，仅与 'pending'
-    // 共用本打捞条件。⚠️ `interrupted` **不入本打捞口**：它已是「已收场的停 turn」。
-    // **勿因 grep 到零写点而删**（它是打捞条件的组成部分，非死代码）。
-    //
+    // 崩溃残留轮 = **未收场（仅 pending）**，按本地日区间过滤；先索引判型避免全量读盘。
+    // complete / interrupted / error 都是已收场终态（error 由 appendFailed 落盘），不入本打捞口。
     // 🔴 ADR-044：判据只看状态。打捞筛的是「收场与否」，与「有无会话引用」正交。
     const candidates = Array.from(this.index.values())
-      .filter((e) => e.status === 'pending' || e.status === 'error')
+      .filter((e) => e.status === 'pending')
       .filter((e) => isWithinLocalDay(e.createdAt, date))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const slice = limit !== undefined ? candidates.slice(0, limit) : candidates;

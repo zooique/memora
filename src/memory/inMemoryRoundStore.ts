@@ -144,7 +144,7 @@ export class InMemoryRoundStore implements IRoundStore {
   }
 
   /**
-   * 列出指定日期最近未完成（pending/error）的崩溃残留轮（step 原子落盘）。
+   * 列出指定日期未收场（pending）的崩溃残留轮（step 原子落盘）。
    *
    * 崩溃发生在 appendAssistant 前时，该轮未收场但**已被会话 roundIds 引用**（ADR-044 建轮即
    * 登记），可能已有落盘 processEvents（step 检查点）。宿主重启后经此口「找到」中断轮，再调
@@ -159,21 +159,12 @@ export class InMemoryRoundStore implements IRoundStore {
    * @returns 中断残留 Round 数组（倒序）
    */
   listInterruptedRecent(date: string, limit?: number): Round[] {
-    // 崩溃残留轮 = **未收场**（pending/error），按本地日区间过滤后倒序取最新
-    //
-    // ⚠️ `'error'` 是**预留态**（明示收起）：
-    // 全仓**无任何写点**把 Round.status 置为 'error'（写点仅 pending → complete /
-    // appendInterrupted → interrupted，中断轮不伪 complete）——它在此处与
-    // 'pending' **共用同一条打捞条件**，故保留字段本身零成本、删除反而是无谓改动。
-    // 保留的是「接口形状」而非「当前行为」：若未来出现「整轮失败且需与中断区分」的
-    // 真实需求，可在此分支补齐语义，无需改签名。
-    // ⚠️ `interrupted` **不入本打捞口**：它已是「已收场的停 turn」，不属崩溃残留。
-    // 纪律：勿因「grep 到零写点」而删该字段（它是打捞条件的组成部分，非死代码）。
-    //
+    // 崩溃残留轮 = **未收场**（仅 pending），按本地日区间过滤后倒序取最新。
+    // complete / interrupted / error 都是终态（error 由 appendFailed 落盘），不入本打捞口。
     // 🔴 ADR-044：判据 = 「未收场」，与宿主 `workspaceRoundStore` 同款。
     // 建轮即登记会话，若再叠加「未被引用」这一前置条件，崩溃残留轮会永远捞不到。
     const interrupted = Array.from(this.rounds.values())
-      .filter((r) => r.status === 'pending' || r.status === 'error')
+      .filter((r) => r.status === 'pending')
       .filter((r) => isWithinLocalDay(r.createdAt, date))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return (limit !== undefined ? interrupted.slice(0, limit) : interrupted).map((r) => ({ ...r }));

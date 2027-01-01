@@ -10,8 +10,7 @@
  *   7.0.0 起字段已移除）、`index.json` 记为 `status: 'pending'`（**不含引用信息**）；
  *   `sessions/<sessionId>.json` 可能尚未写。
  *   即：崩溃残留轮对「按会话列历史」的路径可能**不可见**，靠 `listInterruptedRecent`
- *   按「pending/error + 本地日」打捞（判据与引用状态无关）。这正是打捞口存在的唯一理由。
- *
+ *   按「pending + 本地日」打捞（判据与引用状态无关）。这正是打捞口存在的唯一理由。
  * 铁律（来自 memora-host-e2e-persistence）：宿主测试跑的是**构建后的内核**（dist），
  * 改过内核 src 须先 `npm run build`；免 API Key 用桩 provider；store 必须先 load()。
  */

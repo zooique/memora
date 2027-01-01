@@ -122,7 +122,11 @@ describe('sweepStalePendingRounds · 内核侧', () => {
   });
 
   it('边界：store 无 listByStatus 时回落 listAll（终态轮不进待收场集）', async () => {
-    const rounds: Round[] = [makeRound('fallback-1', 'pending'), makeRound('done-1', 'complete')];
+    const rounds: Round[] = [
+      makeRound('fallback-1', 'pending'),
+      makeRound('done-1', 'complete'),
+      makeRound('failed-1', 'error'),
+    ];
     /** 最小假 store：不提供 listByStatus，listAll 夹带一条终态轮 */
     const fakeStore: IRoundStore = {
       save: () => undefined,
@@ -136,7 +140,7 @@ describe('sweepStalePendingRounds · 内核侧', () => {
 
     const result = await sweepStalePendingRounds({
       roundStore: fakeStore,
-      referencedIds: ['fallback-1', 'done-1'],
+      referencedIds: ['fallback-1', 'done-1', 'failed-1'],
       startedAt: Date.now(),
       minSilenceMs: SILENCE_MS,
       fileMtimeMs: () => Date.now() - 3_600_000,

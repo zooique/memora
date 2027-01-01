@@ -16,9 +16,10 @@ const base: QueueDrainInput = {
 };
 
 describe('shouldDrainQueue', () => {
-  it('正常收场 + 队列非空 ⇒ 触发', () => {
+  it('正常收场 + 队列非空 ⇒ 触发（含已收场的 error 失败轮，队列继续跑）', () => {
     expect(shouldDrainQueue(base)).toBe(true);
     expect(shouldDrainQueue({ ...base, status: 'interrupted' })).toBe(true);
+    expect(shouldDrainQueue({ ...base, status: 'error' })).toBe(true);
   });
 
   it('软暂停不算收场（即便盘面 status 已 settled）⇒ 不触发', () => {
@@ -37,8 +38,7 @@ describe('shouldDrainQueue', () => {
     expect(shouldDrainQueue({ ...base, status: undefined })).toBe(false);
   });
 
-  it('盘面未收场（pending / error 预留态）⇒ 不触发', () => {
+  it('盘面未收场（pending）⇒ 不触发', () => {
     expect(shouldDrainQueue({ ...base, status: 'pending' })).toBe(false);
-    expect(shouldDrainQueue({ ...base, status: 'error' })).toBe(false);
   });
 });

@@ -7,7 +7,7 @@
  *   ③ 已有终止证据（aborted / error）的轮不重复补，不把普通中断冒充崩溃恢复；
  *   ④ 整轮回写取**盘上现值**：列表快照之后新落盘的事件不得被写丢；
  *   ⑤ 盘上已消失的候选**不回退旧缓存**（否则会把已删轮复活）。
- *   ⑥ 传了 `roundIds` 时按会话引用枚举（不限创建日），且只收 pending/error。
+ *   ⑥ 传了 `roundIds` 时按会话引用枚举（不限创建日），且只收 pending。
  *   ⑦ 收场带 `requireUnsettled`：列表到收场之间的竞态窗里，另一窗口已收场的轮不被第二份覆盖。
  */
 import { describe, expect, it } from 'vitest';
@@ -188,12 +188,14 @@ describe('salvageInterruptedRounds', () => {
     expect(h.order).toEqual(['save', 'settle:yesterday']);
   });
 
-  it('roundIds 中已收场的轮不收（只捞 pending/error）', async () => {
+  it('roundIds 中已收场的轮不收（只捞 pending；complete/interrupted/error 都算终态）', async () => {
     const done: Round = { ...pendingRound('done'), status: 'complete' };
-    const h = harness([done, pendingRound('stuck', [thought(1)])]);
+    const failed: Round = { ...pendingRound('failed'), status: 'error' };
+    const stopped: Round = { ...pendingRound('stopped'), status: 'interrupted' };
+    const h = harness([done, failed, stopped, pendingRound('stuck', [thought(1)])]);
 
     await expect(
-      salvageInterruptedRounds({ ...h.deps, roundIds: ['done', 'stuck'] }),
+      salvageInterruptedRounds({ ...h.deps, roundIds: ['done', 'failed', 'stopped', 'stuck'] }),
     ).resolves.toBe(1);
 
     expect(h.order).toEqual(['save', 'settle:stuck']);

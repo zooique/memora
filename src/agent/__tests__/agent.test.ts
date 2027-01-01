@@ -2692,12 +2692,12 @@ describe('Agent · chat() 中断保留文本', () => {
     expect(errors.some((c) => c.message.includes('[连接中断]'))).toBe(false);
   }, 15000);
 
-  it('LLM 错误（非 abort）零产出 → 轮即收场 interrupted 且可被会话加载（真机故障回归）', async () => {
+  it('LLM 错误（非 abort）零产出 → 轮收场 error 且可被会话加载（真机故障回归）', async () => {
     // 真机故障（互动叙事平台实测）：12 次 LLM 调用 / 26 次 read_file 后
     // 第 12 次调用被服务端 4xx 拒绝 → consumeExecutionStream 返回 failed:true。
     // 若 act() 的 `if (streamResult.failed) return` 直接返回 → 轮停在 pending 且无人收尾，
     // 运行期无人收尾 → 宿主表现为「中止后重启，这一轮没有被重新渲染」（用户实测）。
-    // 契约：收口到 appendInterrupted（与用户手动中止**同一原语**）→ 运行期即落 interrupted + 登记会话。
+    // 契约：收口到 appendFailed → 运行期即落 error + 登记会话，与用户手动中止的 interrupted 分开。
     const roundStore = new InMemoryRoundStore();
     const sessionStore = new InMemorySessionStore(roundStore);
     agent = new Agent({
@@ -2725,9 +2725,9 @@ describe('Agent · chat() 中断保留文本', () => {
     expect(rounds).toHaveLength(1);
 
     // 核心回归：轮已收场（若此处为 'pending' 即回归）→ 可被正常加载/渲染；
-    // 中断/失败轮落盘为 'interrupted'，不伪 complete
-    expect(rounds[0]!.status).toBe('interrupted');
-    // 零产出 → 不写空 assistantMessage（沿用 appendInterrupted 既有语义：无产出也按 stop 收场）
+    // 失败轮落盘为 'error'（不再与中断并轨），不伪 complete
+    expect(rounds[0]!.status).toBe('error');
+    // 零产出 → 不写空 assistantMessage（沿用非完成收场既有语义：无产出也按终态收场）
     expect(rounds[0]!.assistantMessage).toBeUndefined();
 
     // 端到端「可被加载」：宿主重启加载链正是 loadMessages(date, session) → roundIds → RoundStore
@@ -2773,9 +2773,10 @@ describe('Agent · chat() 中断保留文本', () => {
     expect(failure?.type === 'error' ? failure.message : '').toContain('not completed');
     const rounds = roundStore.listAll();
     expect(rounds).toHaveLength(1);
-    expect(rounds[0]?.status).toBe('interrupted');
+    expect(rounds[0]?.status).toBe('error');
     // 已生成正文不删除：失败标记只改变收场状态，不把部分结论伪造成完整交付。
     expect(rounds[0]?.assistantMessage?.content).toContain('已有部分结论');
+    expect(rounds[0]?.assistantMessage?.content).toContain(LOOP_CONSTANTS.DEFAULT_FAILED_MARK);
   }, 15000);
 
   it('LLM 超时（非 abort · 首分片后停摆）→ error chunk 带 category=timeout（宿主友好文案可达）', async () => {

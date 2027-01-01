@@ -2858,12 +2858,13 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       (e): e is Extract<ProcessEvent, { type: 'meta' }> => e.type === 'meta',
     );
     currentRoundMeta = metaEv ? { role: metaEv.payload.role, llm: metaEv.payload.llm } : undefined;
-    if (events.length > 0 || r.status === 'interrupted') {
+    if (events.length > 0 || r.status === 'interrupted' || r.status === 'error') {
       pendingWaitView.clear(); // 重放为历史渲染，等待指示器不适用
-      if (r.status === 'interrupted') {
+      if (r.status === 'interrupted' || r.status === 'error') {
         // 单轮自洽：重放由 renderReplayFromRounds 先 resetChatView 再逐轮重建，批内不存在
         // 「上一轮残留」——此处**不得**做跨轮清理（历史事故 INTERRUPT-MULTI-1：删上一轮
-        // 中断轮的 .round-group 连其过程块 / 问答行 / 底栏一并抹除，多中断轮会话只剩最后一个）
+        // 中断轮的 .round-group 连其过程块 / 问答行 / 底栏一并抹除，多中断轮会话只剩最后一个）。
+        // error 是已收场失败轮（无助手完成正文），沿用中断轮平铺渲染与错误终态行，不冒充普通完成轮。
         renderInterruptedRound(r.id, r.evidence, r.createdAt, r.changedFiles);
       } else if (!r.live) {
         // 普通轮：任务过程折叠区一次性渲染（finalize=true，收起态）；证据随轮透传（web_search 行补归因）

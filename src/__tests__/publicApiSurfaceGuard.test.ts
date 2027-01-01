@@ -467,9 +467,12 @@ const SECTION_SIXTEEN_NON_EXPORT_TOKENS: ReadonlySet<string> = new Set([
   'NOT_AVAILABLE',
   // 状态叙述词（2026-12-17 起 §十六 用来说明轮状态语义）：`status` / `complete` / `interrupted`
   // 是 `RoundStatus` 的字段名与字面量值，不是模块级符号——真正的符号是那几个判据函数本身。
+  // 2027-01-01 起 `error` 是失败轮真实终态、`pending` 是唯一未收场态，同属枚举值叙述词。
   'status',
   'complete',
   'interrupted',
+  'error',
+  'pending',
 ]);
 
 /**

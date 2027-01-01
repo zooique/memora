@@ -888,4 +888,46 @@ describe('MessageHistory · appendInterrupted（崩溃残留轮升级为 stop tu
     const ids = sessionStore.getRoundIds(`${todayDate()}-main`);
     expect(ids.filter((id) => id === roundId)).toHaveLength(1); // 只登记一次
   });
+
+  it('appendFailed：运行失败轮落 error + 失败标记（不写中断标记），已终态后追加中断不覆盖', async () => {
+    const { roundStore, sessionStore } = createCrashScene();
+    const roundId = generateRoundId();
+    const history = new MessageHistory(sessionStore, todayDate(), 'main', roundStore);
+    await history.appendUser('跑个任务', roundId);
+    await history.appendFailed(roundId, { content: '已有半截产出' });
+
+    const failed = roundStore.getById(roundId)!;
+    expect(failed.status).toBe('error');
+    expect(failed.completedAt).toBeDefined();
+    expect(failed.assistantMessage?.content).toBe(
+      '已有半截产出' + LOOP_CONSTANTS.DEFAULT_FAILED_MARK,
+    );
+    expect(failed.assistantMessage?.content).not.toContain(LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK);
+
+    // 已收场幂等：重复 appendFailed / 后续 appendInterrupted 都不再改状态与归属
+    await history.appendFailed(roundId, { content: '重复' });
+    await history.appendInterrupted(roundId, { content: '迟到停止' });
+    const after = roundStore.getById(roundId)!;
+    expect(after.status).toBe('error');
+    expect(after.assistantMessage?.content).toBe(
+      '已有半截产出' + LOOP_CONSTANTS.DEFAULT_FAILED_MARK,
+    );
+    const ids = sessionStore.getRoundIds(`${todayDate()}-main`);
+    expect(ids.filter((id) => id === roundId)).toHaveLength(1);
+  });
+
+  it('appendFailed：无产出失败轮不写空 assistantMessage，仍按 error 终态收场', async () => {
+    const { roundStore, sessionStore } = createCrashScene();
+    const roundId = generateRoundId();
+    const history = new MessageHistory(sessionStore, todayDate(), 'main', roundStore);
+    await history.appendUser('无产出任务', roundId);
+    await history.appendFailed(roundId, { content: '' });
+
+    const failed = roundStore.getById(roundId)!;
+    expect(failed.status).toBe('error');
+    expect(failed.assistantMessage).toBeUndefined();
+    expect(sessionStore.getRoundIds(`${todayDate()}-main`)).toContain(roundId);
+    // 失败轮是已收场终态，不再进崩溃打捞口
+    expect(roundStore.listInterruptedRecent(todayDate())).toHaveLength(0);
+  });
 });

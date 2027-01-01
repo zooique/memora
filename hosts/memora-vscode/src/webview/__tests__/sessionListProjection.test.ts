@@ -84,14 +84,15 @@ describe('session_list_data 来源投影（HOSTED-LIST-GROUP-1）', () => {
     ]);
   });
 
-  it('末轮正在跑就不下发 lastOutcome；收场/中断/历史 error 各自如实映射（2026-12-22 真机回归）', () => {
+  it('末轮正在跑就不下发 lastOutcome；收场/中断/失败 error 各自如实映射（2026-12-22 真机回归）', () => {
     // 病根：pending 曾与 error 一起映射成 unsettled，手机上轮在跑就挂「未收场」
     // （PC 侧被实时活跃度盖住，所以只有手机露馅）。判据：pending ⇒ 无值，不许猜。
+    // error 已是已收场失败轮（appendFailed），旧宿主协议无 failed 档，按已收场非成功归 interrupted。
     const cases: Array<[RoundStatus, 'completed' | 'interrupted' | 'unsettled' | undefined]> = [
       ['pending', undefined],
       ['complete', 'completed'],
       ['interrupted', 'interrupted'],
-      ['error', 'unsettled'],
+      ['error', 'interrupted'],
     ];
     for (const [status, expected] of cases) {
       const store = {

@@ -817,7 +817,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   // 残留轮清扫（与孤儿清扫同一挂点，判据互补不重叠）：孤儿 = 无会话引用（物理回收），
-  // 残留 = 有引用但没人收场（改状态）。只碰「启动前创建 + 轮文件静默超阈值」的 pending/error 轮，
+  // 残留 = 有引用但没人收场（改状态）。只碰「启动前创建 + 轮文件静默超阈值」的 pending 轮，
   // 判据全文见 `pendingRoundSweep` 头注；收场走内核 `MessageHistory.appendInterrupted` 同一份实现。
   // 不 await：activate 是同步函数；收场面本身是同步 fs，微任务内即落盘。
   void sweepStalePendingRounds({

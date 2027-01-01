@@ -32,9 +32,9 @@ import type { BehaviorStrategy } from '@/role-pack/types.js';
  * 软暂停挂起（回合未完成，摘要应推迟到续跑最终轮，保摘要 1:1）；failed = 是否执行出错
  * （错误 chunk 已 yield 给调用方）。
  *
- * aborted 与 failed **同属「本轮未正常完成」**：act() 对二者走同一收尾收口
- * （appendInterrupted → Round 落 complete），差异仅在返回值里保留各自的布尔位，
- * 供调用方决定后续动作（如是否触发续跑）。见 orchestrator.act 的 SSOT 收口注释。
+ * aborted 与 failed **同属「本轮未正常完成」**：act() 按结果分流收场——aborted 走
+ * appendInterrupted 落 `interrupted`，failed（且非 aborted）走 appendFailed 落 `error`；
+ * 返回值里保留各自布尔位，供调用方决定后续动作（如是否触发续跑）。见 orchestrator.act 的 SSOT 收口注释。
  */
 export interface StreamConsumeResult {
   content: string;

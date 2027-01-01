@@ -39,7 +39,7 @@ export interface InterruptedSalvageDeps {
   /**
    * 打捞日（YYYY-MM-DD **本地日期**，缺省 = 今天）
    *
-   * 仅用于**未传 `roundIds`** 的旧调用路径：按「轮创建时的本地日」列出 pending/error 候选。
+   * 仅用于**未传 `roundIds`** 的旧调用路径：按「轮创建时的本地日」列出 pending 候选。
    * 传了 `roundIds` 时改按会话引用集合枚举（不限创建日）——否则昨天崩溃残留的 pending 轮
    * 今天打开会话永远捞不到（`listInterruptedRecent` 只查单日）。
    */
@@ -47,7 +47,7 @@ export interface InterruptedSalvageDeps {
   /**
    * 只收这些轮（会话 `roundIds` 引用集合）
    *
-   * 用途：把打捞面钉在「当前会话自己的轮」上。给出时**只在该集合内找 pending/error 轮**
+   * 用途：把打捞面钉在「当前会话自己的轮」上。给出时**只在该集合内找 pending 轮**
    * （不限创建日期）：残留轮无论哪天创建，只要还挂在该会话里就该收场为正常 stop turn。
    * 不传 = 走 `dateKey` 旧路径（不做归属过滤）。
    */
@@ -55,7 +55,7 @@ export interface InterruptedSalvageDeps {
 }
 
 /**
- * 在会话引用集合内找未收场（pending/error）的轮
+ * 在会话引用集合内找未收场（pending）的轮
  *
  * 有 `getStatus`（宿主索引只读口）时先按状态过滤，命中才读整轮——长会话数百轮也只为
  * 残留轮走盘；替身 store 无该口时回退 `getById` 逐轮判状态。
@@ -71,9 +71,9 @@ function listPendingInSession(
   const pending: Round[] = [];
   for (const id of roundIds) {
     const status = store.getStatus?.(id);
-    if (status !== undefined && status !== 'pending' && status !== 'error') continue;
+    if (status !== undefined && status !== 'pending') continue;
     const round = store.getById(id);
-    if (round && (round.status === 'pending' || round.status === 'error')) pending.push(round);
+    if (round && round.status === 'pending') pending.push(round);
   }
   return pending;
 }

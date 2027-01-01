@@ -205,11 +205,17 @@ export const LOOP_CONSTANTS = {
   SUMMARY_CACHE_TTL_MSGS: 10,
 
   /** 流式中断的默认追加标记（SSOT）：含断点摘要，让 LLM 明确"以上已输出，请继续不重复"。
-   * loop（流式响应中断）与 orchestrator（历史写入中断标记）必须用同一份默认文案，
+   * `appendInterrupted` 与 agent 流式中断路径必须用同一份默认文案，
    * 避免宿主未注入 messages 时两条路径降级出不同文案（另一路径为短 "[已中断]"）。
    */
   DEFAULT_INTERRUPTED_MARK:
     '\n\n[已中断]\n\n[断点摘要：以上内容已输出到 LLM，请在此基础上继续回答，不要重复已输出的内容]',
+
+  /** 运行期失败轮（Round.status === 'error'）的默认追加标记（SSOT）：与中断标记同形，
+   *  但明示失败原因而非「被中断」。由 `MessageHistory.appendFailed` 追加，供下一轮 LLM 接续；
+   *  宿主出网显示前会剥掉内部后缀（`projectRoundDisplay`）。 */
+  DEFAULT_FAILED_MARK:
+    '\n\n[本轮失败]\n\n[断点摘要：以上内容已输出，本轮因错误未完成；请在此基础上继续回答，不要重复已输出的内容]',
 
   /** 达到最大迭代/步数预算的默认追加标记（SSOT）：loop 的撞线收尾文案默认值，
    *  宿主可经 messages.maxIterationsReached 覆盖（与 DEFAULT_INTERRUPTED_MARK 同族文案）。 */

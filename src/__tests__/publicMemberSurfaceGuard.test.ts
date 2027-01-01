@@ -583,6 +583,7 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'CONTEXT_PRESSURE_HINT',
       'CONTEXT_TOKENS_BUFFER_RATIO',
       'DEFAULT_INTERRUPTED_MARK',
+      'DEFAULT_FAILED_MARK',
       'DEFAULT_MAX_ITERATIONS_REACHED_MARK',
       'LLM_TIMEOUT_MS',
       'MAX_INTEL_PREFIX_LEN',
@@ -1304,6 +1305,7 @@ const REACHABLE_MEMBERS: Record<string, { kind: string; members: string[] }> = {
     members: [
       'appendAssistant',
       'appendEvidence',
+      'appendFailed',
       'appendInterrupted',
       'appendUser',
       'assertTurnSessionStable',

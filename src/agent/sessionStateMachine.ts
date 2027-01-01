@@ -7,7 +7,8 @@
  * 设计意图：ERROR 态语义 =「崩溃残留 → 恢复前强制校验」。
  *   ⚠ 当前产品流中 ERROR 态无自动产生者：重启一律以 running 起（否则宿主无 recover()
  *     入口会把用户钉死在 error 态），运行时失败也不翻状态机。ERROR 保留为公开 API
- *     triggerError() 可达的预留态，待与 `Round.error` 无真实产生路径合并评估。
+ *     triggerError() 可达的预留态；注意本类 error 与 RoundStatus 'error'（轮失败终态，已启用）
+ *     不是同一状态机，不因轮失败终态落地而自动接线。
  * 生产运行时异常走 `yield { type:'error' }` 事件流（agent.ts），不翻状态机。若要让运行时异常自动翻状态机，需在 yield error 处接线 triggerError（行为变更，需产品决策）。
  * 2026-10-27 产品拍板（真源 = 台账 HOST-ERR-1）：上一行所述「产品决策」已决——**不接线**、
  * 宿主**不建恢复入口**，error 对宿主即终态语义（展示层已持久渲染「异常中断」并落盘失败原因，

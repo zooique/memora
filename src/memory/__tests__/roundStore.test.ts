@@ -10,6 +10,8 @@ import {
   generateRoundId,
   generateMessageId,
   isRoundDeliveryComplete,
+  isRoundSettled,
+  isRoundSuccessful,
   judgeRoundDelivery,
   type ProcessEvent,
   type Round,
@@ -43,11 +45,11 @@ describe('问答闭环存储', () => {
       expect(retrieved?.userMessage.content).toBe('你好');
     });
 
-    it('listInterruptedRecent：列出指定日期崩溃残留轮（pending/error + 倒序）', () => {
+    it('listInterruptedRecent：只列未收场 pending（error/interrupted/complete 均已收场不入打捞）', () => {
       // 构造崩溃残留轮（判据只看「未收场 + 本地日」）
       const mk = (date: string, min: string, status: Round['status']): void => {
         const base = createPendingRoundFixture(`q-${min}`);
-        // status 覆盖为 complete（此处仅验证过滤，不做模型完整性校验）
+        // status 覆盖（此处仅验证过滤，不做模型完整性校验）
         const round: Round = {
           ...base,
           status,
@@ -58,24 +60,36 @@ describe('问答闭环存储', () => {
         };
         store.save(round);
       };
-      // 目标日期：pending 两条 + error 一条（最新在前，分钟序 2 > 0 > 1）
+      // 目标日期：pending 两条（最新在前，分钟序 1 > 0）
       mk('2026-09-09', '00', 'pending');
       mk('2026-09-09', '01', 'pending');
+      // 排除项：error 是新收场终态（appendFailed），不再是残留轮；interrupted/complete 同为终态
       mk('2026-09-09', '02', 'error');
+      mk('2026-09-09', '03', 'interrupted');
       // 排除项：他日 pending、同日 complete（已收场不属未完成残留）
       mk('2026-09-08', '03', 'pending');
       mk('2026-09-09', '04', 'complete');
 
-      // 全量：仅 3 条目标，按 createdAt 倒序（最新在前，分钟序 02 > 01 > 00）
+      // 全量：仅 2 条目标，按 createdAt 倒序（最新在前，分钟序 01 > 00）
       const all = store.listInterruptedRecent('2026-09-09');
-      expect(all).toHaveLength(3);
-      expect(all.map((r) => r.userMessage.content)).toEqual(['q-02', 'q-01', 'q-00']);
+      expect(all).toHaveLength(2);
+      expect(all.map((r) => r.userMessage.content)).toEqual(['q-01', 'q-00']);
 
-      // limit 截断：取最新 2 条
-      const limited = store.listInterruptedRecent('2026-09-09', 2);
-      expect(limited).toHaveLength(2);
-      expect(limited[0]?.userMessage.content).toBe('q-02');
-      expect(limited[1]?.userMessage.content).toBe('q-01');
+      // limit 截断：取最新 1 条
+      const limited = store.listInterruptedRecent('2026-09-09', 1);
+      expect(limited).toHaveLength(1);
+      expect(limited[0]?.userMessage.content).toBe('q-01');
+    });
+
+    it('收场判据单源：isRoundSettled 含 complete/interrupted/error，isRoundSuccessful 只认 complete', () => {
+      expect(isRoundSettled('complete')).toBe(true);
+      expect(isRoundSettled('interrupted')).toBe(true);
+      expect(isRoundSettled('error')).toBe(true);
+      expect(isRoundSettled('pending')).toBe(false);
+      expect(isRoundSuccessful('complete')).toBe(true);
+      expect(isRoundSuccessful('interrupted')).toBe(false);
+      expect(isRoundSuccessful('error')).toBe(false);
+      expect(isRoundSuccessful('pending')).toBe(false);
     });
 
     it('listInterruptedRecent 按本地日区间判定：本地凌晨的轮按本地日期捞得到、邻日不中（E2E-TZ-SALVAGE-1）', () => {
@@ -293,7 +307,7 @@ describe('问答闭环存储', () => {
       expect(retrieved?.processEvents?.[4]).toEqual(events[4]);
     });
 
-    it('缺省 processEvents（pending/error 轮无过程数据），不渲染 round-block', () => {
+    it('缺省 processEvents（pending 轮无过程数据），不渲染 round-block', () => {
       const round = createPendingRoundFixture('用户问题');
       store.save(round);
 
@@ -633,8 +647,12 @@ describe('judgeRoundDelivery（证据面交付完整性，8.0.0）', () => {
     );
   });
 
-  it('交付失败（interrupted + delivery_failed）→ delivery-failed，不被吞进 not-complete', () => {
-    // 两者收场状态完全相同，只有证据面能把「用户自己停的」与「内核没交出来的」分开
+  it('交付失败（error 或旧盘 interrupted + delivery_failed）→ delivery-failed，不被吞进 not-complete', () => {
+    // 当前失败轮落 error，旧盘面可能是 interrupted；两者都只有证据面能标出「交付失败」档位
+    expect(judgeRoundDelivery({ status: 'error', evidence: [deliveryFailed] })).toBe(
+      'delivery-failed',
+    );
+    expect(judgeRoundDelivery({ status: 'error' })).toBe('not-complete');
     expect(judgeRoundDelivery({ status: 'interrupted', evidence: [deliveryFailed] })).toBe(
       'delivery-failed',
     );
@@ -654,5 +672,6 @@ describe('judgeRoundDelivery（证据面交付完整性，8.0.0）', () => {
     expect(isRoundDeliveryComplete({ status: 'complete' })).toBe(true);
     expect(isRoundDeliveryComplete({ status: 'complete', evidence: [stepLimit] })).toBe(false);
     expect(isRoundDeliveryComplete({ status: 'interrupted' })).toBe(false);
+    expect(isRoundDeliveryComplete({ status: 'error' })).toBe(false);
   });
 });

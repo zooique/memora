@@ -83,20 +83,18 @@ export function postSessionList(deps: SessionListPushDeps): void {
 }
 
 /**
- * complete → completed；已收场的停 turn → interrupted；历史 `error` → unsettled；
+ * complete → completed；已收场非成功轮（含 interrupted 与运行失败 error）→ interrupted；
  * **`pending`（正在跑）不下发**——「上一轮结局」在轮收场前根本不存在，硬塞 `unsettled`
  * 就是把「正在跑」写成「上次未正常结束」（真机实测：轮还在跑，手机列表已挂「未收场」）。
  * PC 侧不怕这一格是因为它有实时活跃度（`pending` 压过 `lastOutcome`）；手机没有活跃度源，
  * 只能靠「不下发」保持诚实——手机 `_outcomeLabel` 对缺省值不渲染任何标签。
  * 成功与收场判据必须调用内核函数，避免宿主另写状态比较。
- * unsettled 不表示「暂停中、可续跑」：暂停检查点只在内存，重启后不可续跑。
+ * unsettled 仍留在协议联合里做旧客户端兼容，但本函数不再产出（error 已是已收场失败轮）。
  */
 function toLastOutcome(status: RoundStatus): 'completed' | 'interrupted' | 'unsettled' | undefined {
   if (isRoundSuccessful(status)) return 'completed';
   if (isRoundSettled(status)) return 'interrupted';
-  // 到这里只剩 pending / error：error 是历史数据里「未收场」的既有形态，语义仍成立；
-  // pending 还没收场，没有结局可报。
-  return status === 'error' ? 'unsettled' : undefined;
+  return undefined;
 }
 
 /** 单条会话摘要投影；字段口径以 protocol.ts 的 session_list_data 为准。 */

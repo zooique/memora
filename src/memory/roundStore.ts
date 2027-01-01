@@ -61,7 +61,7 @@ export interface RoundMessage {
  *   [ASK_ABORTED] 占位 + resumeExecution('timeout') 自动续跑，LLM 自决；记录带
  *   question/options 供重放渲染「问 + 未回答」行）
  * - unanswered：「问了没答」的兜底形态，两个生产者——① 提问挂起后崩溃/中断，重启打捞
- *   （或运行期非正常收场）时把轮上残留的 `pendingAsk` 整组转化（appendInterrupted）；
+ *   （或运行期非正常收场）时把轮上残留的 `pendingAsk` 整组转化（appendInterrupted / appendFailed）；
  *   ② 作答批次内被跳过的题（orchestrator.runResume，ASK-MULTI-Q-1，正文=ASK_ABORTED_RESULT
  *   占位、可与同批 question-answer 条目交错）——与 timeout 同为「问了没答」，成因各自诚实
  *   分型，防「数据迁就渲染」撒谎
@@ -81,8 +81,8 @@ export type InteractiveInputKind = 'question-answer' | 'supplement' | 'timeout' 
  * - 写入：`MessageHistory.markPendingAsk`（挂起前，装配层经 onPendingQuestion 调用）；
  * - 原子清除：`MessageHistory.appendUser` 交互分支（ask 消费记录落盘——question-answer/
  *   timeout/unanswered 任一形态，含批次内全跳过——的同一次 save 内清，无双记录窗口）；
- * - 收场转化：`MessageHistory.appendInterrupted` 把非空的 pendingAsk 转成
- *   `kind:'unanswered'` 的 interactiveInputs 条目并清字段（打捞/运行期失败统一受益）。
+ * - 收场转化：`MessageHistory.appendInterrupted` / `appendFailed` 把非空的 pendingAsk 转成
+ *   `kind:'unanswered'` 的 interactiveInputs 条目并清字段（打捞/运行期收场统一受益）。
  * 正常完成收场（appendAssistant）防御性清空（此时作答记录已落，残留即脏数据）。
  */
 export interface RoundPendingAsk {
@@ -121,29 +121,27 @@ export interface RoundInteractiveInput extends RoundMessage {
 /**
  * 问答闭环状态机
  *
- * 状态流转（**实测口径**）：
- * - pending → complete：AI 回复生成完成（真实路径）
- * - pending → interrupted：被用户中断/运行失败（appendInterrupted 收场，不伪 complete）
- * - error：**预留态，当前无写点**（明示收起）
+ * 状态流转（**唯一终态写点**）：
+ * - pending → complete：AI 回复正常结束（`appendAssistant`）
+ * - pending → interrupted：用户停止 / 超时 / 崩溃打捞等「非失败」的中断收场（`appendInterrupted`）
+ * - pending → error：运行期失败收场——LLM / 网络异常与交付失败（`appendFailed`）
  *
  * ⚠️ 关于 `interrupted`（防「假性 complete 吞现场」）：
- * - **中断/失败轮落盘为 `interrupted`，不标 `complete`**。中断轮若伪装成正常完成轮，
- *   重放时会因缺 assistant 正文块丢失过程（思考/工具/中断标记）。interrupted 轮保留
+ * - **中断轮落盘为 `interrupted`，不标 `complete`**。中断轮若伪装成正常完成轮，
+ *   重放时会因缺助手正文块丢失过程（思考/工具/中断标记）。interrupted 轮保留
  *   `processEvents` 原始现场、状态诚实区分。
- * - **实现落点**：`seed/orchestrator.act()`（中断 aborted / 失败 failed 收口到同一尾处理）
- *   → `history.appendInterrupted` 写 `status:'interrupted'`。
- * - **打捞关系**：`listInterruptedRecent`（内核 + 宿主两端）打捞条件仍为 `pending || error`，
- *   **不含 interrupted**——interrupted 是「已收场的停 turn」，本就不属崩溃残留。
- *   ⚠️ ADR-044 起新建轮**建轮即登记会话**，故「无归属才需要打捞」这一
- *   理由只对存量轮成立；新数据的打捞意义从「让它可见」变为「把 pending 收场为 interrupted」。
+ * - **实现落点**：用户停止走 `Agent.abandonTurn` / `orchestrator` aborted 尾 → `appendInterrupted`；
+ *   崩溃残留轮由 `pendingRoundSweep` 打捞后也走 `appendInterrupted`。
+ * - **打捞关系**：`listInterruptedRecent`（内核 + 宿主两端）打捞条件只含 `pending`，
+ *   **不含 interrupted / error**——二者都是已收场轮。pending 是唯一未收场态。
+ *   ⚠️ ADR-044 起新建轮**建轮即登记会话**，故新数据的打捞意义从「让它可见」变为「把 pending 收场为 interrupted」。
  *
- * ⚠️ 关于 `error`（防未来误判）：
- * - **不存在** `pending → error` 的流转——全仓 grep 零写点（生产代码）；运行时失败走
- *   `yield { type:'error' }` 事件流上报，**不翻 Round 状态机**，并与中断并轨为 `interrupted`，
- *   因为「中断/停顿」对用户是可理解的、而「出错」目前无独立产品语义（并入 interrupted）。
- * - **它不是死代码**：`listInterruptedRecent` 打捞条件为 `pending || error`，error 是组成。
- * - **纪律**：勿因「grep 到零写点」而删此成员或改窄打捞条件；若未来出现「整轮失败且
- *   需与中断区分展示」的真实需求，再补写点，签名无需变更。
+ * ⚠️ 关于 `error`（运行期失败终态）：
+ * - `pending → error` 的唯一写点是 `seed/orchestrator.act()` 在流失败（`streamResult.failed`、
+ *   非用户 abort）时调用 `history.appendFailed`；交付失败（`delivery_failed` 证据）同走此路。
+ * - 与 `interrupted` 分开承载两类事实：`interrupted` = 用户叫停 / 超时等中断，`error` = 运行失败。
+ *   宿主展示与协议结局词把 `error` 投为 `failed`，不再把失败并轨成「已停止」。
+ * - 它已不是「预留态」：打捞条件不再包含 `error`，勿把它当作未收场轮再捞一次。
  */
 export type RoundStatus = 'pending' | 'complete' | 'error' | 'interrupted';
 
@@ -151,23 +149,25 @@ export type RoundStatus = 'pending' | 'complete' | 'error' | 'interrupted';
  * 轮是否「已收场」（终态）——**判据单一收口点（SSOT）**。
  *
  * - `complete`：正常问答闭环完成（appendAssistant 收场）。
- * - `interrupted`：中断/失败收场（appendInterrupted 收场）。语义定案——中断轮 = 等同用户点「停止」的
- *   正常 turn：**可删、入会话 roundIds、作后续上下文**，不是半成品草稿/孤儿。
+ * - `interrupted`：中断收场（appendInterrupted 收场）——用户停止 / 超时 / 崩溃打捞。
+ * - `error`：失败收场（appendFailed 收场）——运行期失败 / 交付失败。
+ *
+ * 三者都算「已收场」：**可删、入会话 roundIds、作后续上下文**，不是半成品草稿/孤儿；
+ * 成功与否另由 `isRoundSuccessful` 判（只有 `complete` 为真），失败与中断的区分由状态值承载。
  *
  * **为什么必须收口**：v3.0.0 把中断轮从「伪 complete」改为 `interrupted` 后，凡以
- * `status === 'complete'` 判「该轮是否已闭合」的读取方都会被静默改行为——中断轮的
- * assistantMessage 会被排除出会话视图与 LLM 历史（`ISessionStore.loadMessages` 是
+ * `status === 'complete'` 判「该轮是否已闭合」的读取方都会被静默改行为——中断/O失败轮
+ * 的 assistantMessage 会被排除出会话视图与 LLM 历史（`ISessionStore.loadMessages` 是
  * `restoreHistory` 的唯一上游），违背上述定案。故凡「是否计入会话视图 / LLM 历史」
  * 「是否已登记会话引用」的判据**一律调用本函数**，禁止各处自写 `status === 'complete'`。
- *
- * ⚠️ **勿与渲染分流混用**：`status === 'interrupted'` 只用于「中断轮独立平铺渲染 + 中断标记」，
+ * ⚠️ **勿与渲染分流混用**：`status === 'interrupted'` / `'error'` 只用于「中断/失败轮独立平铺渲染」，
  * 回答的是「怎么画」，不是「是否已收场」。两者常在同一函数相邻出现，勿互替。
  *
  * @param status - 轮状态
  * @returns 该轮是否已进入终态（可作后续上下文）
  */
 export function isRoundSettled(status: RoundStatus): boolean {
-  return status === 'complete' || status === 'interrupted';
+  return status === 'complete' || status === 'interrupted' || status === 'error';
 }
 
 /**
@@ -179,13 +179,13 @@ export function isRoundSettled(status: RoundStatus): boolean {
  * failed 互斥），但带上证据位：
  * - `step_limit_reached`：步数撞顶（同时 yield `done.incomplete === true`）；
  * - `output_truncated`：输出撞上下文/长度上限被截断；
- * - 交付失败（`AgentOptions.messages.deliveryFailureNotice` 四 reason）：改记为 `interrupted`，
+ * - 交付失败（`AgentOptions.messages.deliveryFailureNotice` 四 reason）：落 `error` 终态，
  *   不落在本函数为真的一侧。
  * ⇒ **「完整交付」的判据在证据面，不在 `status` 面**。凡要判「用户是否拿到了完整答案」的读取方，
  * 必须读证据；用本函数判交付完整性 = 把 incomplete 记成 success。
  *
  * 与 `isRoundSettled` 的分野（勿混用）：`isRoundSettled` 回答「这轮还能不能当后续上下文用」
- * （`complete` ∪ `interrupted`）；本函数只回答「`status === complete`」，供宿主 `metrics.success`
+ * （`complete` ∪ `interrupted` ∪ `error`）；本函数只回答「`status === complete`」，供宿主 `metrics.success`
  * 这类**流程级**指标消费。
  *
  * **全称句宽度纪律**：「唯一消费面」「一律调用」只对**同一语义（status 面）**成立。越界写成
@@ -206,13 +206,13 @@ export function isRoundSuccessful(status: RoundStatus): boolean {
  * - `step-limit`：步数撞顶（`step_limit_reached`）——模型还想继续，被步数闸掐断；
  * - `truncated`：输出被长度/上下文闸截断（`output_truncated`）——正文是半截；
  * - `delivery-failed`：这一轮**没交出去**（`delivery_failed`）——空响应兜底、半截工具调用被丢、
- *   降级产物；收场状态是 `interrupted`，但与「用户主动中断」是两件事；
- * - `not-complete`：以 `interrupted` 收场且**没有**交付失败证据（用户中断 / 崩溃打捞 / 未收场）。
+ *   降级产物；当前收场状态是 `error`（旧盘面可能仍为 `interrupted`），与「用户主动中断」是两件事；
+ * - `not-complete`：非 `complete` 收场且**没有**交付失败证据（用户中断 / 崩溃打捞 / 运行期失败无交付证据 / pending）。
  *
  * **并列时的优先级**（同轮既有撞顶又有截断）：判 `step-limit`——步数用尽是「不能再推进」，
  * 截断只是「这一次说短了」，前者更接近「交付停在哪」。`delivery-failed` 优先于一切：交付失败
- * 是「没交出东西」，另两档是「交出了半截」，不同量纲，且失败轮的收场状态本就压在 interrupted。
- * 前两档都不判失败（术语锚点 §5.2：`incomplete` 与 `failed` 互斥）；`delivery-failed` 就是 failed。
+ * 是「没交出东西」，另两档是「交出了半截」，不同量纲。前两档都不判失败（术语锚点 §5.2：
+ * `incomplete` 与 `failed` 互斥）；`delivery-failed` 就是 failed。
  */
 export type RoundDeliveryVerdict =
   'delivered' | 'step-limit' | 'truncated' | 'delivery-failed' | 'not-complete';
@@ -220,9 +220,9 @@ export type RoundDeliveryVerdict =
 /**
  * 判定一轮「交付是否完整」——**证据面的单一收口点**
  *
- * 为什么要它：`status === 'complete'` 分不出「说完了」与「跑到没劲 / 被切一半」（8.0.0 起
- * 这两种收场都记 `complete` 并留证据）；`status === 'interrupted'` 又分不出「用户自己停的」
- * 与「内核没交出来」（后者也记 `interrupted`，只多一条 `delivery_failed`）。凡要回答
+ * 为什么必须它：`status === 'complete'` 分不出「说完了」与「跑到没劲 / 被切一半」（8.0.0 起
+ * 这两种收场都记 `complete` 并留证据）；非完成收场又分不出「用户自己停的」与「内核没交出来」
+ * （`delivery_failed` 证据；当前失败轮还额外落 `error` 状态，旧盘面可能仍是 `interrupted`）。凡要回答
  * 「用户是否拿到完整答案」的读取方，一律调用本函数（或 `isRoundDeliveryComplete`），
  * **禁止各仓自写证据扫描**——本轮之前宿主就只能靠 `isRoundSuccessful`，把撞顶/截断轮记成 success；
  * 宿主 `classifyReplyIncompleteness`（提示两因）已改为由本函数派生，不再自扫证据。
@@ -234,8 +234,8 @@ export function judgeRoundDelivery(
   round: Pick<Round, 'status' | 'evidence'>,
 ): RoundDeliveryVerdict {
   const types = round.evidence?.map((event) => event.type) ?? [];
-  // 交付失败先判：它的收场状态（interrupted）与「用户中断」同档，只有证据面能分开。
-  // 顺序不可挪到 status 判据之后——否则本条证据永远读不到。
+  // 交付失败先判：当前状态已是 error，旧盘面可能是 interrupted；两种都只有证据面能标出
+  // 「交付失败」这一具体档位。顺序不可挪到 status 判据之后——否则本条证据永远读不到。
   if (types.includes('delivery_failed')) return 'delivery-failed';
   // 状态面仍走既有单一判据（不在本函数里另写一次 `status === 'complete'`）
   if (!isRoundSuccessful(round.status)) return 'not-complete';
@@ -790,7 +790,7 @@ export interface Round {
    *
    * 「AI 已提问、用户未答」窗口内崩溃，问题文本与候选选项仍可从盘上恢复。
    * 生命周期不变量与三个对称消费点见 `RoundPendingAsk` 注释；收场时由
-   * appendInterrupted 转成 `kind:'unanswered'` 交互输入，终态轮不残留本字段。
+   * appendInterrupted / appendFailed 转成 `kind:'unanswered'` 交互输入，终态轮不残留本字段。
    */
   pendingAsk?: RoundPendingAsk[];
 
@@ -817,14 +817,14 @@ export interface Round {
   /** 创建时间（ISO 8601） */
   createdAt: string;
 
-  /** 完成时间（ISO 8601，仅 complete 状态有值） */
+  /** 完成时间（ISO 8601，终态轮 complete / error / interrupted 有值） */
   completedAt?: string;
 
   /**
    * 过程事件（每轮 UI 状态重建真相源，可选）
    *
    * 与 assistantMessage 同在闭环完成时刻定型（Write-once），存储于同一 Round 文件——
-   * 删 round 即删事件、分叉即共享、截断即覆盖。缺省仅因 pending/error 轮无过程数据。
+   * 删 round 即删事件、分叉即共享、截断即覆盖。缺省仅因 pending 轮或旧数据无过程数据。
    */
   processEvents?: ProcessEvent[];
 
@@ -930,7 +930,7 @@ export interface IRoundStore {
   listOrphaned?(minAgeMs?: number): Round[];
 
   /**
-   * 列出指定日期最近未完成（pending/error）的崩溃残留轮（step 原子落盘）。
+   * 列出指定日期未收场（pending）的崩溃残留轮（step 原子落盘）。
    *
    * 用途：崩溃残留轮升级前的**只读中转**——崩溃发生在 appendAssistant 完成前时，宿主要靠它
    * 找回这些轮，再调 `MessageHistory.appendInterrupted` 收场为正常 stop turn。
