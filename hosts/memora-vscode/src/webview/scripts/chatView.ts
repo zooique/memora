@@ -3401,7 +3401,7 @@ export function createChatView({ acquireVsCodeApi, window }: ChatViewDeps): { di
       commitRoundId(msg.roundId);
       finalizeRound(msg.evidence, msg.changedFiles);
       // 终态定格（TERMINUS-SSOT-1）：标签 = 盘面轮收场投影（roundStatus）——complete=淡勾；
-      // 其余（failed 收场 interrupted / 未收场 pending / 打捞保留 error）=「异常中断」红字。
+      // 其余非 complete（interrupted 中止 / error 运行失败 / pending 未收场）=「异常中断」红字（旧展示词兼容三态，不伪已完成）。
       // 无 roundStatus 且无 failed（无 store/旧消息回放）按已完成兼容。通道分离见 statusAttrs。
       const notCompleted = (msg.roundStatus && msg.roundStatus !== 'complete') || msg.failed;
       setTerminus(

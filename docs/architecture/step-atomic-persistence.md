@@ -4,6 +4,8 @@
 >
 > **🔴 7.0.0 后读本文须知**：`Round.refCount` 已随 7.0.0 退役（引用真源 = 会话 `roundIds`，字段与 `IRoundStore.incrementRef/decrementRef` 一并删除）。下文保留的是设计期推演的历史描述，凡出现 `refCount` 的句子不得再当现行判据读；「孤儿」一律按「**不在任何会话 `roundIds` 中 + 超龄**」判（`gcService` 现行口径）。
 >
+> **🔁 2027-01-01 订正（ROUND-FAILED-STATE-1 / 桌面 DSK-365）**：`RoundStatus 'error'` 已启用为运行失败终态（`appendFailed` 写入，状态 `error`），`isRoundSettled` 现含 `complete` / `interrupted` / `error`；崩溃打捞 / 清扫只认唯一未收场态 `pending`。下文凡把 `pending/error` 并列写成未收场崩溃残留、或用 `isRoundSettled` 仅两态描述旧恢复口径的句子，均为设计期历史描述，按本订正读。
+>
 > **⚠ 术语警告（2026-09-23，§九）**：本项目有两个「step」——① **loop 迭代 step** = 一次 LLM 交互 + 其工具执行（`stepBudget` / `runIterationLoop` / `handleIteration` 属此阵营，是本文「一次 step 一次落盘」的真 step）；② **任务表 plan step**（一行任务，用户已裁定更名为 **planItem**）。`plan_item_boundary` 这个名字被阵营 ②占用 → 阵营 ①的边界信号缺失，正是 §九 档3 要补的缺口。
 >
 > **落地进度**：

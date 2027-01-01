@@ -156,7 +156,7 @@ export type RoundStatus = 'pending' | 'complete' | 'error' | 'interrupted';
  * 成功与否另由 `isRoundSuccessful` 判（只有 `complete` 为真），失败与中断的区分由状态值承载。
  *
  * **为什么必须收口**：v3.0.0 把中断轮从「伪 complete」改为 `interrupted` 后，凡以
- * `status === 'complete'` 判「该轮是否已闭合」的读取方都会被静默改行为——中断/O失败轮
+ * `status === 'complete'` 判「该轮是否已闭合」的读取方都会被静默改行为——中断/失败轮
  * 的 assistantMessage 会被排除出会话视图与 LLM 历史（`ISessionStore.loadMessages` 是
  * `restoreHistory` 的唯一上游），违背上述定案。故凡「是否计入会话视图 / LLM 历史」
  * 「是否已登记会话引用」的判据**一律调用本函数**，禁止各处自写 `status === 'complete'`。

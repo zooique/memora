@@ -3,7 +3,7 @@
  *
  * 设计理念：
  * - 候选判据 = **引用真源**（会话 `roundIds`）的 Round GC，轮的引用状态不落在轮对象上
- * - 只清理「不在任何会话 roundIds 中」且超龄的 Round（不分状态：pending 崩溃残留同样可回收）
+ * - 只清理「不在任何会话 roundIds 中」且超龄的 Round（不分状态：pending 崩溃残留、旧盘无引用 error 轮等孤儿同样可回收）
  * - 同时清理关联的记忆摘要（round-summary）
  * - 支持定时执行和手动触发
  *

@@ -671,8 +671,8 @@ export class MessageHistory {
    * **有意不直接复用 appendAssistant**，两处差异：
    * - appendAssistant 顶层跳过空内容 → 无文本中断轮无法收场；本方法允许多段「即使无
    *   assistantMessage 总结也按 stop 语义收场」（§一·五验收口径）。
-   * - 中断标记统一追加默认文案（LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK），与运行期两条
-   *   中断收场路径（loop 流式中断 / orchestrator 历史写入）的默认降级同源（SSOT）。
+   * - 中断标记统一追加默认文案（LOOP_CONSTANTS.DEFAULT_INTERRUPTED_MARK），与运行时流式中断
+   *   标记（loop 的 `ui.interrupted`）同源（SSOT）。
    *
    * 幂等：已收场（complete / interrupted / error 终态）的轮再调直接返回（宿主打捞与运行期收尾可能对同一轮各触发一次）。
    *
