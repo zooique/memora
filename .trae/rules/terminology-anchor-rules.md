@@ -98,14 +98,14 @@ description: 领域术语唯一定义处（turn / loop / step / planItem / round
 
 | 词 | 回答什么 | 判据真源 | 载体 |
 | - | - | - | - |
-| **settled（已收场）** | 这轮还能不能当上下文用 | `isRoundSettled` = `complete \| interrupted` | `Round.status` |
+| **settled（已收场）** | 这轮还能不能当上下文用 | `isRoundSettled` = `complete \| interrupted \| error` | `Round.status` |
 | **successful（成功）** | 这轮算不算跑成功 | `isRoundSuccessful` = 仅 `complete` | `Round.status` |
-| **failed（失败）** | 有没有发生不可交付的错误 | `done.failed` + `error` 过程事件（`emitDeliveryFailure`） | **不在** `Round.status` |
+| **failed（失败）** | 这一轮是否以运行失败收场（LLM/网络错误、交付失败） | `Round.status === 'error'`（`appendFailed` 写点）；旧盘面 `interrupted` + `done.failed` / error 事件 / `delivery_failed` 证据按历史兼容仍判失败 | `Round.status`（失败事实）；`Round.evidence` 的 `delivery_failed` 仅细分交付失败原因 |
 | **incomplete（未完整）** | 跑完了，但有内容没给全（步数撞顶 / 输出截断） | 证据上的两族标记：`output_truncated` / `step_limit_reached`（宿主统一谓词 `classifyReplyIncompleteness`，消费方禁自拼） | **不在** `Round.status`；`done.incomplete:true` 随收场下发，展示面 = **正文气泡尾一行标记**（`incompleteReplyMark`） |
 
-- `RoundStatus` 四值 `pending / complete / interrupted / error`，其中 **`error` 是预留态、生产代码零写点**——不得据它推论存在失败流转；运行时失败一律并轨进 `interrupted`，并在事件流上报。
-- 故盘面**无法区分成败**：失败轮与正常中止轮同为 `interrupted`，失败事实只能从 `done.failed` + error 事件读回。「看 status 就知成败」的写法即第二真相源（`roundSettlement.ts` 盘面缺失时的进程内兜底是唯一允许的降级路径）。
-- **关系**：`successful ⊂ settled`；`failed` 与 `settled` 正交（失败轮必已收场，收场轮不必失败）；`incomplete` 与 `failed` 互斥——撞顶不是错，是「没给完」，**不得判失败**。
+- `RoundStatus` 四值 `pending / complete / interrupted / error`：`pending` 是唯一未收场态；`interrupted` = 用户停止 / 超时 / 崩溃打捞；`error` = 运行失败（`appendFailed`，与中断分开）。打捞条件只看 `pending`，`error` 不再是未收场预留态。
+- **盘面可区分成败**：`error` 即失败终态；宿主协议与 UI 把 `error` 投为 `failed`。旧盘面里已落成 `interrupted` 的失败轮仍可从 `done.failed` / `error` 过程事件 / `delivery_failed` 证据读回告警与通知（历史兼容，不写回改状态）。
+- **关系**：`successful ⊂ settled`；`failed ⊂ settled` 且与 `successful` 互斥（失败轮必已收场，收场轮不必失败）；`incomplete` 与 `failed` 互斥——撞顶不是错，是「没给完」，**不得判失败**。
 - **`incomplete` 不得进 `TerminusKind`**：终态档位表达「这一轮怎么结束的」，`incomplete` 表达「回答给没给完」，一属性背两种事实（`statusAttrs` 文件头已明令禁止）。展示落正文尾，实时与重放共用同一投影入口（`incompleteReplyMark`）；落底栏（hover 才显形）或单靠活动条通知（抽屉默认收起）都等于静默，已否决。
 
 ### 5.3 池与归属术语（MCP 与全局技能归属治理 · 2026-12-23 登记）

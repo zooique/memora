@@ -1338,14 +1338,14 @@ export type { WorkProjectionEntry, RegisterWorkResult } from '@zooique/memora';
 // 轮收场判据（status 面与证据面分离；8.0.0 起「complete」不再等价「交付完整」）
 export { isRoundSettled, isRoundSuccessful, judgeRoundDelivery, isRoundDeliveryComplete } from '@zooique/memora';
 export type { RoundDeliveryVerdict } from '@zooique/memora';
-// `isRoundSettled`：能否当后续上下文（complete ∪ interrupted）
+// `isRoundSettled`：能否当后续上下文（complete ∪ interrupted ∪ error）
 // `isRoundSuccessful`：只判 `status === 'complete'`（流程面）；**不是**交付完整性判据
 // `judgeRoundDelivery` / `isRoundDeliveryComplete`：读证据面（`delivery_failed` / `step_limit_reached` /
 //   `output_truncated`），返回 `delivered` / `step-limit` / `truncated` / `delivery-failed` / `not-complete`；
-//   `delivery-failed`（交付失败轮的收场也是 `interrupted`，与用户中断只差这条证据）优先于另两档，
+//   `delivery-failed`（当前失败轮收场为 error；旧盘面同为 interrupted，与用户中断只差这条证据）优先于另两档，
 //   撞顶与截断并存时撞顶优先
 
-// 启动期残留轮清扫：把「被会话引用、但没有任何进程在写」的待定轮与出错轮收场为中断。
+// 启动期残留轮清扫：把「被会话引用、但没有任何进程在写」的 pending 轮收场为中断。
 // 调用面 = 宿主启动挂点（激活期紧邻孤儿清扫，不阻塞等待；失败只留一条警告日志）。
 // 跳过判据三条：无会话引用 / 本次启动之后创建 / 轮文件最后修改时间距今不足静默阈值（缺省 120 秒）。
 // 收场复用既有的中断收场入口（消息历史的中断收场方法，且带收场幂等闸：盘上已终态即拒写），
