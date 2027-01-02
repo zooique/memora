@@ -21,7 +21,7 @@
 | 接口 | 必选 | 声明位置 | 用途 |
 |------|------|---------|------|
 | `LlmProvider` | ✅ 必选 | `src/llm/provider.ts` | 前台 LLM 流式对话（`stream()`），宿主创建 |
-| `IMemoryStorage` | ✅ 必选* | `src/memory/storageInterface.ts` | 记忆持久化，15 方法，同步语义（对齐 better-sqlite3）；**后端由宿主自选** |
+| `IMemoryStorage` | ✅ 必选* | `src/memory/storageInterface.ts` | 记忆持久化，16 方法（14 必需 + 可选 `touchMany` / `close`），同步语义（对齐 better-sqlite3）；**后端由宿主自选** |
 | `ISessionStore` | ✅ 必选* | `src/memory/sessionStore.ts` | 会话消息持久化，3 必需 + 6 可选方法 |
 | `ITracer` | 可选 | `src/agent/tracer.ts` | 可观测性，不传用 `NoopTracer` |
 | `IWebSearchProvider` | 可选 | `src/web-search/types.ts` | 网络搜索，不注入则不启用 |
@@ -553,7 +553,7 @@ interface Memory {
 
 ### 5.2 `IMemoryStorage` 接口
 
-宿主实现此接口注入 Agent，替代内核内置的内存默认实现（内部类，不挂公共面——PUB-API-PRUNE-2 收面）。共 **15 方法**（14 必需 + 可选 `close`），所有方法同步（与 better-sqlite3 API 对齐，`await` 同步值安全）。所有查询方法自动过滤已软删除的记忆（`deletedAt != undefined`）。
+宿主实现此接口注入 Agent，替代内核内置的内存默认实现（内部类，不挂公共面——PUB-API-PRUNE-2 收面）。共 **16 方法**（14 必需 + 可选 `touchMany` / `close`），所有方法同步（与 better-sqlite3 API 对齐，`await` 同步值安全）。所有查询方法自动过滤已软删除的记忆（`deletedAt != undefined`）。
 
 ```typescript
 interface IMemoryStorage {
@@ -577,7 +577,12 @@ interface IMemoryStorage {
   touch(id: string, now: string): boolean;  // 刷新 accessedAt（score 退役后唯一写位；不写 score、无 clamp 语义）
   getAllSources(): Map<string, number>;     // 获取所有 source 标签及其活跃记忆数量
 
-  // ─── 可选（1 方法） ───
+  // ─── 可选（2 方法） ───
+  /**
+   * 批量刷新 accessedAt（与 touch 同语义；一次检索命中多条记忆时供内核单次调用，避免逐条提交）。
+   * 缺失 / 已软删的 id 静默跳过；重复 id 不报错。未实现时内核回退逐条调用 touch（行为不变）。
+   */
+  touchMany?(ids: string[], now: string): void;
   close?(): void;
 }
 ```
