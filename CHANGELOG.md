@@ -42,6 +42,8 @@
 
 ### Changed（内核）
 
+- **活跃访问排序部分索引（`MEMORY-ACCESS-INDEX-1` / 桌面 DSK-419）**：`NodeSqliteStorage` 建表脚本新增 `idx_memories_active_accessed ON memories(accessed_at DESC) WHERE deleted_at IS NULL`，写模式打开时由 `CREATE INDEX IF NOT EXISTS` 为旧库补建；空查询按 `accessedAt` 倒序取前 N 与分页排序由部分索引覆盖，不再每次全表排序（本机 10 万条源记忆基准：空查询整页 1.7–1.9s → 0.9–1.2s，2 万条 0.39–0.42s → 0.18–0.23s，桌面侧同时消除逐候选本地库点查）。**对消费者**：零公开面与行为变化，仅新增 SQLite 索引；只读打开不建索引，未写过该库的旧库在首次写模式打开或宿主下次打开工作区时补建，此前仍按旧路径全表排序。验证见台账 `MEMORY-ACCESS-INDEX-1`。
+
 - **角色包 `memora宝` 补多成员工作区路径口径（`ASSISTANT-MULTI-ROOT-RULES-1` / 桌面 DSK-404 / ADR-155）**：`role-packs/memora宝/rules.md` 两处补充——`create_session.paths` 在多成员工作区用 `list_work_sessions` 返回的 `workspace.members` 成员 id 作前缀（`.` 表示整个工作区，不猜目录名、不省略前缀）；交付自检里改过的文件路径在多成员下带成员 id 前缀。**对消费者**：只改模型可见的角色包规则文本，不改工具闭包、公开导出、运行时逻辑与默认单根行为；不传 `projectRoots` 的宿主/角色包使用方式不变。验证见台账 `ASSISTANT-MULTI-ROOT-RULES-1`。
 
 ## [10.0.0] · 2026-12-24
