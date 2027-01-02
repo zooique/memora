@@ -196,4 +196,36 @@ describe('NodeSqliteStorage · 专属行为', () => {
     }
     expect(() => rmSync(path)).not.toThrow();
   });
+
+  it('关闭自身失败时不掩盖原始打开错误（原错逐字透传）', () => {
+    const path = join(dir, 'corrupt-close-fails.db');
+    writeFileSync(path, '这不是一个 sqlite 数据库');
+    // 先取无关闭故障时的原始打开错误作为基线，不硬编码引擎文案（跨 Node 版本稳定）
+    let original = '';
+    try {
+      createNodeSqliteStorage(path);
+    } catch (err) {
+      original = err instanceof Error ? err.message : String(err);
+    }
+    expect(original).not.toBe('');
+
+    const proto = requireSqlite().DatabaseSync.prototype;
+    const realClose = proto.close;
+    let closeCalls = 0;
+    const closeSpy = vi.spyOn(proto, 'close').mockImplementationOnce(function (this: unknown) {
+      closeCalls += 1;
+      realClose.call(this); // 真关释放句柄，随后伪造关闭报错，避免临时目录清理 EBUSY
+      throw new Error('close 失败');
+    });
+    let actual = '';
+    try {
+      createNodeSqliteStorage(path);
+    } catch (err) {
+      actual = err instanceof Error ? err.message : String(err);
+    } finally {
+      closeSpy.mockRestore();
+    }
+    expect(closeCalls).toBe(1);
+    expect(actual).toBe(original);
+  });
 });
