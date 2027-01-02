@@ -38,6 +38,10 @@
 
 - **外部 abort 的 `reason` 被锁管理器吞掉（`ABORT-REASON-LOST-1` / 桌面 DSK-077）**：`ChatLockManager.attachExternalSignal` 把外部 signal 桥到内部 controller 时丢了 `externalSignal.reason`（原 `internalAbort.abort()` 无参），导致外部 `TimeoutError` 到循环层一律被误判为 `stopReason:'user'`。现改为 `internalAbort.abort(externalSignal.reason)`（已 aborted 分支同改）；无外部 signal 时行为不变，公开面零变化。
 
+### Changed（内核）
+
+- **角色包 `memora宝` 补多成员工作区路径口径（`ASSISTANT-MULTI-ROOT-RULES-1` / 桌面 DSK-404 / ADR-155）**：`role-packs/memora宝/rules.md` 两处补充——`create_session.paths` 在多成员工作区用 `list_work_sessions` 返回的 `workspace.members` 成员 id 作前缀（`.` 表示整个工作区，不猜目录名、不省略前缀）；交付自检里改过的文件路径在多成员下带成员 id 前缀。**对消费者**：只改模型可见的角色包规则文本，不改工具闭包、公开导出、运行时逻辑与默认单根行为；不传 `projectRoots` 的宿主/角色包使用方式不变。验证见台账 `ASSISTANT-MULTI-ROOT-RULES-1`。
+
 ## [10.0.0] · 2026-12-24
 
 > **版本号判定：major**——依据（SEMVER-GATE 形态 2「合法输入语义反转」· B 类受众静默变化）：`9.0.0` 包内 MCP 桥接工具「注册即暴露」，同一份合法角色包 manifest 在 `10.0.0` 下变成「须把 server 挂载到该角色才对模型可见」。A 类受众（直接 import 的 TS 消费者）为纯增量（形态 4：新增 `resolveMounts` / `findDanglingMounts` / `NO_SKILL_MOUNT_REF` 导出，`registerTool` 第三参 `options.source` 可选），**B 成立即 major，即使 A 不成立**。区间（`v9.0.0..HEAD`）导出面零删。
