@@ -497,6 +497,18 @@ export function createNodeSqliteStorage(
   const db = readOnly
     ? new mod.DatabaseSync(dbPath, { readOnly: true })
     : new mod.DatabaseSync(dbPath);
-  const impl = new NodeSqliteStorage(db, !readOnly);
+  // `DatabaseSync` 构造成功后已持有文件句柄；构造器里的 PRAGMA / prepare 遇损坏库、缺表、
+  // 列结构不兼容会抛错——不关闭就会把句柄泄漏到进程退出（Windows 上锁住文件、清理报 EBUSY）。
+  let impl: NodeSqliteStorage;
+  try {
+    impl = new NodeSqliteStorage(db, !readOnly);
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+      // 关闭失败不掩盖原始打开错误
+    }
+    throw err;
+  }
   return readOnly ? toReadOnlyView(impl) : impl;
 }

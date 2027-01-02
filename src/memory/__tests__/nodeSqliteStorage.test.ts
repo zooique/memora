@@ -5,7 +5,7 @@
  * ② SQLite 专属能力：落盘持久、跨连接可见（多进程互见的同源模拟）、只读视图结构、LIKE 转义、
  *    工厂不可用判据。
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -130,5 +130,70 @@ describe('NodeSqliteStorage · 专属行为', () => {
     const s = createNodeSqliteStorage(':memory:');
     expect(s.count()).toBe(0);
     s.close?.();
+  });
+
+  // ── 打开失败路径：已建 DatabaseSync 句柄必须关闭（DSK-405 跨仓根因回归锁）──
+  interface SqliteCtor {
+    new (
+      path: string,
+      options?: { readOnly?: boolean },
+    ): { exec(sql: string): void; close(): void };
+    prototype: { close(): void };
+  }
+  const requireSqlite = (): { DatabaseSync: SqliteCtor } => {
+    const mod = process.getBuiltinModule('node:sqlite') as { DatabaseSync: SqliteCtor } | undefined;
+    if (!mod) throw new Error('当前运行时无 node:sqlite（测试环境要求 Node ≥22.13）');
+    return mod;
+  };
+
+  it.each([
+    ['读写路径', false],
+    ['只读路径（桌面只读总览实际走的路径）', true],
+  ])('损坏文件（%s）：构造抛错后关闭 DatabaseSync 句柄，文件可立即清理', (_label, readOnly) => {
+    const path = join(dir, readOnly ? 'corrupt-ro.db' : 'corrupt-rw.db');
+    writeFileSync(path, '这不是一个 sqlite 数据库');
+    const closeSpy = vi.spyOn(requireSqlite().DatabaseSync.prototype, 'close');
+    try {
+      expect(() =>
+        readOnly
+          ? createNodeSqliteStorage(path, { readOnly: true })
+          : createNodeSqliteStorage(path),
+      ).toThrow();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      closeSpy.mockRestore();
+    }
+    // Windows 上真实判据：句柄未关时 rmSync 报 EBUSY；关了才能当场删
+    expect(() => rmSync(path)).not.toThrow();
+  });
+
+  it('合法 SQLite 但缺 memories 表（只读）：prepare 抛错后关闭 DatabaseSync 句柄', () => {
+    const path = join(dir, 'missing-table.db');
+    const setup = new (requireSqlite().DatabaseSync)(path);
+    setup.exec('CREATE TABLE other (id TEXT)');
+    setup.close();
+    const closeSpy = vi.spyOn(requireSqlite().DatabaseSync.prototype, 'close');
+    try {
+      expect(() => createNodeSqliteStorage(path, { readOnly: true })).toThrow();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      closeSpy.mockRestore();
+    }
+    expect(() => rmSync(path)).not.toThrow();
+  });
+
+  it('表名恰为 memories 但列结构不兼容（只读）：prepare 抛错后关闭 DatabaseSync 句柄', () => {
+    const path = join(dir, 'bad-columns.db');
+    const setup = new (requireSqlite().DatabaseSync)(path);
+    setup.exec('CREATE TABLE memories (id TEXT)');
+    setup.close();
+    const closeSpy = vi.spyOn(requireSqlite().DatabaseSync.prototype, 'close');
+    try {
+      expect(() => createNodeSqliteStorage(path, { readOnly: true })).toThrow();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      closeSpy.mockRestore();
+    }
+    expect(() => rmSync(path)).not.toThrow();
   });
 });
