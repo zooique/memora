@@ -28,7 +28,7 @@ export function extractKeywords(input: string): string[] {
  *
  * 只刷新 accessedAt：accessedAt 是「使用轨迹」唯一事实源（被想起即刷新），storage.touch 即唯一写位，
  * 无 +score / clamp 语义。命中多条时优先走可选批量 `storage.touchMany`（一次批写，消写放大），
- * 未实现该方法的宿主回退逐条 `touch`。失败仅 log 不抛错，不阻塞读路径。
+ * 未实现该方法的宿主回退逐条 `touch`。失败原样抛给调用方（后台调度器记日志兜底），不阻塞读路径。
  */
 export async function touchScores(
   storage: IMemoryStorage,
