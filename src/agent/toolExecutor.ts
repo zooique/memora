@@ -66,7 +66,8 @@ import {
   // 脚本执行的结构化事实（exitCode/timedOut），run_skill_script 回调契约加宽后消费
   type ScriptExecutionResult,
 } from '@/skill/skillScriptRunner.js';
-import { resolveSafePath, inferRuntimeFromExt, type ScriptRuntime } from '@/utils/scanner.js';
+import { inferRuntimeFromExt, type ScriptRuntime } from '@/utils/scanner.js';
+import type { ProjectRoot } from '@/utils/projectRoots.js';
 import type {
   IProjectSearchProvider,
   ProjectFileSearchResult,
@@ -1123,6 +1124,8 @@ export class ToolExecutor {
     projectSearchProvider?: IProjectSearchProvider,
     /** node 可执行文件路径（可选）：run_project_script 的 node runtime 分支注入真实 node 路径 */
     scriptNodePath?: string,
+    /** 多根工作区成员（DSK-404；缺省 = 单根旧行为） */
+    projectRoots?: readonly ProjectRoot[],
   ) {
     this.webSearchProvider = webSearchProvider;
     this.fetchProvider = fetchProvider;
@@ -1139,6 +1142,7 @@ export class ToolExecutor {
       security,
       memoryIndex,
       sessionStore,
+      projectRoots,
     );
   }
 
@@ -2093,6 +2097,11 @@ export class ToolExecutor {
           signal,
         };
         if (scriptPath) {
+          // 多根：脚本所在成员根作为 cwd；单根 / 解析失败时保持主根（失败由 readScriptFile 统一报错）
+          const scriptCwdResolution = this.builtinHandlers.resolvePathResult(scriptPath);
+          if (scriptCwdResolution.ok && scriptCwdResolution.rootPath) {
+            execOptions.cwd = scriptCwdResolution.rootPath;
+          }
           // 读取脚本文件原样执行（路径白名单 + 长度上限由 readScriptFile 负责，截断会破坏语法）
           execCode = await this.builtinHandlers.readScriptFile(scriptPath);
           // 扩展名推断 runtime（SSOT：scanner.inferRuntimeFromExt）；未知扩展名兜底 node
@@ -2533,14 +2542,26 @@ export class ToolExecutor {
           );
         }
         const scriptArgs = Array.isArray(args['args']) ? (args['args'] as string[]) : [];
-        // ① 路径白名单：相对项目根解析，防穿越返回 null → 拒绝（越界不协商）
-        const fullPath = resolveSafePath(this.builtinHandlers.projectPath, scriptPath);
-        if (!fullPath) {
+        // ① 路径白名单：多根前缀解析（单根旧行为）+ 必须落在某个成员根内（防穿越）
+        const scriptResolution = this.builtinHandlers.resolvePathResult(scriptPath);
+        if (!scriptResolution.ok && scriptResolution.code !== 'PATH_OUTSIDE_ROOTS') {
+          throw toolError(
+            scriptResolution.code === 'PATH_PREFIX_AMBIGUOUS'
+              ? '项目前缀有歧义'
+              : '多根工作区脚本路径必须带成员前缀',
+            scriptResolution.message,
+            ['使用错误列出的成员 id 前缀（<成员 id>/<路径>）或唯一目录名前缀'],
+            undefined,
+            ToolErrorCode.ARGUMENT_ERROR,
+          );
+        }
+        if (!scriptResolution.ok || !scriptResolution.rootPath) {
           // 安全白名单拦截 = 主动挡下（B2-a 拍板：归 permission_denied，不新增枚举值）
           const pathDeniedText = `[ERR:PATH_DENIED] 脚本路径越界（超出项目根）："${scriptPath}"`;
           emitOutcome?.(blockedOutcome('permission_denied', pathDeniedText));
           return pathDeniedText;
         }
+        const fullPath = scriptResolution.absolutePath;
         // ② 读正文（供内容裁决；CMD-1-BYPASS 补齐）
         //    与执行阶段读的是同一份文件。⚠️ TOCTOU 边界诚实登记：裁决与执行之间文件若被
         //    改写，裁决看到的是旧内容——改写只能来自本 agent 或用户本人，且「不裁决」的
@@ -2592,8 +2613,8 @@ export class ToolExecutor {
           runtime,
           scriptArgs,
           timeoutMs,
-          // cwd=项目根：项目脚本可加载项目本地依赖/相对数据文件
-          this.builtinHandlers.projectPath,
+          // cwd=脚本所在成员根：单根 = 项目根（旧行为）；多根 = 所选成员根，脚本可加载该成员本地依赖/相对数据文件
+          scriptResolution.rootPath,
           // node 路径（可选）：node runtime 分支走宿主注入的真实 node，避免无独立 node 时 ENOENT
           this.scriptNodePath,
           // signal：中断时先杀这个脚本的进程树再返回
@@ -2650,19 +2671,32 @@ export class ToolExecutor {
             ToolErrorCode.ARGUMENT_ERROR,
           );
         }
-        // cwd 缺省 = 项目根；显式传入时按项目根解析，越界拒绝（与 run_project_script 同判据）
+        // cwd 缺省 = 项目根；显式传入时按工作区路径解析（多根须带成员前缀），越界拒绝（与 run_project_script 同判据）
         let cwd = this.builtinHandlers.projectPath;
         const rawCwd = strArg('cwd');
         if (rawCwd) {
-          const resolved = resolveSafePath(this.builtinHandlers.projectPath, rawCwd);
-          if (!resolved) {
+          const cwdResolution = this.builtinHandlers.resolvePathResult(rawCwd);
+          if (!cwdResolution.ok && cwdResolution.code !== 'PATH_OUTSIDE_ROOTS') {
+            throw toolError(
+              cwdResolution.code === 'PATH_PREFIX_AMBIGUOUS'
+                ? '项目前缀有歧义'
+                : '多根工作区工作目录必须带成员前缀',
+              cwdResolution.message,
+              [
+                '使用错误列出的成员 id 前缀（<成员 id>/<路径>）或唯一目录名前缀；缺省不传 cwd 仍落在主目录',
+              ],
+              undefined,
+              ToolErrorCode.ARGUMENT_ERROR,
+            );
+          }
+          if (!cwdResolution.ok || !cwdResolution.rootPath) {
             const pathDeniedText = `[ERR:PATH_DENIED] 工作目录越界（超出项目根）："${rawCwd}"`;
             // 原生 outcome：越界拒绝 = 主动挡下 ⇒ blocked（对齐 run_project_script 同判据先例；
             // B4 口径：blocked 不再计入 toolFailureCount，见方案 §六决策二）
             emitOutcome?.(blockedOutcome('permission_denied', pathDeniedText));
             return pathDeniedText;
           }
-          cwd = resolved;
+          cwd = cwdResolution.absolutePath;
         }
         // ② 命令裁决：deny 恒拦（不入确认流程）/ alwaysAsk 恒确认 / 其余同脚本判据
         const confirmed = await this.confirmByEntry(

@@ -247,6 +247,7 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       maxTokens: opts.maxTokens,
       permission: opts.permission ?? 'owner',
       allowedPaths: opts.allowedPaths ?? [],
+      projectRoots: [...(opts.projectRoots ?? [])],
       // 删后注记（2026-11-05 · 6.0.0 · DEPRECATE-1）：原 `noOverwriteRoots` 装配期透传已移除；
       // 禁止覆盖根判据保留，运行期经 `agent.security.setNoOverwriteRoots(paths)` 启用。
       confirmWrites: opts.confirmWrites ?? false,
@@ -463,6 +464,8 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
           [],
           // 联网抓取确认（AgentOptions.confirmWebFetch 的默认值解析结果；追加在末位保持兼容）
           this.#config.confirmWebFetch,
+          // 多根工作区成员根：全部进入基准信任根，setAllowedPaths 不会移除
+          (this.#config.projectRoots ?? []).map((root) => root.path),
         ),
     });
 
@@ -1369,6 +1372,7 @@ export class Agent extends TypedEventEmitter<AgentEventMap> {
       backgroundProvider: this.#backgroundProvider,
       providerRouter: this.#providerRouter,
       projectPath: this.#config.projectPath,
+      projectRoots: this.#config.projectRoots,
       configDir: this.#config.configDir,
       activeRolePack: this.#config.activeRolePack,
       // 组数据（宿主装配级）：组长角色包 + 组员名单（会议名单容器）

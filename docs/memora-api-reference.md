@@ -200,7 +200,8 @@ new Agent({
 
 | 字段 | 类型 | 必须 | 说明 |
 |------|------|------|------|
-| `projectPath` | `string` | ✅ | 项目路径（必须） |
+| `projectPath` | `string` | ✅ | 项目路径（必须；多根工作区下为主根） |
+| `projectRoots` | `readonly ProjectRoot[]` | ❌ | 多根工作区成员根（`{ id, path }`）：全部成员根进入 SecurityGuard 基准信任根，内置工具与脚本按「成员 id/路径」或「唯一目录名/路径」前缀路由；缺省/空 = 单根旧行为 |
 | `provider` | `LlmProvider` | ✅ | 前台 LLM Provider（必须） |
 | `backgroundProvider` | `LlmProvider` | ❌ | 后台 Provider（成本优先：投影类操作；不配则回退 `provider`；未产出内容即失败时升级前台重试一次） |
 | `providerRouter` | `ProviderRouter` | ❌ | 按任务类型返回 Provider 的路由器（不配时全部使用同一 Provider，向后兼容） |
@@ -1308,6 +1309,11 @@ export { type AgentForkResult } from '@zooique/memora';
 // 🔴 三态不可折叠成单个布尔值：折叠会让宿主把「已生效」误读为「未生效」而诱导用户重发 ⇒ 同一条插话双执行。
 export type { InterjectOutcome } from '@zooique/memora';
 export type { SessionCheckpoint } from '@zooique/memora';
+
+// 多根工作区路径解析与规范路径：单根保持旧行为；多根相对路径必须带成员前缀或唯一目录名前缀，
+// 缺前缀/重名歧义报错并列候选，不回落主目录；formatWorkspacePath 输出稳定的成员前缀
+export type { ProjectRoot } from '@zooique/memora';
+export { resolveProjectPath, formatWorkspacePath } from '@zooique/memora';
 
 // 记忆快照与搜索（MemoryInspector）
 export type {

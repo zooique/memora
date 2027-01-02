@@ -37,6 +37,7 @@ import type { IWebSearchProvider } from '@/web-search/types.js';
 import type { IFetchProvider } from '@/web-fetch/types.js';
 import type { IProjectSearchProvider } from '@/project-search/types.js';
 import type { ImageReadPort } from '@/agent/types.js';
+import type { ProjectRoot } from '@/utils/projectRoots.js';
 import { MessageHistory } from '@/agent/messageHistory.js';
 import type { ProjectContext } from '@/memory/projectManager.js';
 import { SkillManager } from '@/skill/skillManager.js';
@@ -300,6 +301,8 @@ export interface SubagentRuntimeParams {
   provider: LlmProvider;
   /** 项目根目录（路径闸与工具根） */
   projectPath: string;
+  /** 多根工作区成员（与父共享同一解析判据；缺省/单根 = 旧行为） */
+  projectRoots?: readonly ProjectRoot[];
   /** 路径安全守卫（与父共用只读能力，不新建第二套路径规则） */
   security: SecurityGuard;
   /** 记忆索引（只读检索 + accessedAt 元数据更新） */
@@ -394,6 +397,7 @@ export function createSubagentToolExecutor(
     // 项目检索只读，默认可用（等价于编辑器的全局搜索）
     params.projectSearchProvider,
     params.scriptNodePath,
+    params.projectRoots,
   );
 
   // 减法轴：写盘/执行/交互/父状态工具一律不可见
@@ -846,6 +850,7 @@ export interface AgentHooks {
 type AssembleRuntimeParams = Pick<
   AgentConfig,
   | 'projectPath'
+  | 'projectRoots'
   | 'configDir'
   | 'activeRolePack'
   | 'rolePackTeams'
@@ -1437,6 +1442,7 @@ export async function assembleComponents(
     input.projectSearchProvider,
     // 脚本执行 node 路径（可选）：透传 run_project_script 分支
     input.scriptNodePath,
+    input.projectRoots,
   );
 
   // ── 后台任务槽位调度器（实例级）──
@@ -1747,6 +1753,7 @@ export async function assembleComponents(
   const subagentParams: SubagentRuntimeParams = {
     provider,
     projectPath,
+    projectRoots: input.projectRoots,
     security: pctx.security,
     memoryIndex: pctx.index,
     sessionStore,

@@ -415,12 +415,19 @@ export class SecurityGuard {
     noOverwriteRoots: string[] = [],
     /** 联网抓取确认开关（独立于写入/脚本确认，供 web_fetch 单独收紧；追加在末位保持既有位置实参兼容） */
     confirmWebFetch: boolean = false,
+    /** 多根工作区成员根（DSK-404）：加入基准信任根，setAllowedPaths 不会移除；缺省 = 单根旧行为 */
+    projectRoots: readonly string[] = [],
   ) {
     // 基准信任根用真实路径（resolveRealpath），与 assertPathAllowed 对齐，避免前缀匹配错位
     this.baseRoots = [
       resolveRealpath(expandHome(projectPath)),
       resolveRealpath(expandHome(memoraDir)),
     ];
+    for (const rootPath of projectRoots) {
+      if (typeof rootPath !== 'string' || rootPath.trim().length === 0) continue;
+      const real = resolveRealpath(expandHome(rootPath));
+      if (!this.baseRoots.includes(real)) this.baseRoots.push(real);
+    }
     if (configDir) {
       this.baseRoots.push(resolveRealpath(expandHome(configDir)));
     }

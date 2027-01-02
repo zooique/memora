@@ -324,6 +324,8 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'ProcessMetricsPayload',
   'ProcessThinkingPhase',
   'ProjectFileMatch',
+  // 多根工作区成员根形状（DSK-404）：宿主与内核共用同一解析口径
+  'ProjectRoot',
   'ProjectFileSearchOptions',
   'ProjectFileSearchResult',
   'ProjectTextMatch',
@@ -397,6 +399,8 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'estimateTokensMessages',
   'estimateTokensText',
   'formatDateKey',
+  // 多根工作区规范相对路径（DSK-404）：多根返回 <成员 id>/<相对路径>，单根保持旧相对路径
+  'formatWorkspacePath',
   'getSessionDisplayName',
   'hasActiveSuperseder',
   'isRetryableErrorCode',
@@ -422,6 +426,8 @@ const PUBLIC_SURFACE_SNAPSHOT: readonly string[] = [
   'resolveContextWindow',
   // 挂载解析（2026-12-23 · S1a）：宿主装配期唯一解析点（记录 → 该角色可见的池内物件引用）；
   // 真消费者 = 宿主 host/assemble.ts 装配期；定性 = 真能力（纯函数，零副作用）。
+  // 多根工作区路径解析（DSK-404）：单根兼容旧行为，多根必须带成员 id 或唯一目录名前缀
+  'resolveProjectPath',
   'resolveMounts',
   'resolveShellCommand',
   'segmentLower',

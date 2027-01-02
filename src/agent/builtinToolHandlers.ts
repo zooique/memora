@@ -16,9 +16,14 @@
  */
 import { readFile, writeFile, mkdir, readdir, stat, lstat, access, unlink } from 'node:fs/promises';
 import { constants, type Dirent } from 'node:fs';
-import { resolve, isAbsolute, join, relative, dirname, basename, extname } from 'node:path';
+import { join, relative, dirname, basename, extname } from 'node:path';
 import { NO_OVERWRITE_HINTS, type SecurityGuard } from '@/security/pathGuard.js';
 import { toolError, MemoraError, ToolErrorCode } from '@/utils/errors.js';
+import {
+  resolveProjectPath,
+  type ProjectPathResolution,
+  type ProjectRoot,
+} from '@/utils/projectRoots.js';
 import { toError, isNodeErrorCode } from '@/utils/toError.js';
 import { logger } from '@/logging/logger.js';
 import { segmentLower } from '@/utils/segmenter.js';
@@ -280,6 +285,7 @@ export class BuiltinToolHandlers {
     private readonly security: SecurityGuard,
     private readonly memoryIndex: IMemoryStorage,
     private readonly sessionStore?: ISessionStore,
+    private readonly projectRoots?: readonly ProjectRoot[],
   ) {}
 
   /** 记忆搜索器（search_memories 语义后端，装配期注入；未注入时回退关键词 memoryIndex.search） */
@@ -359,14 +365,38 @@ export class BuiltinToolHandlers {
   // ─── 路径安全（内置 + 自定义工具共享） ──────────────────────────
 
   /**
-   * 解析相对路径为绝对路径
+   * 解析路径并返回结构化结果（多根前缀 / 歧义 / 越界原因供 ToolExecutor 的 cwd / 脚本分支复用）
+   */
+  resolvePathResult(relativePath: string): ProjectPathResolution {
+    return resolveProjectPath(this.projectPath, this.projectRoots, relativePath);
+  }
+
+  /**
+   * 解析路径为绝对路径（DSK-404 多根工作区）
    *
-   * 绝对路径直接使用（安全校验由下游 guardPathOrThrow → SecurityGuard.assertPathAllowed 完成）；
-   * 相对路径基于 projectPath 解析。防御纵深：resolveSafePath 只负责路径解析，
-   * 白名单拦截由 assertPathAllowed 独立执行。
+   * 单根：绝对路径直接使用、相对路径基于 projectPath 解析（旧行为不变；白名单由 guardPathOrThrow 判定）。
+   * 多根：相对路径必须带成员前缀（成员 id 或唯一目录名），未带 / 重名 / 未知 / 越出所选成员根当场抛
+   * toolError（带候选清单）；绝对路径原样放行，仍由 guardPathOrThrow 对全部成员根判定。
    */
   resolveSafePath(relativePath: string): string {
-    return isAbsolute(relativePath) ? relativePath : resolve(this.projectPath, relativePath);
+    const result = this.resolvePathResult(relativePath);
+    if (result.ok) return result.absolutePath;
+    if (result.code === 'PATH_OUTSIDE_ROOTS') {
+      throw toolError(
+        '路径越出工作区成员根',
+        result.message,
+        ['在所选成员根内写相对路径，或改用其他成员前缀 / 绝对路径'],
+        undefined,
+        ToolErrorCode.PATH_NOT_ALLOWED,
+      );
+    }
+    throw toolError(
+      result.code === 'PATH_PREFIX_AMBIGUOUS' ? '项目前缀有歧义' : '多根工作区路径必须带成员前缀',
+      result.message,
+      ['使用错误列出的成员 id 前缀（<成员 id>/<路径>）或唯一目录名前缀；不会默认落到主目录'],
+      undefined,
+      ToolErrorCode.ARGUMENT_ERROR,
+    );
   }
 
   /**

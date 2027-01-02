@@ -529,6 +529,7 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'permission',
       'preExecutionCheck',
       'projectPath',
+      'projectRoots',
       'projectSearchProvider',
       'provider',
       'providerRouter',
@@ -949,6 +950,8 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
   },
   IProjectSearchProvider: { kind: 'interface', members: ['searchFiles', 'searchText'] },
   ProjectFileMatch: { kind: 'interface', members: ['path'] },
+  // DSK-404：多根工作区成员根形状（id 为宿主生成稳定 id，path 为绝对路径）
+  ProjectRoot: { kind: 'interface', members: ['id', 'path'] },
   ProjectFileSearchOptions: {
     kind: 'interface',
     members: ['exclude', 'include', 'maxResults', 'query', 'terms'],
@@ -1538,7 +1541,7 @@ describe('公开成员面登记守卫（PUBLIC-MEMBER-SURFACE-1）', () => {
       `\nEXPECTED 符号数 = ${count}，与本用例期望不符。\n` +
         `若本次确有增删符号：先在 EXPECTED 表反映差异 + 完成 §3.2.1 定性，再同步本数字；\n` +
         `若未增删：说明改动误触了基线表，撤销。`,
-    ).toBe(83); // 2026-12-23：+1 = MountRecord（S1a 挂载表记录形状，已按 §3.2.1 定性为真能力）
+    ).toBe(84); // 2026-12-23：+1 = MountRecord（S1a 挂载表记录形状，已按 §3.2.1 定性为真能力）；2027-01-02：+1 = ProjectRoot（DSK-404 多根工作区成员根，真能力非 Breaking）
   });
 
   it('成员面与冻结基线一致（增删即红；红须按 §3.2.1 定性后显式更新 EXPECTED）', () => {

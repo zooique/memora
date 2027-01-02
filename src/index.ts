@@ -67,6 +67,9 @@ export { RolePackManager } from '@/role-pack/rolePackManager.js';
 // 挂载解析（S1a）：宿主装配期唯一解析点（记录 → 该角色可见的池内物件引用）；内核只收展开后的名字
 export { resolveMounts, findDanglingMounts, NO_SKILL_MOUNT_REF } from '@/role-pack/mounts.js';
 export type { MountRecord } from '@/role-pack/mounts.js';
+// 多根工作区路径解析（DSK-404）：宿主与内核共用同一前缀/歧义判据与规范相对路径口径。
+export { resolveProjectPath, formatWorkspacePath } from '@/utils/projectRoots.js';
+export type { ProjectRoot } from '@/utils/projectRoots.js';
 // 技能管理器：宿主「无 Agent 的配置面编目」用（草稿页技能清单 / 冷启动无会话实例）。
 // 与 RolePackManager 同一先例：装配期 Agent 内部构造该类，宿主只读式独立构造（不碰会话/写盘）。
 export { SkillManager } from '@/skill/skillManager.js';

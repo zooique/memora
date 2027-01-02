@@ -8,6 +8,7 @@
 /** 工具调用元素契约（OpenAI 协议结构）——单一真源，供 ChatMessage.toolCalls 引用 */
 import type { ToolCall } from '@/llm/types.js';
 import type { DelegateTaskStatus } from '@/agent/toolExecutor.js';
+import type { ProjectRoot } from '@/utils/projectRoots.js';
 
 /** thinking 事件的阶段标识 */
 export type ThinkingPhase = 'assembling' | 'processing' | 'archiving' | 'llm_calling';
@@ -728,6 +729,12 @@ export interface AgentOptions {
   permission?: 'owner' | 'guest';
   /** 允许的路径白名单 */
   allowedPaths?: string[];
+  /**
+   * 多根工作区成员（可选；缺省 / 仅主根 = 单根旧行为）。
+   * 提供后：所有成员根进入 SecurityGuard 基准信任根；相对路径在多根时必须带
+   * `<成员 id>/<路径>` 或唯一目录名前缀（未带 / 重名 / 未知一律报错并列候选，不默认落主目录）。
+   */
+  projectRoots?: readonly ProjectRoot[];
   // 删后注记（2026-11-05 · 6.0.0 废弃清账 · DEPRECATE-1）：`noOverwriteRoots` 装配期配置键已移除。
   // 「禁止覆盖根」判据本身**保留**（SecurityGuard.noOverwriteRoots / assertNotOverwrite），
   // 入口改为运行期 `agent.security.setNoOverwriteRoots(paths)`；宿主装配期不再有该键。
