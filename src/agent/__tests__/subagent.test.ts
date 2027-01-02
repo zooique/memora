@@ -9,7 +9,7 @@
  *   5. 派发端口：并发硬限、abort 立即收口、父 signal 原样透传、非 ok 的 outcome 映射。
  */
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -22,6 +22,7 @@ import {
 } from '@/agent/toolExecutor.js';
 import { SecurityGuard } from '@/security/pathGuard.js';
 import { InMemoryStorage } from '@/memory/inMemoryStorage.js';
+import { ToolErrorCode } from '@/utils/errors.js';
 import {
   createDelegateTaskPort,
   createSubagentLoop,
@@ -142,6 +143,54 @@ async function withRuntimeParams(
 }
 
 describe('子会话工具暴露面', () => {
+  it('继承多根成员根：子会话带前缀可读次成员文件，未带前缀报前缀缺失', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'memora-subagent-roots-'));
+    const primary = join(base, 'primary');
+    const secondary = join(base, 'docs');
+    await mkdir(primary, { recursive: true });
+    await mkdir(secondary, { recursive: true });
+    await writeFile(join(secondary, 'child.txt'), 'CHILD-DOCS', 'utf8');
+    const roots = [
+      { id: 'm-primary', path: primary },
+      { id: 'm-docs', path: secondary },
+    ];
+    try {
+      await withRuntimeParams(
+        async (params) => {
+          const child = createSubagentToolExecutor(params, { task: '读次成员文件' });
+          expect(
+            await child.execute('read_file', JSON.stringify({ path: 'm-docs/child.txt' })),
+          ).toContain('CHILD-DOCS');
+          await expect(
+            child.execute('read_file', JSON.stringify({ path: 'child.txt' })),
+          ).rejects.toMatchObject({
+            errorCode: ToolErrorCode.ARGUMENT_ERROR,
+            detail: expect.stringContaining('m-docs'),
+          });
+        },
+        {
+          projectPath: primary,
+          projectRoots: roots,
+          security: new SecurityGuard(
+            primary,
+            primary,
+            [],
+            false,
+            'owner',
+            false,
+            undefined,
+            undefined,
+            [],
+            false,
+            [primary, secondary],
+          ),
+        },
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it('写盘/执行/交互/父状态工具全部不可见，search_memories 保留', async () => {
     await withRuntimeParams((params) => {
       const exec = createSubagentToolExecutor(params, { task: '调查' });

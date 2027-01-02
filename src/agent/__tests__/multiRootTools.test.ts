@@ -153,6 +153,15 @@ describe('多根工作区工具根路由（DSK-404）', () => {
     }
   });
 
+  it('带成员前缀的 .. 越界经工具层拒绝，不回落主目录', async () => {
+    await expect(
+      executor.execute('read_file', JSON.stringify({ path: 'm-docsdocsdocs/../readme.md' })),
+    ).rejects.toMatchObject({
+      errorCode: ToolErrorCode.PATH_NOT_ALLOWED,
+      detail: expect.stringContaining('越出成员根'),
+    });
+  });
+
   it('run_project_script 在次成员根内执行时 cwd 锚定该成员根', async () => {
     await mkdir(join(docsRoot, 'scripts'), { recursive: true });
     await writeFile(
