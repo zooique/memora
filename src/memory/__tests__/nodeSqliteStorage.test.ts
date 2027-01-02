@@ -167,6 +167,40 @@ describe('NodeSqliteStorage · 专属行为', () => {
     expect(() => rmSync(path)).not.toThrow();
   });
 
+  it('活跃访问排序部分索引：建库即建；旧库写模式重开补建；空查询按 accessedAt 取前 N 走索引', () => {
+    interface QueryDb {
+      prepare(sql: string): { all(...args: unknown[]): Record<string, unknown>[] };
+      close(): void;
+    }
+    const openRaw = (path: string): QueryDb =>
+      new (requireSqlite().DatabaseSync)(path) as unknown as QueryDb;
+    const path = join(dir, 'active-accessed-index.db');
+    createNodeSqliteStorage(path).close?.();
+
+    // 模拟升级前旧库：主动删掉索引，写模式重开时必须由 SCHEMA_SQL 的 IF NOT EXISTS 补建
+    const raw = openRaw(path);
+    raw.prepare('DROP INDEX idx_memories_active_accessed').all();
+    raw.close();
+    createNodeSqliteStorage(path).close?.();
+
+    const db = openRaw(path);
+    const indexRows = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_memories_active_accessed'",
+      )
+      .all();
+    const plan = db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT id FROM memories WHERE deleted_at IS NULL ORDER BY accessed_at DESC LIMIT ?',
+      )
+      .all(50);
+    db.close();
+    expect(indexRows).toHaveLength(1);
+    expect(plan.map((row) => String(row.detail ?? '')).join(' ')).toContain(
+      'idx_memories_active_accessed',
+    );
+  });
+
   it('合法 SQLite 但缺 memories 表（只读）：prepare 抛错后关闭 DatabaseSync 句柄', () => {
     const path = join(dir, 'missing-table.db');
     const setup = new (requireSqlite().DatabaseSync)(path);

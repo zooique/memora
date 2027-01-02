@@ -86,7 +86,9 @@ CREATE TABLE IF NOT EXISTS memories (
   is_modified          INTEGER,
   superseded_by        TEXT,
   material_fingerprint TEXT
-)`;
+);
+CREATE INDEX IF NOT EXISTS idx_memories_active_accessed
+  ON memories(accessed_at DESC) WHERE deleted_at IS NULL`;
 
 /** 列清单（显式列出而非 `SELECT *`：列序稳定且与 rowToMemory 对齐，加列时不静默错位） */
 const COLUMNS = [
