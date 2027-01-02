@@ -437,6 +437,23 @@ class NodeSqliteStorage implements IMemoryStorage {
     return Number(this.stmtTouch.run(now, id).changes) > 0;
   }
 
+  touchMany(ids: string[], now: string): void {
+    if (ids.length === 0) return;
+    const uniqueIds = new Set(ids);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const id of uniqueIds) this.stmtTouch.run(now, id);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // 回滚失败不掩盖原始写错误
+      }
+      throw error;
+    }
+  }
+
   getAllSources(): Map<string, number> {
     const out = new Map<string, number>();
     for (const row of this.stmtAllSources.all() as SqliteRow[]) {

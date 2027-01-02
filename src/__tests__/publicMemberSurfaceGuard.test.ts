@@ -922,6 +922,7 @@ const EXPECTED: Record<string, { kind: string; members: string[] }> = {
       'restore',
       'search',
       'touch',
+      'touchMany',
       'upsert',
     ],
   },

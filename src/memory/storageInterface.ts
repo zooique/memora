@@ -95,6 +95,14 @@ export interface IMemoryStorage {
   touch(id: string, now: string): boolean;
 
   /**
+   * 可选：批量刷新同一时刻命中的多个记忆 accessedAt，语义与逐条 touch 一致
+   * （不存在/软删除静默跳过、按同一 now 写入、不抛单条缺失错误）。
+   * 供 `touchScores` 消除逐条写放大；宿主可不实现，内核自动回退逐条 `touch`。
+   * 实现应尽量把 k 次写合并成一次事务/一次文件写。
+   */
+  touchMany?(ids: string[], now: string): void;
+
+  /**
    * 获取所有 source 标签及活跃记忆数量；供 MemoryInspector.stats() 一次取来源分布，
    * 宿主用 SQL GROUP BY source，InMemoryStorage 维护增量 source→count 缓存
    */

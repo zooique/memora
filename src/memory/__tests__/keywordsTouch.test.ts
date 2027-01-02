@@ -83,4 +83,25 @@ describe('touchScores · 批量持久化 touch（只刷 accessedAt）', () => {
 
     expect(mockStorage.touch).not.toHaveBeenCalled();
   });
+
+  it('storage 提供 touchMany 时一次批量调用（不再逐条 touch）', async () => {
+    const touchMany = vi.fn();
+    const batchStorage = { ...mockStorage, touchMany } as unknown as IMemoryStorage;
+
+    await touchScores(batchStorage, ['content:1', 'content:2'], '2026-03-01T00:00:00.000Z');
+
+    expect(touchMany).toHaveBeenCalledTimes(1);
+    expect(touchMany).toHaveBeenCalledWith(['content:1', 'content:2'], '2026-03-01T00:00:00.000Z');
+    expect(batchStorage.touch).not.toHaveBeenCalled();
+  });
+
+  it('touchMany 抛错时按原语义向上传播（fire-and-forget 由调用方兜底）', async () => {
+    const touchMany = vi.fn(() => {
+      throw new Error('批量写失败');
+    });
+    const batchStorage = { ...mockStorage, touchMany } as unknown as IMemoryStorage;
+
+    await expect(touchScores(batchStorage, ['content:1'])).rejects.toThrow('批量写失败');
+    expect(batchStorage.touch).not.toHaveBeenCalled();
+  });
 });

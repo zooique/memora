@@ -187,6 +187,11 @@ export class InMemoryStorage implements IMemoryStorage {
     return true;
   }
 
+  /** 批量刷新 accessedAt：去重后逐条应用同一语义（内存实现无写放大） */
+  touchMany(ids: string[], now: string): void {
+    for (const id of new Set(ids)) this.touch(id, now);
+  }
+
   /** 全部 source 及活跃计数（拷贝 Map，O(sources)） */
   getAllSources(): Map<string, number> {
     return new Map(this.sourceCountCache);

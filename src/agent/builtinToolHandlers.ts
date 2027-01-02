@@ -1649,7 +1649,7 @@ export class BuiltinToolHandlers {
     }
 
     // 命中即 touch（§3.4/§3.3「命中 touch」行）：fire-and-forget 刷新 accessedAt（backgroundTask + touchScores）。
-    // 只 touch 不加权（§5.2 定案）：accessedAt 是「使用轨迹」唯一事实源，touchScores 内部只调 storage.touch
+    // 只 touch 不加权（§5.2 定案）：accessedAt 是「使用轨迹」唯一事实源，touchScores 走 storage.touchMany（缺省回退逐条 storage.touch）
     // 刷新访问时间、不写任何重要度字段——命中 = 被 LLM 想起，仅用于排序，不做记忆强化加权。查询低频，无自反馈（自动注入退役后根除正反馈）。
     this.touchHits(hits);
 
@@ -1688,8 +1688,8 @@ export class BuiltinToolHandlers {
   /**
    * 命中即 touch：fire-and-forget 刷新命中记忆的 accessedAt（不涉及任何重要度字段）。
    *
-   * 收敛到 keywordsTouch.ts 的单一真理源 touchScores（§5.2 只 touch 不加权，内部只调 storage.touch）——
-   * 不为工具命中另造写分路径。实例级调度器保证 fire-and-forget 不阻塞搜索返回，
+   * 收敛到 keywordsTouch.ts 的单一真理源 touchScores（§5.2 只 touch 不加权，优先批量 storage.touchMany，
+   * 缺省回退逐条 storage.touch）——不为工具命中另造写分路径。实例级调度器保证 fire-and-forget 不阻塞搜索返回，
    * 且统一并发限流（同一 Agent 实例 5 槽）；失败兜底记日志即可（touch 是排序副作用，非主线流程）。
    * 调度器未注入（测试/独立调用）→ 静默跳过 touch，不另造无主 Promise。
    *

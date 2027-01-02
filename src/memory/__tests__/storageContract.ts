@@ -253,6 +253,20 @@ export function runStorageContract(label: string, create: () => IMemoryStorage):
         expect(storage.touch('m1', '2026-02-01T00:00:00.000Z')).toBe(false);
         expect(storage.getBySource('content')).toHaveLength(0);
       });
+
+      it('touchMany 批量刷新活跃记忆，不存在/已删除静默跳过（同 now）', () => {
+        storage.upsert({ ...makeMemory('m1', 'content'), accessedAt: '2026-01-01T00:00:00.000Z' });
+        storage.upsert({ ...makeMemory('m2', 'content'), accessedAt: '2026-01-01T00:00:00.000Z' });
+        storage.upsert({ ...makeMemory('m3', 'content'), accessedAt: '2026-01-01T00:00:00.000Z' });
+        storage.delete('m3');
+
+        expect(() =>
+          storage.touchMany?.(['m1', 'm2', 'm3', 'missing', 'm1'], '2026-02-01T00:00:00.000Z'),
+        ).not.toThrow();
+        expect(storage.getById('m1')!.accessedAt).toBe('2026-02-01T00:00:00.000Z');
+        expect(storage.getById('m2')!.accessedAt).toBe('2026-02-01T00:00:00.000Z');
+        expect(storage.getDeletedById('m3')!.accessedAt).toBe('2026-01-01T00:00:00.000Z');
+      });
     });
 
     // ─── 可选字段往返 ──────────────────────────────────────

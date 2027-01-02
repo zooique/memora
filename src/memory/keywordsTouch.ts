@@ -3,7 +3,7 @@
  *
  * 本模块两函数均为 search_memories / 项目搜索复用：
  * - `extractKeywords`：内核分词 SSOT（`project-search/terms.ts` 用同源断言钉死，不另造分词器）；
- * - `touchScores`：命中后只刷 `accessedAt`（`storage.touch` 唯一写位）。
+ * - `touchScores`：命中后只刷 `accessedAt`（`storage.touch` / 可选批量 `storage.touchMany` 唯一写位）。
  */
 import type { IMemoryStorage } from '@/memory/storageInterface.js';
 import { segmentLower, STOPWORDS } from '@/utils/segmenter.js';
@@ -27,13 +27,19 @@ export function extractKeywords(input: string): string[] {
  * 批量 touch（召回后 fire-and-forget 调用）：只刷新 accessedAt。
  *
  * 只刷新 accessedAt：accessedAt 是「使用轨迹」唯一事实源（被想起即刷新），storage.touch 即唯一写位，
- * 无 +score / clamp 语义。失败仅 log 不抛错，不阻塞读路径。
+ * 无 +score / clamp 语义。命中多条时优先走可选批量 `storage.touchMany`（一次批写，消写放大），
+ * 未实现该方法的宿主回退逐条 `touch`。失败仅 log 不抛错，不阻塞读路径。
  */
 export async function touchScores(
   storage: IMemoryStorage,
   ids: string[],
   now: string = nowIso(),
 ): Promise<void> {
+  if (ids.length === 0) return;
+  if (typeof storage.touchMany === 'function') {
+    storage.touchMany(ids, now);
+    return;
+  }
   for (const id of ids) {
     storage.touch(id, now);
   }
